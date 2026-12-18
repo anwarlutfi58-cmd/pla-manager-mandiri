@@ -591,7 +591,7 @@ public final class MesinAudio {
     /** Satu bingkai analisis STFT stereo. */
     static final class BingkaiAnalisis {
         final double[][] mag, fase; // [kanal][bin]
-        boolean transient;
+        boolean transien;
         BingkaiAnalisis(int bins) {
             mag = new double[2][bins];
             fase = new double[2][bins];
@@ -654,7 +654,7 @@ public final class MesinAudio {
                 // diperlukan) supaya tidak mengalokasi per bingkai.
                 BingkaiAnalisis bing = cincin[kk % cincin.length];
                 if (bing == null) bing = new BingkaiAnalisis(bins);
-                bing.transient = false;
+                bing.transien = false;
                 int mulai = kk * hop - n;
                 for (int i = 0; i < n; i++) {
                     int s = mulai + i;
@@ -700,7 +700,7 @@ public final class MesinAudio {
                     boolean t = (fluks > 0.40 && rasio > 1.8)
                             || (fluksT > 0.60 && rasioT > 3.0 && rasio > 1.3);
                     if (t && kk - transientTerakhir >= 4 && energi > 1e-9) {
-                        bing.transient = true;
+                        bing.transien = true;
                         transientTerakhir = kk;
                     }
                     energiLalu = energi; energiTinggiLalu = energiT;
@@ -725,13 +725,13 @@ public final class MesinAudio {
             for (int t = (int) Math.floor(pLalu) + 1; t <= (int) Math.floor(p); t++)
                 if (t >= 0 && t < jumlahBingkai
                         && cincin[t % cincin.length] != null
-                        && cincin[t % cincin.length].transient)
+                        && cincin[t % cincin.length].transien)
                     lewatiTransient = true;
             boolean reset = m == 0 || lewatiTransient;
             double fracMag = frac;
             // Smoothing OFF menyeberangi transient: jangan interpolasi
             // magnitudo masuk ke bingkai transient (anti gema/pre-echo).
-            if (bB.transient && frac > 0 && p < k + 1) fracMag = 0;
+            if (bB.transien && frac > 0 && p < k + 1) fracMag = 0;
             if (reset && m > 0) {
                 int dekat = Math.max(0, Math.min(jumlahBingkai - 1,
                         (int) Math.round(p)));
@@ -756,7 +756,7 @@ public final class MesinAudio {
             // ini bunyi bocor sebelum waktunya = pre-echo kaset).
             for (int t = k + 1; t <= k + 3 && t < jumlahBingkai; t++) {
                 BingkaiAnalisis bT = cincin[t % cincin.length];
-                if (bT != null && bT.transient && p < t) {
+                if (bT != null && bT.transien && p < t) {
                     BingkaiAnalisis ref = cincin[(t - 3) % cincin.length];
                     if (ref != null)
                         for (int ch = 0; ch < 2; ch++)
