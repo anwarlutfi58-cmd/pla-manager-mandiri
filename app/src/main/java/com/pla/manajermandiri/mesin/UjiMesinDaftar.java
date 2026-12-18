@@ -10,6 +10,7 @@ import java.util.*;
 final class UjiMesinDaftar extends UjiMesin {
     private UjiMesinDaftar() {}
     static void jalankan() throws Exception {
+        Path tmp = Files.createTempDirectory("uji-daftar");
         // --- Daftar: urutan folder asal, rotasi antrean, tandai semua ---
         java.util.List<String> folderAsal = new java.util.ArrayList<>(
                 java.util.Arrays.asList("/x/Beta", "/x/alpha", "/x/Gamma"));
@@ -45,6 +46,87 @@ final class UjiMesinDaftar extends UjiMesin {
         cek(folderAsal.equals(java.util.Arrays.asList(
                         "/x/Gamma", "/x/Beta", "/x/alpha")),
                 "folder asal nama Z-A");
+
+        // --- Daftar AWAL tiap kategori mengikuti pilihan urutan ---
+        // Data contoh audio/gambar/video/dokumen/unduhan: urutan nama,
+        // waktu, dan ukuran sengaja dibuat berbeda semua, tanggal
+        // foldernya sendiri dibuat menyesatkan (Alpha paling baru),
+        // dan masukan berkas diacak — daftar awal harus mengikuti
+        // mode pilihan, bukan nama tetap.
+        String[][] kategoriUji = {
+                {"audio", "mp3"}, {"gambar", "jpg"}, {"video", "mp4"},
+                {"dokumen", "pdf"}, {"unduhan", "apk"}};
+        for (String[] kat : kategoriUji) {
+            Path dasar = tmp.resolve("awal-" + kat[0]);
+            Path alpha = Files.createDirectories(dasar.resolve("Alpha"));
+            Path beta = Files.createDirectories(dasar.resolve("Beta"));
+            Path gamma = Files.createDirectories(dasar.resolve("Gamma"));
+            File zeta = buatBerkasUji(alpha, "zeta." + kat[1], 10, 300_000L);
+            File alfa = buatBerkasUji(beta, "alfa." + kat[1], 30, 100_000L);
+            File midi = buatBerkasUji(beta, "midi." + kat[1], 1, 200_000L);
+            File betaF = buatBerkasUji(gamma, "beta." + kat[1], 20, 400_000L);
+            // Tanggal folder menyesatkan: bukan ini yang dipakai.
+            alpha.toFile().setLastModified(999_000L);
+            beta.toFile().setLastModified(888_000L);
+            gamma.toFile().setLastModified(111_000L);
+            java.util.List<File> berkasKat =
+                    java.util.Arrays.asList(betaF, zeta, midi, alfa);
+            // Folder asal: terbaru Gamma(400) Alpha(300) Beta(200);
+            // terlama kebalikannya; ukuran terbesar Beta(31) Gamma(20)
+            // Alpha(10), terkecil kebalikannya; nama A-Z/Z-A.
+            String[][] harapFolder = {
+                    {"Alpha", "Beta", "Gamma"}, {"Gamma", "Beta", "Alpha"},
+                    {"Gamma", "Alpha", "Beta"}, {"Beta", "Alpha", "Gamma"},
+                    {"Beta", "Gamma", "Alpha"}, {"Alpha", "Gamma", "Beta"}};
+            for (int mode = 0; mode <= 5; mode++) {
+                MesinDaftar.AwalKategori awal =
+                        MesinDaftar.susunAwalKategori(berkasKat, mode);
+                cek(namaButirUji(awal.folder).equals(
+                                java.util.Arrays.asList(harapFolder[mode])),
+                        "daftar awal " + kat[0] + " mode " + mode
+                                + " folder " + namaButirUji(awal.folder));
+                if (mode == 2) cek(
+                        awal.jumlahAnak.get(beta.toFile().getAbsolutePath()) == 2
+                        && awal.terbaruDiDalam.get(
+                                beta.toFile().getAbsolutePath()) == 200_000L
+                        && awal.totalUkuran.get(
+                                beta.toFile().getAbsolutePath()) == 31L,
+                        "daftar awal " + kat[0]
+                                + " hitungan/terbaru/ukuran isi Beta");
+            }
+            // Daftar berkas awalnya (isi folder / penjelajah): nama,
+            // terbaru, terlama, terbesar, terkecil.
+            String[][] harapBerkas = {
+                    {"alfa." + kat[1], "beta." + kat[1],
+                            "midi." + kat[1], "zeta." + kat[1]},
+                    {"zeta." + kat[1], "midi." + kat[1],
+                            "beta." + kat[1], "alfa." + kat[1]},
+                    {"beta." + kat[1], "zeta." + kat[1],
+                            "midi." + kat[1], "alfa." + kat[1]},
+                    {"alfa." + kat[1], "midi." + kat[1],
+                            "zeta." + kat[1], "beta." + kat[1]},
+                    {"alfa." + kat[1], "beta." + kat[1],
+                            "zeta." + kat[1], "midi." + kat[1]},
+                    {"midi." + kat[1], "zeta." + kat[1],
+                            "beta." + kat[1], "alfa." + kat[1]}};
+            for (int mode = 0; mode <= 5; mode++) {
+                java.util.List<File> urut = new java.util.ArrayList<>(berkasKat);
+                MesinDaftar.urutkan(urut, mode, false);
+                cek(namaButirUji(urut).equals(
+                                java.util.Arrays.asList(harapBerkas[mode])),
+                        "daftar berkas awal " + kat[0] + " mode " + mode
+                                + " " + namaButirUji(urut));
+            }
+            // Penjelajah (Unduhan): folder di depan, lalu berkas
+            // terbaru di atas pada mode waktu terbaru.
+            java.util.List<File> campur = new java.util.ArrayList<>(berkasKat);
+            campur.add(gamma.toFile());
+            MesinDaftar.urutkan(campur, 2, true);
+            cek(campur.get(0).isDirectory()
+                    && namaButirUji(campur.subList(1, campur.size())).equals(
+                            java.util.Arrays.asList(harapBerkas[2])),
+                    "penjelajah " + kat[0] + " folder depan + terbaru");
+        }
         java.util.List<String> antreanUji =
                 java.util.Arrays.asList("a.mp3", "b.mp3", "c.mp3", "d.mp3");
         cek(MesinDaftar.rotasiAntrean(antreanUji, "c.mp3").equals(
@@ -154,5 +236,23 @@ final class UjiMesinDaftar extends UjiMesin {
             double energi = Math.sqrt(re * re + im * im) / 4410;
             cek(energi > 500, "nada " + j[1] + " Hz berbunyi di " + (int) j[0] + " ms energi " + (int) energi);
         }
+    }
+
+    /** Berkas contoh berukuran dan bertanggal pasti untuk uji urutan. */
+    private static File buatBerkasUji(Path folder, String nama,
+                                      int ukuran, long waktu) throws Exception {
+        Path p = folder.resolve(nama);
+        Files.write(p, new byte[ukuran]);
+        File f = p.toFile();
+        if (!f.setLastModified(waktu))
+            throw new AssertionError("GAGAL: setLastModified " + p);
+        return f;
+    }
+
+    private static java.util.List<String> namaButirUji(
+            java.util.List<File> daftar) {
+        java.util.List<String> nama = new java.util.ArrayList<>();
+        for (File f : daftar) nama.add(f.getName());
+        return nama;
     }
 }

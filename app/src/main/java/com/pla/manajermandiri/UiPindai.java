@@ -1,0 +1,167 @@
+package com.pla.manajermandiri;
+
+import android.app.Activity;
+import android.content.ContentProvider;
+import android.content.ContentValues;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.database.Cursor;
+import android.database.MatrixCursor;
+import android.media.MediaPlayer;
+import android.net.Uri;
+import android.os.ParcelFileDescriptor;
+import android.provider.OpenableColumns;
+import android.text.InputType;
+import android.view.View;
+import android.view.ViewGroup;
+import android.webkit.MimeTypeMap;
+import android.widget.*;
+
+import java.io.File;
+import java.io.FileNotFoundException;
+import java.io.FileOutputStream;
+import java.util.Locale;
+
+/** Bagian pindai Ui: pindai ulang media dan pendamaian MediaStore
+ * dengan disk. Ubah pindai media hanya di berkas ini.
+ * Kelas induk Ui, bukan kelas tersendiri. */
+abstract class UiPindai extends UiBerkas {
+    // ===== Pindai ulang media (MediaRescanHelper lama) =====
+    // Pendamaian dua arah untuk tombol Segarkan: baris MediaStore
+    // basi dihapus (hanya volume terpasang), berkas baru di disk
+    // diserahkan ke pemindai per kelompok 400, batas 30 detik per
+    // kelompok. Panggil dari latar; memblokir sampai selesai.
+
+    private static final java.util.Set<String> EKSTENSI_PINDAI =
+            new java.util.HashSet<>(java.util.Arrays.asList(
+                    "jpg", "jpeg", "png", "webp", "gif", "bmp",
+                    "mp3", "wav", "aac", "m4a", "ogg", "flac", "opus", "amr", "mid",
+                    "mp4", "mkv", "avi", "mov", "webm", "3gp", "flv", "ts",
+                    "pdf", "doc", "docx", "txt", "xls", "xlsx", "ppt", "pptx",
+                    "csv", "epub", "rtf", "odt"));
+
+    public static void pindaiUlangMedia(Context c) {
+        java.util.List<String> untukDipindai = damaiMedia(c);
+        for (int mulai = 0; mulai < untukDipindai.size(); mulai += 400) {
+            java.util.List<String> kelompok = untukDipindai.subList(mulai,
+                    Math.min(untukDipindai.size(), mulai + 400));
+            String[] jalur = kelompok.toArray(new String[0]);
+            java.util.concurrent.CountDownLatch selesai =
+                    new java.util.concurrent.CountDownLatch(jalur.length);
+            try {
+                android.media.MediaScannerConnection.scanFile(c, jalur, null,
+                        (path, uri) -> selesai.countDown());
+                selesai.await(30, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (Exception ignored) {}
+        }
+    }
+
+    private static java.util.List<String> damaiMedia(Context c) {
+        java.util.List<String> jalurDisk = kumpulkanJalurDisk(c);
+        java.util.Set<String> setDisk = new java.util.HashSet<>(jalurDisk);
+        java.util.Map<String, Long> terindeks = new java.util.HashMap<>();
+        Uri uriBerkas = android.provider.MediaStore.Files.getContentUri("external");
+        try (Cursor kursor = c.getContentResolver().query(uriBerkas,
+                new String[]{android.provider.MediaStore.MediaColumns._ID,
+                        android.provider.MediaStore.MediaColumns.DATA},
+                null, null, null)) {
+            if (kursor != null) {
+                int idxId = kursor.getColumnIndex(
+                        android.provider.MediaStore.MediaColumns._ID);
+                int idxData = kursor.getColumnIndex(
+                        android.provider.MediaStore.MediaColumns.DATA);
+                while (kursor.moveToNext()) {
+                    String path = idxData >= 0 ? kursor.getString(idxData) : null;
+                    if (path != null && !path.isEmpty() && idxId >= 0)
+                        terindeks.put(path, kursor.getLong(idxId));
+                }
+            }
+        } catch (Exception ignored) {}
+        java.util.List<String> untukDipindai = new java.util.ArrayList<>();
+        if (!terindeks.isEmpty()) {
+            for (java.util.Map.Entry<String, Long> e : terindeks.entrySet()) {
+                String path = e.getKey();
+                if (setDisk.contains(path)) continue;
+                if (new File(path).exists()) continue;
+                if (path.contains("/Android/data/")
+                        || path.contains("/Android/obb/")) continue;
+                if (!volumeTerpasang(path)) continue;
+                try {
+                    c.getContentResolver().delete(
+                            android.content.ContentUris.withAppendedId(
+                                    uriBerkas, e.getValue()), null, null);
+                } catch (Exception ignored) {}
+                untukDipindai.add(path);
+            }
+        }
+        for (String path : jalurDisk)
+            if (!terindeks.containsKey(path)) untukDipindai.add(path);
+        return untukDipindai;
+    }
+
+    private static boolean volumeTerpasang(String path) {
+        if (!path.startsWith("/storage/")) return false;
+        String sisa = path.substring("/storage/".length());
+        int garis = sisa.indexOf('/');
+        String pertama = garis >= 0 ? sisa.substring(0, garis) : sisa;
+        String akar;
+        if (pertama.equals("emulated")) {
+            String sisa2 = sisa.substring("emulated/".length());
+            int garis2 = sisa2.indexOf('/');
+            String kedua = garis2 >= 0 ? sisa2.substring(0, garis2) : sisa2;
+            akar = "/storage/emulated/" + kedua;
+        } else {
+            akar = "/storage/" + pertama;
+        }
+        try { return new File(akar).isDirectory(); }
+        catch (Exception e) { return false; }
+    }
+
+    private static java.util.List<String> kumpulkanJalurDisk(Context c) {
+        java.util.List<String> hasil = new java.util.ArrayList<>();
+        java.util.Set<String> terlihat = new java.util.HashSet<>();
+        java.util.List<File> akarVolume = new java.util.ArrayList<>();
+        try {
+            akarVolume.add(android.os.Environment.getExternalStorageDirectory());
+        } catch (Exception ignored) {}
+        File sd = Penyimpanan.akarSdLama(c);
+        if (sd != null && !akarVolume.contains(sd)) akarVolume.add(sd);
+        for (File akar : akarVolume) {
+            File sendiri = new File(akar, "PlaProjects");
+            if (sendiri.isDirectory()) telusuriDisk(sendiri, hasil, terlihat);
+        }
+        for (File akar : akarVolume) telusuriDisk(akar, hasil, terlihat);
+        return hasil;
+    }
+
+    private static void telusuriDisk(File mulai, java.util.List<String> hasil,
+                                     java.util.Set<String> terlihat) {
+        java.util.ArrayDeque<File> tumpukan = new java.util.ArrayDeque<>();
+        tumpukan.addLast(mulai);
+        while (!tumpukan.isEmpty() && hasil.size() < 200000) {
+            File dir = tumpukan.removeLast();
+            File[] anak;
+            try { anak = dir.listFiles(); } catch (Exception e) { anak = null; }
+            if (anak == null) continue;
+            for (File a : anak) {
+                if (hasil.size() >= 200000) break;
+                if (a.isDirectory()) {
+                    String p = a.getAbsolutePath();
+                    if (p.endsWith("/Android/data") || p.endsWith("/Android/obb"))
+                        continue;
+                    String nama = a.getName();
+                    if (nama.length() > 1 && nama.startsWith(".")) continue;
+                    try {
+                        if (new File(a, ".nomedia").exists()) continue;
+                    } catch (Exception ignored) {}
+                    tumpukan.addLast(a);
+                } else if (a.isFile()) {
+                    if (EKSTENSI_PINDAI.contains(ekstensiNama(a.getName()))
+                            && terlihat.add(a.getAbsolutePath()))
+                        hasil.add(a.getAbsolutePath());
+                }
+            }
+        }
+    }
+
+}

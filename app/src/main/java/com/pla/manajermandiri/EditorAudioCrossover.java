@@ -29,7 +29,8 @@ abstract class EditorAudioCrossover extends EditorAudioNadaDering {
     void dialogCrossover() {
         LinearLayout isi = new LinearLayout(this);
         isi.setOrientation(LinearLayout.VERTICAL);
-        isi.setPadding(24, 24, 24, 24);
+        int padDialog = Ui.dp(this, 16);
+        isi.setPadding(padDialog, padDialog, padDialog, padDialog);
         Switch saklar = new Switch(this);
         saklar.setText("Aktifkan Crossover 4-Way");
         saklar.setChecked(xoAktif);

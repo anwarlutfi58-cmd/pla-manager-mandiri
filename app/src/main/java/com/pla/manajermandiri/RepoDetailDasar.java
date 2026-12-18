@@ -34,6 +34,52 @@ import java.util.Locale;
  * Rilis/BerkasRepo, pembantu dialog/latar, pemanggil API pemblokir.
  * Kelas induk RepoDetailActivity, bukan layar tersendiri. */
 abstract class RepoDetailDasar extends Activity {
+    // ---------- jembatan antar-bagian (isi di berkas bagiannya) ----------
+    abstract void tampilBerkas(String path);
+    abstract void lihatEditBerkas(BerkasRepo f);
+    abstract void dialogTambahBerkasTeks();
+    abstract void dialogMetodeBangun();
+    abstract void tanyaKeystore(String metode);
+    abstract void pantauBuild();
+    abstract void dialogStatusTerbaru();
+    abstract void dialogRiwayatBangun();
+    abstract void tampilLogBangun();
+    abstract void dialogArtefak();
+    abstract void dialogLindungiTandaTangan();
+    abstract void unduhApkTerbaru();
+    abstract void dialogSaluranRilis();
+    abstract void dialogBuatRilis();
+    abstract void dialogKelolaRilis();
+    abstract void dialogRiwayatCommit();
+    abstract void dialogSecrets();
+    abstract void tampilInfoRepo();
+    abstract void unduhZipRepo();
+    abstract void dialogPrivasi();
+    abstract void dialogGantiNamaRepo();
+    abstract void salinTautan();
+    abstract void bagikanTautan();
+    abstract void tampilPages();
+    abstract void dialogTautan();
+    abstract void dialogHapusRepo();
+    abstract void dialogFork();
+    abstract void tampilPratinjau();
+    abstract void tampilAntrean();
+    abstract void dialogPaketVersi();
+    abstract void dialogIzinAplikasi();
+    abstract void tampilCabang();
+    abstract void tampilStatusTandaTangan();
+    abstract void dialogJadwal();
+    abstract void dialogWorkflowProfesional();
+    abstract void bandingkanBuild();
+    abstract void dialogAlatProfesional();
+    abstract void kirimStatusBuild();
+    abstract void pengingatRilis();
+    abstract void salinPengaturan();
+    abstract void pilihBerkasSunting();
+    abstract void tampilEditorKode(String path);
+    abstract void dialogPin();
+    abstract void pemilihFolderUnggah();
+
     String repoName = "";
 
     String repoFullName = "";

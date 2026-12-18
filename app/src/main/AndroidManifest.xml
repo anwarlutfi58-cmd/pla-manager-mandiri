@@ -90,7 +90,16 @@
         <activity android:name=".EditorFotoActivity" android:label="PLA Gambar" android:exported="false" />
         <activity android:name=".EditorVideoActivity" android:label="PLA Video" android:exported="false" />
         <activity android:name=".PdfActivity" android:label="PLA TXT ke PDF" android:exported="false" />
-        <activity android:name=".PdfReaderActivity" android:label="PLA PDF" android:exported="false" />
+        <!-- PLA PDF persis lama: terdaftar membuka application/pdf
+             dari aplikasi lain (WhatsApp, penjelajah berkas), bukan
+             hanya dari dalam aplikasi. -->
+        <activity android:name=".PdfReaderActivity" android:label="PLA PDF" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/pdf" />
+            </intent-filter>
+        </activity>
         <activity android:name=".PembuatActivity" android:label="PLA GitHub" android:exported="false" />
         <activity android:name=".AplikasiActivity" android:label="Aplikasi" android:exported="false" />
         <activity

@@ -118,7 +118,7 @@ abstract class RepoDetailUtama extends RepoDetailDasar {
             }
 
             public void pantauBuild() {
-                (RepoDetailActivity) RepoDetailUtama.this.pantauBuild();
+                RepoDetailUtama.this.pantauBuild();
             }
         });
     }

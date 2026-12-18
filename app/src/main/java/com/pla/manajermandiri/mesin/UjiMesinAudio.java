@@ -90,12 +90,13 @@ final class UjiMesinAudio extends UjiMesin {
         }
         // Halus: gain titik 31 turun landai tanpa jurang/overshoot.
         double[] frekHalus = {20, 25, 31, 39, 44, 61, 80};
-        double gainSebelum = Double.MAX_VALUE;
+        double gainSebelum = -1;
         boolean halus = true;
         for (double fr : frekHalus) {
             double g = gainNada(false, fs, fr, new double[]{20, 0, 0, 0}, v1);
-            if (g >= 1.95 || g > gainSebelum * 1.05
-                    || g < gainSebelum * 0.75) halus = false;
+            if (g >= 1.95 || (gainSebelum > 0
+                    && (g > gainSebelum * 1.05
+                    || g < gainSebelum * 0.75))) halus = false;
             gainSebelum = g;
         }
         cek(halus, "crossover 1W titik 31Hz kurva gain halus tanpa jurang");

@@ -2,7 +2,9 @@ package com.pla.manajermandiri.mesin;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -102,6 +104,56 @@ public final class MesinDaftar {
             if (nama == 0) nama = a.compareToIgnoreCase(b);
             return mode == 1 ? -nama : nama;
         });
+    }
+
+    /** Hasil susunan daftar AWAL kategori: folder asal yang sudah
+     * terurut menurut mode pilihan, beserta hitungan anak, berkas
+     * terbaru di dalam tiap folder, dan total ukuran isinya. */
+    public static final class AwalKategori {
+        public final List<File> folder;
+        public final Map<String, Integer> jumlahAnak;
+        public final Map<String, Long> terbaruDiDalam, totalUkuran;
+
+        AwalKategori(List<File> folder, Map<String, Integer> jumlahAnak,
+                     Map<String, Long> terbaruDiDalam,
+                     Map<String, Long> totalUkuran) {
+            this.folder = folder;
+            this.jumlahAnak = jumlahAnak;
+            this.terbaruDiDalam = terbaruDiDalam;
+            this.totalUkuran = totalUkuran;
+        }
+    }
+
+    /**
+     * Susun daftar AWAL kategori (Audio/Gambar/Video/Dokumen) dari
+     * berkas-berkasnya: kelompokkan per folder asal, lalu urutkan
+     * foldernya SEKETIKA menurut mode pilihan tersimpan (sortMode
+     * 0-5) — bukan nama tetap. Jadi daftar yang pertama tampil saat
+     * kategori dibuka/dibuka kembali sudah mengikuti pilihan
+     * (mis. waktu terbaru di atas), sama seperti isi foldernya.
+     * Tanggal folder = berkas terbaru di dalamnya, ukuran = total
+     * isi, persis pla-Manager lama.
+     */
+    public static AwalKategori susunAwalKategori(List<File> berkas, int mode) {
+        Map<String, File> peta = new LinkedHashMap<>();
+        Map<String, Integer> hitungan = new HashMap<>();
+        Map<String, Long> terbaru = new HashMap<>(), ukuran = new HashMap<>();
+        if (berkas != null) for (File f : berkas) {
+            if (f == null) continue;
+            File induk = f.getParentFile();
+            if (induk == null) continue;
+            String kunci = induk.getAbsolutePath();
+            if (!peta.containsKey(kunci)) peta.put(kunci, induk);
+            hitungan.put(kunci, hitungan.getOrDefault(kunci, 0) + 1);
+            if (f.lastModified() > terbaru.getOrDefault(kunci, 0L))
+                terbaru.put(kunci, f.lastModified());
+            ukuran.put(kunci, ukuran.getOrDefault(kunci, 0L) + f.length());
+        }
+        List<String> jalur = new ArrayList<>(peta.keySet());
+        urutkanFolderAsal(jalur, terbaru, ukuran, mode);
+        List<File> folder = new ArrayList<>();
+        for (String p : jalur) folder.add(peta.get(p));
+        return new AwalKategori(folder, hitungan, terbaru, ukuran);
     }
 
     private static long nilai(Map<String, Long> peta, String kunci, long bawaan) {

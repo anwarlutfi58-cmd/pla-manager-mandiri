@@ -367,7 +367,7 @@ abstract class RepoDetailLanjutan extends RepoDetailKelola {
     }
 
     void pasangAlarm(long picu, String aksi, int kode) {
-        Intent i = new Intent(this, PenerimaJadwalBuild.class);
+        Intent i = new Intent(this, RepoDetailActivity.PenerimaJadwalBuild.class);
         if (aksi != null) i.setAction(aksi);
         i.putExtra("owner", repoOwner);
         i.putExtra("repo", repoName);

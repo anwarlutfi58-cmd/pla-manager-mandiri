@@ -60,11 +60,10 @@ abstract class BerkasPenjelajah extends BerkasKepalaDaftar {
     List<File> daftarIsiFolder(File dir) {
         File[] anak = dir.listFiles();
         List<File> hasil = anak == null ? new ArrayList<>() : new ArrayList<>(Arrays.asList(anak));
-        hasil.sort((a, b) -> {
-            if (a.isDirectory() != b.isDirectory()) return a.isDirectory() ? -1 : 1;
-            return a.getName().toLowerCase(Locale.US)
-                    .compareTo(b.getName().toLowerCase(Locale.US));
-        });
+        // Daftar awal penjelajah (termasuk Unduhan) langsung terurut
+        // pilihan tersimpan sort_mode sejak dimuat, folder di depan
+        // persis lama — bukan nama tetap.
+        MesinDaftar.urutkan(hasil, modeUrut(), true);
         return hasil;
     }
 

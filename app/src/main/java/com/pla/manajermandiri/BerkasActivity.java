@@ -52,10 +52,12 @@ public class BerkasActivity extends BerkasTransfer {
             muatFolder(folderKini);
         }
         perbaruiBilahTempel();
+        daftarPenerimaMini();
         perbaruiMini();
     }
 
     protected void onDestroy() {
+        lepasPenerimaMini();
         generasi++;
         latar.shutdownNow();
         super.onDestroy();

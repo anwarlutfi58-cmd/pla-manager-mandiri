@@ -6,7 +6,7 @@ import java.util.Random;
 /** Efek buatan sendiri editor audio: kompresor kolom, de-click, AGC,
  * doubler, whisper, vinyl, auto-tune dan kawan-kawan. */
 abstract class EditorAudioEfekSendiri extends EditorAudioProses {
-    static float[] campur(float[] kering, float[] basah, double kuat) {
+    float[] campur(float[] kering, float[] basah, double kuat) {
         int len = Math.min(kering.length, basah.length);
         float[] out = new float[len];
         for (int i = 0; i < len; i++)
@@ -14,7 +14,7 @@ abstract class EditorAudioEfekSendiri extends EditorAudioProses {
         return out;
     }
 
-    static float[] midSide(float[] in, double mid, double side) {
+    float[] midSide(float[] in, double mid, double side) {
         float[] out = new float[in.length];
         for (int i = 0; i + 1 < in.length; i += 2) {
             double m = (in[i] + in[i + 1]) / 2.0 * mid;
@@ -25,7 +25,7 @@ abstract class EditorAudioEfekSendiri extends EditorAudioProses {
         return out;
     }
 
-    static float[] peakNormalize(float[] in, double targetDb) {
+    float[] peakNormalize(float[] in, double targetDb) {
         double puncak = MesinAudio.puncak(in);
         if (puncak <= 0) return in;
         double g = Math.pow(10, targetDb / 20.0) / puncak;
@@ -35,7 +35,7 @@ abstract class EditorAudioEfekSendiri extends EditorAudioProses {
     }
 
     /** Compressor sendiri dengan attack/release dari kolom. */
-    static float[] kompresorSendiri(float[] in, int fs, double ambangDb,
+    float[] kompresorSendiri(float[] in, int fs, double ambangDb,
                                     double rasio, double attackMs, double releaseMs) {
         double ambang = Math.pow(10, ambangDb / 20.0);
         double koefSerang = Math.exp(-1.0 / (attackMs / 1000.0 * fs));
@@ -57,7 +57,7 @@ abstract class EditorAudioEfekSendiri extends EditorAudioProses {
         return out;
     }
 
-    static float[] deClick(float[] in) {
+    float[] deClick(float[] in) {
         float[] out = in.clone();
         for (int i = 2; i + 3 < in.length; i++) {
             double lompat = Math.abs(in[i] - in[i - 2]);
@@ -68,7 +68,7 @@ abstract class EditorAudioEfekSendiri extends EditorAudioProses {
         return out;
     }
 
-    static float[] kurangiDengung(float[] in, int fs) {
+    float[] kurangiDengung(float[] in, int fs) {
         // Takik dengung listrik 50/100 Hz + penekan desis spektral -25.
         float[] cur = MesinAudio.notchFrek(in, fs, 50, 10);
         cur = MesinAudio.notchFrek(cur, fs, 100, 10);
@@ -76,7 +76,7 @@ abstract class EditorAudioEfekSendiri extends EditorAudioProses {
     }
 
     /** AGC ala dynaudnorm lama: ratakan keras per jendela berjalan. */
-    static float[] agc(float[] in, int fs) {
+    float[] agc(float[] in, int fs) {
         float[] out = new float[in.length];
         double env = 0, g = 1;
         double koef = Math.exp(-1.0 / (0.150 * fs));
@@ -93,7 +93,7 @@ abstract class EditorAudioEfekSendiri extends EditorAudioProses {
     }
 
     /** Silence remover lama: hening awal/akhir saja (-50 dB, sisa 0,5 dtk). */
-    static float[] hapusHeningUjung(float[] in, int fs) {
+    float[] hapusHeningUjung(float[] in, int fs) {
         int frames = in.length / 2;
         double ambang = Math.pow(10, -50 / 20.0);
         int awal = 0;
@@ -114,7 +114,7 @@ abstract class EditorAudioEfekSendiri extends EditorAudioProses {
         return out;
     }
 
-    static float[] doubler(float[] in, int fs) {
+    float[] doubler(float[] in, int fs) {
         // aecho=0.85:0.35:28:0.30 persis lama.
         int tunda = Math.max(1, (int) (0.028 * fs)) * 2;
         float[] out = new float[in.length];
@@ -125,13 +125,13 @@ abstract class EditorAudioEfekSendiri extends EditorAudioProses {
         return out;
     }
 
-    static float[] whisper(float[] in, int fs) {
+    float[] whisper(float[] in, int fs) {
         // highpass 1200, lowpass 7500, volume 1,4 (diperkeras) persis lama.
         float[] cur = MesinAudio.bandpass(in, fs, 1200, 7500);
         return MesinAudio.volume(cur, 20 * Math.log10(1.4));
     }
 
-    static float[] vinyl(float[] in, int fs) {
+    float[] vinyl(float[] in, int fs) {
         float[] out = new float[in.length];
         Random acak = new Random(12345);
         double klik = 0;
@@ -145,7 +145,7 @@ abstract class EditorAudioEfekSendiri extends EditorAudioProses {
         return out;
     }
 
-    static float[] naikTurun(float[] in, int fs, double hz) {
+    float[] naikTurun(float[] in, int fs, double hz) {
         float[] out = new float[in.length];
         for (int i = 0; i + 1 < in.length; i += 2) {
             double t = (i / 2.0) / fs;
@@ -160,7 +160,7 @@ abstract class EditorAudioEfekSendiri extends EditorAudioProses {
      * Auto-tune ringan sendiri: deteksi nada dasar per bingkai dengan
      * autokorelasi (diturunkan 4x), geser ke nada terdekat sebatas persen.
      */
-    static float[] autoTune(float[] in, int fs, double persen) {
+    float[] autoTune(float[] in, int fs, double persen) {
         int frames = in.length / 2;
         int bingkai = 8192;
         float[] out = in.clone();

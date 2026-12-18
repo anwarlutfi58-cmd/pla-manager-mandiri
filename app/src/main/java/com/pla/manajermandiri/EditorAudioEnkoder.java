@@ -9,7 +9,7 @@ import java.io.OutputStream;
 /** Enkoder ekspor editor audio: MP3 VBR dan AAC ADTS. */
 abstract class EditorAudioEnkoder extends EditorAudioEkspor {
     /** Laju yang sanggup ditulis enkoder MP3 sendiri. */
-    static int fsMp3(int laju) {
+    int fsMp3(int laju) {
         if (laju == 32000 || laju == 44100 || laju == 48000) return laju;
         if (laju < 38000) return 32000;
         if (laju > 46000) return 48000;
@@ -17,7 +17,7 @@ abstract class EditorAudioEnkoder extends EditorAudioEkspor {
     }
 
     /** Bitrate yang sanggup ditulis enkoder MP3 sendiri (MPEG-1). */
-    static int kbpsMp3(int kbps) {
+    int kbpsMp3(int kbps) {
         int[] tangga = {32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320};
         int terbaik = 32;
         for (int t : tangga) if (t <= kbps) terbaik = t;
@@ -26,7 +26,7 @@ abstract class EditorAudioEnkoder extends EditorAudioEkspor {
 
     /** MP3 VBR mandiri: bitrate tiap potongan mengikuti energi + mutu
      *  (mutu 100 = -q:a 0 lama, mutu rendah = bitrate lebih hemat). */
-    static byte[] enkodeMp3Vbr(float[] pcm, int fs, int mutu) throws Exception {
+    byte[] enkodeMp3Vbr(float[] pcm, int fs, int mutu) throws Exception {
         int potongFrame = 1152 * 20;
         int frames = pcm.length / 2;
         java.io.ByteArrayOutputStream hasil = new java.io.ByteArrayOutputStream();
@@ -46,7 +46,7 @@ abstract class EditorAudioEnkoder extends EditorAudioEkspor {
     }
 
     /** AAC mentah (.aac) dengan kepala ADTS, encoder bawaan Android. */
-    static void enkodeAacAdts(float[] pcm, int fs, int bitrate, File tujuan)
+    void enkodeAacAdts(float[] pcm, int fs, int bitrate, File tujuan)
             throws Exception {
         android.media.MediaFormat format = android.media.MediaFormat
                 .createAudioFormat(android.media.MediaFormat.MIMETYPE_AUDIO_AAC, fs, 2);

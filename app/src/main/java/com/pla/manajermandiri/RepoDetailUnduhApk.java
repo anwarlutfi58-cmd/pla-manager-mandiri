@@ -122,7 +122,7 @@ abstract class RepoDetailUnduhApk extends RepoDetailBangun {
         latar(() -> {
             try (ZipFile zip = new ZipFile(berkas)) {
                 List<String> nama = new ArrayList<>();
-                List<ZipEntry> entri = Collections.list(zip.entries());
+                List<? extends ZipEntry> entri = Collections.list(zip.entries());
                 for (ZipEntry e : entri) nama.add(e.getName());
                 int dex = 0, res = 0;
                 Set<String> pustaka = new LinkedHashSet<>();

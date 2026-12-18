@@ -317,7 +317,7 @@ abstract class BerkasZipSalin extends BerkasMenu {
         File tujuan = kategoriMode() ? folderKategori : folderKini;
         if (tujuan == null) return;
         mulaiTransfer(butir, tujuan, pindah, () -> {
-            if (pindah && !transferBerhenti && transferGagal == 0) {
+            if (pindah && !BerkasTransfer.transferBerhenti && BerkasTransfer.transferGagal == 0) {
                 papanSalin.clear();
                 papanPindah = false;
             }

@@ -47,7 +47,10 @@ public class SampahActivity extends Activity {
         super.onCreate(b);
         isi = new LinearLayout(this);
         isi.setOrientation(LinearLayout.VERTICAL);
-        isi.setPadding(24, 24, 24, 24);
+        // Daftar lama padding bawah 100dp (ruang tombol Kembali
+        // melayang), sisi 16dp.
+        int padDaftar = Ui.dp(this, 16);
+        isi.setPadding(padDaftar, padDaftar, padDaftar, Ui.dp(this, 100));
         ScrollView gulir = new ScrollView(this);
         gulir.addView(isi);
         FrameLayout akar = new FrameLayout(this);
@@ -58,12 +61,15 @@ public class SampahActivity extends Activity {
         kembali.setText("Kembali");
         kembali.setContentDescription("Kembali");
         WarnaAksen.terapkan(this, kembali);
+        Ui.rapikanTombol(this, kembali);
         kembali.setOnClickListener(v -> finish());
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.gravity = Gravity.BOTTOM | Gravity.END;
-        lp.setMargins(16, 16, 16, 16);
+        int marginKembali = Ui.dp(this, 16);
+        lp.setMargins(marginKembali, marginKembali,
+                marginKembali, marginKembali);
         akar.addView(kembali, lp);
         setContentView(akar);
         tampil();

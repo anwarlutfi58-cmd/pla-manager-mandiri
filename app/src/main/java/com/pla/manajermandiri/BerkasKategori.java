@@ -48,33 +48,28 @@ abstract class BerkasKategori extends BerkasPenjelajah {
     void bangunAkarKategori() {
         final int gen = ++generasi;
         List<File> sumber = semuaMedia;
+        // Pilihan urutan tersimpan dibaca saat daftar awal dimuat,
+        // supaya folder asal langsung terurut menurut pilihan itu
+        // (bukan nama tetap) sejak pertama tampil.
+        final int mode = modeUrut();
         latar.execute(() -> {
-            Map<String, File> peta = new LinkedHashMap<>();
-            Map<String, Integer> hitungan = new HashMap<>();
-            Map<String, Long> terbaru = new HashMap<>(), ukuran = new HashMap<>();
             boolean titik = sembunyiTitik();
             Set<String> sembunyi = tersembunyi();
+            List<File> lolos = new ArrayList<>();
             for (File f : sumber) {
-                File induk = f.getParentFile();
-                if (induk == null) continue;
+                if (f.getParentFile() == null) continue;
                 if (titik && jalurBertitik(f.getAbsolutePath())) continue;
                 if (MesinDaftar.tersembunyiOlehPengguna(f.getAbsolutePath(), sembunyi)) continue;
-                String kunci = induk.getAbsolutePath();
-                if (!peta.containsKey(kunci)) peta.put(kunci, induk);
-                hitungan.put(kunci, hitungan.getOrDefault(kunci, 0) + 1);
-                if (f.lastModified() > terbaru.getOrDefault(kunci, 0L))
-                    terbaru.put(kunci, f.lastModified());
-                ukuran.put(kunci, ukuran.getOrDefault(kunci, 0L) + f.length());
+                lolos.add(f);
             }
-            List<File> folder = new ArrayList<>(peta.values());
-            folder.sort((a, b) -> a.getName().toLowerCase(Locale.US)
-                    .compareTo(b.getName().toLowerCase(Locale.US)));
+            MesinDaftar.AwalKategori awal =
+                    MesinDaftar.susunAwalKategori(lolos, mode);
             if (gen != generasi || isFinishing()) return;
             runOnUiThread(() -> {
-                folderTerbaru.clear(); folderTerbaru.putAll(terbaru);
-                folderUkuran.clear(); folderUkuran.putAll(ukuran);
-                jumlahAnak.clear(); jumlahAnak.putAll(hitungan);
-                butirKini = folder;
+                folderTerbaru.clear(); folderTerbaru.putAll(awal.terbaruDiDalam);
+                folderUkuran.clear(); folderUkuran.putAll(awal.totalUkuran);
+                jumlahAnak.clear(); jumlahAnak.putAll(awal.jumlahAnak);
+                butirKini = awal.folder;
                 halamanTampil = 1;
                 gambarKepala();
                 terapkanSaringKategori();
@@ -89,6 +84,7 @@ abstract class BerkasKategori extends BerkasPenjelajah {
         kolomCari.setText("");
         gambarKepala();
         final int gen = ++generasi;
+        final int mode = modeUrut();
         latar.execute(() -> {
             boolean titik = sembunyiTitik();
             Set<String> sembunyi = tersembunyi();
@@ -101,6 +97,9 @@ abstract class BerkasKategori extends BerkasPenjelajah {
                 if (MesinDaftar.tersembunyiOlehPengguna(f.getAbsolutePath(), sembunyi)) continue;
                 isi.add(f);
             }
+            // Isi folder terurut pilihan tersimpan sejak dimuat,
+            // sama seperti daftar awal kategorinya.
+            MesinDaftar.urutkan(isi, mode, false);
             if (gen != generasi || isFinishing()) return;
             runOnUiThread(() -> {
                 butirKini = isi;

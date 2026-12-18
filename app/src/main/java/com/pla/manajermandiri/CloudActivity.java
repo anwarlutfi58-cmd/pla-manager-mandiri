@@ -258,7 +258,10 @@ public class CloudActivity extends Activity {
             Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
             // Extra protokol Custom Tabs: peramban yang mendukung
             // membukanya sebagai tab khusus di dalam aplikasi.
-            i.putExtra("android.support.customtabs.extra.SESSION", (IBinder) null);
+            Bundle sesi = new Bundle();
+            sesi.putBinder("android.support.customtabs.extra.SESSION",
+                    (IBinder) null);
+            i.putExtras(sesi);
             i.putExtra("android.support.customtabs.extra.TITLE_VISIBILITY", 1);
             startActivity(i);
             Toast.makeText(this, pesanToast, Toast.LENGTH_LONG).show();

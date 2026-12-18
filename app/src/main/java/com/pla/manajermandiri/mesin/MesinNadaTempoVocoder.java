@@ -1,0 +1,299 @@
+package com.pla.manajermandiri.mesin;
+
+/** Bagian vocoder MesinNadaTempo: regang waktu phase vocoder STFT.
+ * Ubah regang fase hanya di berkas ini.
+ * Kelas induk MesinNadaTempo, bukan kelas tersendiri. */
+abstract class MesinNadaTempoVocoder extends MesinNadaTempoFormant {
+    /** Regang waktu phase vocoder: durasi keluar = durasi masuk * R,
+     *  nada tetap. faktorFormant != 1 me-warp amplop spektral untuk
+     *  geseran nada sesudahnya (formant preserved). */
+    static float[] regangFase(float[] in, int fs, double R,
+                              double faktorFormant) {
+        int frames = in.length / 2;
+        if (frames == 0) return new float[0];
+        if (R == 1.0 && faktorFormant == 1.0) return in.clone();
+        int n = fs > 60000 ? 8192 : (fs >= 32000 ? 4096 : 2048);
+        int hop = n / 8;                 // tumpang tindih 87,5%
+        int bins = n / 2 + 1;
+        double[] win = new double[n];
+        for (int i = 0; i < n; i++)
+            win[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / n);
+        // Bingkai analisis menutupi sinyal berlapis nol n di kedua ujung
+        // (bingkai k mulai di sampel masuk k*hop - n).
+        int jumlahBingkai = (frames + n) / hop + 1;
+        int jumlahSintesis = (int) Math.floor((jumlahBingkai - 1) * R) + 1;
+        int panjangKeluar = (jumlahSintesis - 1) * hop + n;
+        float[] out = new float[panjangKeluar * 2];
+        float[] bobot = new float[panjangKeluar];
+
+        // Cincin bingkai: perlu k-2..k+3 (batas pre-transient + lihat
+        // transient berikutnya). Bingkai dimuat urut naik satu kali.
+        BingkaiAnalisis[] cincin = new BingkaiAnalisis[16];
+        int dimuatSampai = -1;
+        double[] magMidLalu = null;
+        double[] magMidBuf = new double[bins];
+        double energiLalu = 0, energiTinggiLalu = 0;
+        int transientTerakhir = -100;
+        int binTinggi = (int) (3000.0 * bins / (fs / 2.0));
+        double[] re = new double[n], im = new double[n];
+
+        double[][] faseSintesis = new double[2][bins];
+        double[][] magI = new double[2][bins];
+        double[] mid = new double[bins];
+        double[] gainFormant = new double[bins];
+        java.util.Arrays.fill(gainFormant, 1.0);
+        boolean gainSiap = false;
+        double[] harap = new double[bins]; // lompatan fase yang diharapkan
+        for (int b = 0; b < bins; b++) harap[b] = 2 * Math.PI * hop * b / n;
+        int[] puncakBin = new int[bins];
+        double pLalu = -1e9;
+
+        for (int m = 0; m < jumlahSintesis; m++) {
+            double p = m / R;
+            int k = Math.min((int) Math.floor(p), jumlahBingkai - 2);
+            double frac = p - k;
+            // Muat bingkai sampai k+3 (lihat ke depan untuk transient).
+            int perlu = Math.min(jumlahBingkai - 1, k + 3);
+            while (dimuatSampai < perlu) {
+                int kk = ++dimuatSampai;
+                // Pakai ulang slot cincin (bingkai kk-16 sudah tidak
+                // diperlukan) supaya tidak mengalokasi per bingkai.
+                BingkaiAnalisis bing = cincin[kk % cincin.length];
+                if (bing == null) bing = new BingkaiAnalisis(bins);
+                bing.transien = false;
+                int mulai = kk * hop - n;
+                for (int i = 0; i < n; i++) {
+                    int s = mulai + i;
+                    double l = 0, r = 0;
+                    if (s >= 0 && s < frames) {
+                        l = in[s * 2] * win[i];
+                        r = in[s * 2 + 1] * win[i];
+                    }
+                    re[i] = l; im[i] = r; // kemas stereo: L + iR
+                }
+                fft(re, im, false);
+                double[] magMid = magMidBuf;
+                for (int b = 0; b < bins; b++) {
+                    int cermin = (n - b) % n;
+                    double zcRe = re[cermin], zcIm = -im[cermin];
+                    double lRe = (re[b] + zcRe) / 2, lIm = (im[b] + zcIm) / 2;
+                    double dRe = re[b] - zcRe, dIm = im[b] - zcIm;
+                    double rRe = dIm / 2, rIm = -dRe / 2; // R = -i*(Z-conj)/2
+                    bing.mag[0][b] = Math.hypot(lRe, lIm);
+                    bing.fase[0][b] = Math.atan2(lIm, lRe);
+                    bing.mag[1][b] = Math.hypot(rRe, rIm);
+                    bing.fase[1][b] = Math.atan2(rIm, rRe);
+                    magMid[b] = (bing.mag[0][b] + bing.mag[1][b]) / 2;
+                }
+                // Detektor transient majemuk (compound): fluks spektral
+                // + lonjakan energi, atau fluks wilayah tinggi tajam.
+                if (magMidLalu != null) {
+                    double fluks = 0, jumlah = 0, fluksT = 0, jumlahT = 0;
+                    double energi = 0, energiT = 0;
+                    for (int b = 0; b < bins; b++) {
+                        double naik = Math.max(0, magMid[b] - magMidLalu[b]);
+                        fluks += naik; jumlah += magMid[b];
+                        energi += magMid[b] * magMid[b];
+                        if (b >= binTinggi) {
+                            fluksT += naik; jumlahT += magMid[b];
+                            energiT += magMid[b] * magMid[b];
+                        }
+                    }
+                    fluks /= jumlah + 1e-12;
+                    fluksT /= jumlahT + 1e-12;
+                    double rasio = energi / (energiLalu + 1e-12);
+                    double rasioT = energiT / (energiTinggiLalu + 1e-12);
+                    boolean t = (fluks > 0.40 && rasio > 1.8)
+                            || (fluksT > 0.60 && rasioT > 3.0 && rasio > 1.3);
+                    if (t && kk - transientTerakhir >= 4 && energi > 1e-9) {
+                        bing.transien = true;
+                        transientTerakhir = kk;
+                    }
+                    energiLalu = energi; energiTinggiLalu = energiT;
+                } else {
+                    double energi = 0, energiT = 0;
+                    for (int b = 0; b < bins; b++) {
+                        energi += magMid[b] * magMid[b];
+                        if (b >= binTinggi) energiT += magMid[b] * magMid[b];
+                    }
+                    energiLalu = energi; energiTinggiLalu = energiT;
+                }
+                // Tukar buffer: yang lama jadi buffer tulis berikutnya.
+                double[] tukar = magMidLalu;
+                magMidLalu = magMid;
+                magMidBuf = tukar != null ? tukar : new double[bins];
+                cincin[kk % cincin.length] = bing;
+            }
+            BingkaiAnalisis bA = cincin[k % cincin.length];
+            BingkaiAnalisis bB = cincin[(k + 1) % cincin.length];
+
+            boolean lewatiTransient = false;
+            for (int t = (int) Math.floor(pLalu) + 1; t <= (int) Math.floor(p); t++)
+                if (t >= 0 && t < jumlahBingkai
+                        && cincin[t % cincin.length] != null
+                        && cincin[t % cincin.length].transien)
+                    lewatiTransient = true;
+            boolean reset = m == 0 || lewatiTransient;
+            double fracMag = frac;
+            // Smoothing OFF menyeberangi transient: jangan interpolasi
+            // magnitudo masuk ke bingkai transient (anti gema/pre-echo).
+            if (bB.transien && frac > 0 && p < k + 1) fracMag = 0;
+            if (reset && m > 0) {
+                int dekat = Math.max(0, Math.min(jumlahBingkai - 1,
+                        (int) Math.round(p)));
+                BingkaiAnalisis bDekat = cincin[dekat % cincin.length];
+                for (int ch = 0; ch < 2; ch++)
+                    System.arraycopy(bDekat.fase[ch], 0,
+                            faseSintesis[ch], 0, bins);
+                if (dekat == k) fracMag = 0;
+                else if (dekat == k + 1) fracMag = 1;
+            }
+            if (m == 0) {
+                for (int ch = 0; ch < 2; ch++)
+                    System.arraycopy(bA.fase[ch], 0, faseSintesis[ch], 0, bins);
+            }
+            for (int ch = 0; ch < 2; ch++)
+                for (int b = 0; b < bins; b++)
+                    magI[ch][b] = bA.mag[ch][b] * (1 - fracMag)
+                            + bB.mag[ch][b] * fracMag;
+            // Batas pre-transient: magnitudo sebelum transient tidak
+            // boleh melebihi 1,5x bingkai sebelum serangan (jendela
+            // analisis sudah menyentuh serangan lebih dulu; tanpa batas
+            // ini bunyi bocor sebelum waktunya = pre-echo kaset).
+            for (int t = k + 1; t <= k + 3 && t < jumlahBingkai; t++) {
+                BingkaiAnalisis bT = cincin[t % cincin.length];
+                if (bT != null && bT.transien && p < t) {
+                    BingkaiAnalisis ref = t >= 3
+                            ? cincin[(t - 3) % cincin.length] : null;
+                    if (ref != null)
+                        for (int ch = 0; ch < 2; ch++)
+                            for (int b = 0; b < bins; b++)
+                                magI[ch][b] = Math.min(magI[ch][b],
+                                        ref.mag[ch][b] * 1.5 + 1e-9);
+                    break;
+                }
+            }
+            for (int b = 0; b < bins; b++)
+                mid[b] = (magI[0][b] + magI[1][b]) / 2;
+
+            // Formant preserved: warp amplop cepstral.
+            if (faktorFormant != 1.0) {
+                if (reset || !gainSiap || m % 2 == 0) {
+                    double[] gainBaru = gainAmplopFormant(mid, fs, n,
+                            faktorFormant);
+                    if (reset || !gainSiap) {
+                        gainFormant = gainBaru;
+                        gainSiap = true;
+                    } else {
+                        for (int b = 0; b < bins; b++)
+                            gainFormant[b] += 0.58 * (gainBaru[b] - gainFormant[b]);
+                    }
+                }
+                for (int ch = 0; ch < 2; ch++)
+                    for (int b = 0; b < bins; b++)
+                        magI[ch][b] *= gainFormant[b];
+                for (int b = 0; b < bins; b++)
+                    mid[b] = (magI[0][b] + magI[1][b]) / 2;
+            }
+
+            // Puncak spektral (bersama kedua kanal: channels together).
+            double maksMid = 0;
+            for (int b = 0; b < bins; b++) maksMid = Math.max(maksMid, mid[b]);
+            int jumlahPuncak = 0;
+            if (maksMid > 1e-12)
+                for (int b = 1; b < bins - 1; b++)
+                    if (mid[b] >= mid[b - 1] && mid[b] >= mid[b + 1]
+                            && mid[b] > maksMid * 3e-5)
+                        puncakBin[jumlahPuncak++] = b;
+            if (!reset) {
+                // Majukan fase puncak dengan frekuensi sejati bingkai ini.
+                for (int i = 0; i < jumlahPuncak; i++) {
+                    int pk = puncakBin[i];
+                    for (int ch = 0; ch < 2; ch++) {
+                        double d = bB.fase[ch][pk] - bA.fase[ch][pk] - harap[pk];
+                        d -= 2 * Math.PI * Math.round(d / (2 * Math.PI));
+                        faseSintesis[ch][pk] += harap[pk] + d;
+                    }
+                }
+            }
+            if (jumlahPuncak > 0) {
+                // Identity phase locking: bin bukan puncak mengikuti fase
+                // analisis relatif terhadap puncak wilayahnya.
+                BingkaiAnalisis bFase = fracMag < 0.5 ? bA : bB;
+                int batasKiri = 0;
+                for (int i = 0; i < jumlahPuncak; i++) {
+                    int pk = puncakBin[i];
+                    int batasKanan = bins;
+                    if (i + 1 < jumlahPuncak) {
+                        int pk2 = puncakBin[i + 1];
+                        int lembah = pk;
+                        for (int b = pk; b <= pk2; b++)
+                            if (mid[b] < mid[lembah]) lembah = b;
+                        batasKanan = lembah;
+                    }
+                    for (int ch = 0; ch < 2; ch++) {
+                        double dasar = faseSintesis[ch][pk] - bFase.fase[ch][pk];
+                        for (int b = batasKiri; b < batasKanan; b++)
+                            faseSintesis[ch][b] = dasar + bFase.fase[ch][b];
+                    }
+                    batasKiri = batasKanan;
+                }
+            }
+
+            // Spektrum sintesis dikemas L + iR, satu IFFT untuk stereo.
+            for (int b = 0; b < bins; b++) {
+                double lRe = magI[0][b] * Math.cos(faseSintesis[0][b]);
+                double lIm = magI[0][b] * Math.sin(faseSintesis[0][b]);
+                double rRe = magI[1][b] * Math.cos(faseSintesis[1][b]);
+                double rIm = magI[1][b] * Math.sin(faseSintesis[1][b]);
+                re[b] = lRe - rIm;
+                im[b] = lIm + rRe;
+                if (b > 0 && b < bins - 1) {
+                    re[n - b] = lRe + rIm;
+                    im[n - b] = rRe - lIm;
+                }
+            }
+            fft(re, im, true);
+            int mulai = m * hop;
+            for (int i = 0; i < n; i++) {
+                out[(mulai + i) * 2] += (float) (re[i] * win[i]);
+                out[(mulai + i) * 2 + 1] += (float) (im[i] * win[i]);
+                bobot[mulai + i] += (float) (win[i] * win[i]);
+            }
+            pLalu = p;
+        }
+        for (int i = 0; i < panjangKeluar; i++)
+            if (bobot[i] > 1e-8) {
+                out[i * 2] /= bobot[i];
+                out[i * 2 + 1] /= bobot[i];
+            }
+        // Penjajaran pusat jendela: bingkai sintesis m berpusat di
+        // m*hop + n/2, padahal pusat analisisnya ter-regang R kali;
+        // potong mulai n(R+1)/2 supaya serangan tepat pada waktunya
+        // (tanpa ini tempo 0,5x bocor ~46 ms sebelum serangan).
+        int mulaiPotong = (int) Math.round(n * (R + 1) / 2);
+        int panjang = (int) Math.round(frames * R);
+        float[] hasil = new float[panjang * 2];
+        int salin = Math.min(panjang, panjangKeluar - mulaiPotong);
+        if (salin > 0)
+            System.arraycopy(out, mulaiPotong * 2, hasil, 0, salin * 2);
+        // Fade tepi satu hop (raised cosine): bingkai analisis di tepi
+        // terpotong lapis nol sehingga rekonstruksi di ujung melesat
+        // di atas puncak asli (terukur sinus 440 Hz nada +2: 0,572
+        // dari 0,5 di 65 sampel terakhir, 0,513 di awal) dan
+        // jagaPuncak lalu menurunkan SELURUH sinyal (RMS tinggal
+        // 0,87x). Fade anti-klik ini menahan lesatan tepi itu;
+        // sesudahnya puncak sisa 0,513 dan RMS terjaga 0,97x, isi
+        // tengah tidak tersentuh.
+        int fade = Math.min(hop, panjang / 4);
+        for (int i = 0; i < fade; i++) {
+            double g = 0.5 - 0.5 * Math.cos(Math.PI * i / fade);
+            hasil[i * 2] *= g;
+            hasil[i * 2 + 1] *= g;
+            int j = panjang - 1 - i;
+            hasil[j * 2] *= g;
+            hasil[j * 2 + 1] *= g;
+        }
+        return hasil;
+    }
+}

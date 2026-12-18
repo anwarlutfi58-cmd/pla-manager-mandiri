@@ -64,6 +64,15 @@ abstract class BerkasKepalaDaftar extends BerkasDasar {
         b.setText(label);
         b.setContentDescription(cd);
         WarnaAksen.terapkan(this, b);
+        // Jejak folder lama: teks 13sp, padding 8dp/6dp.
+        b.setTextSize(13);
+        b.setAllCaps(false);
+        b.setMinHeight(Ui.dp(this, 40));
+        b.setMinimumHeight(Ui.dp(this, 40));
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setPadding(Ui.dp(this, 8), Ui.dp(this, 6),
+                Ui.dp(this, 8), Ui.dp(this, 6));
         b.setOnClickListener(klik);
         jejak.addView(b);
         return b;
@@ -72,6 +81,7 @@ abstract class BerkasKepalaDaftar extends BerkasDasar {
     void pisahJejak(LinearLayout jejak, String teks) {
         TextView t = new TextView(this);
         t.setText(teks);
+        t.setTextSize(13);
         t.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         jejak.addView(t);
     }
@@ -85,6 +95,14 @@ abstract class BerkasKepalaDaftar extends BerkasDasar {
         kembali.setText("Kembali");
         kembali.setContentDescription("Kembali");
         WarnaAksen.terapkan(this, kembali);
+        // Tombol kembali lama ikon 40dp; teksnya tetap, ukuran sama.
+        kembali.setTextSize(12);
+        kembali.setAllCaps(false);
+        kembali.setMinHeight(Ui.dp(this, 40));
+        kembali.setMinimumHeight(Ui.dp(this, 40));
+        kembali.setMinWidth(0);
+        kembali.setMinimumWidth(0);
+        kembali.setPadding(Ui.dp(this, 8), 0, Ui.dp(this, 8), 0);
         kembali.setOnClickListener(v -> tanganiKembali());
         baris.addView(kembali);
         wadahKepala.addView(baris);
@@ -124,7 +142,9 @@ abstract class BerkasKepalaDaftar extends BerkasDasar {
             if (i == rantai.size() - 1) {
                 TextView kini = new TextView(this);
                 kini.setText(label);
-                kini.setTextSize(15);
+                kini.setTextSize(13);
+                kini.setPadding(Ui.dp(this, 8), Ui.dp(this, 6),
+                        Ui.dp(this, 8), Ui.dp(this, 6));
                 kini.setTypeface(kini.getTypeface(), android.graphics.Typeface.BOLD);
                 kini.setContentDescription(label + ", folder saat ini");
                 kini.setFocusable(true);
@@ -295,9 +315,18 @@ abstract class BerkasKepalaDaftar extends BerkasDasar {
         int sampai = MesinDaftar.sudahTampil(daftar.size(), halamanTampil);
         for (int i = 0; i < sampai; i++) {
             File f = daftar.get(i);
+            // Baris berkas PERSIS item_file.xml lama: padding 8dp,
+            // nama 15sp tebal maks 2 baris, jumlah folder 13sp di
+            // kanan baris nama, detail 12sp di bawahnya, tombol
+            // Opsi lainnya setinggi 40dp di kanan. Dulu satu tombol
+            // dua baris selebar layar (nama+detail sama besar,
+            // huruf kapital semua) sehingga terlihat besar-besar.
+            // Label TalkBack baris tetap labelButir utuh, satu kali.
             LinearLayout baris = new LinearLayout(this);
             baris.setOrientation(LinearLayout.HORIZONTAL);
             baris.setGravity(Gravity.CENTER_VERTICAL);
+            int padBaris = Ui.dp(this, 8);
+            baris.setPadding(padBaris, padBaris, padBaris, padBaris);
             if (!kategoriMode()) {
                 CheckBox centang = new CheckBox(this);
                 centang.setContentDescription("Tandai " + f.getName());
@@ -306,27 +335,63 @@ abstract class BerkasKepalaDaftar extends BerkasDasar {
                 centang.setOnClickListener(v -> alihTanda(f));
                 baris.addView(centang);
             }
-            Button butir = new Button(this);
-            if (f.isDirectory()) {
-                Integer n = jumlahAnak.get(f.getAbsolutePath());
-                butir.setText(n != null ? f.getName() + " (" + n + ")" : f.getName());
-            } else {
-                butir.setText(f.getName() + "\n" + metaButir(f));
-            }
-            butir.setContentDescription(labelButir(f));
-            WarnaAksen.terapkan(this, butir);
-            butir.setOnClickListener(v -> {
+            LinearLayout teksBaris = new LinearLayout(this);
+            teksBaris.setOrientation(LinearLayout.VERTICAL);
+            teksBaris.setContentDescription(labelButir(f));
+            teksBaris.setFocusable(true);
+            teksBaris.setOnClickListener(v -> {
                 if (modeTandai) alihTanda(f);
                 else bukaButir(f);
             });
-            butir.setOnLongClickListener(v -> { mulaiTandai(f); return true; });
-            baris.addView(butir, new LinearLayout.LayoutParams(
+            teksBaris.setOnLongClickListener(v -> { mulaiTandai(f); return true; });
+            LinearLayout barisNama = new LinearLayout(this);
+            barisNama.setOrientation(LinearLayout.HORIZONTAL);
+            barisNama.setGravity(Gravity.CENTER_VERTICAL);
+            TextView nama = new TextView(this);
+            nama.setText(f.getName());
+            nama.setTextSize(15);
+            nama.setTypeface(nama.getTypeface(), android.graphics.Typeface.BOLD);
+            nama.setMaxLines(2);
+            nama.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+            nama.setImportantForAccessibility(
+                    View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            barisNama.addView(nama, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            if (f.isDirectory()) {
+                Integer n = jumlahAnak.get(f.getAbsolutePath());
+                if (n != null) {
+                    TextView jumlah = new TextView(this);
+                    jumlah.setText("(" + n + ")");
+                    jumlah.setTextSize(13);
+                    jumlah.setPadding(Ui.dp(this, 8), 0, 0, 0);
+                    jumlah.setImportantForAccessibility(
+                            View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                    barisNama.addView(jumlah);
+                }
+            }
+            teksBaris.addView(barisNama);
+            if (!f.isDirectory()) {
+                TextView meta = new TextView(this);
+                meta.setText(metaButir(f));
+                meta.setTextSize(12);
+                meta.setImportantForAccessibility(
+                        View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                teksBaris.addView(meta);
+            }
+            baris.addView(teksBaris, new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             if (!kategoriMode()) {
                 Button opsi = new Button(this);
                 opsi.setText("Opsi lainnya");
                 opsi.setContentDescription("Opsi lainnya");
                 WarnaAksen.terapkan(this, opsi);
+                opsi.setTextSize(12);
+                opsi.setAllCaps(false);
+                opsi.setMinHeight(Ui.dp(this, 40));
+                opsi.setMinimumHeight(Ui.dp(this, 40));
+                opsi.setMinWidth(0);
+                opsi.setMinimumWidth(0);
+                opsi.setPadding(Ui.dp(this, 8), 0, Ui.dp(this, 8), 0);
                 opsi.setOnClickListener(v -> menuBerkas(f));
                 baris.addView(opsi);
             }

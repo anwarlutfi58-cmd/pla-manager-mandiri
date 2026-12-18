@@ -165,7 +165,9 @@ abstract class EditorAudioEkspor extends EditorAudioPratinjau {
         sesuaikanPilihanEkspor();
         LinearLayout isi = new LinearLayout(this);
         isi.setOrientation(LinearLayout.VERTICAL);
-        isi.setPadding(24, 24, 24, 24);
+        // Dialog ekspor lama: padding samping 20dp, atas 8dp.
+        isi.setPadding(Ui.dp(this, 20), Ui.dp(this, 8),
+                Ui.dp(this, 20), Ui.dp(this, 8));
         final boolean[] namaManual = {false};
         final EditText kolomNama = new EditText(this);
         Ui.teks(this, isi, "Format:");

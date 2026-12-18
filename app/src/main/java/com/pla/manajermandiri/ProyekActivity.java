@@ -79,6 +79,8 @@ public class ProyekActivity extends Activity {
         Button fab = new Button(this);
         fab.setText("Kembali");
         fab.setContentDescription("Kembali");
+        fab.setTextSize(14);
+        fab.setAllCaps(false);
         fab.setMinHeight(dp(56));
         WarnaAksen.terapkan(this, fab);
         fab.setOnClickListener(v -> finish());
@@ -104,6 +106,7 @@ public class ProyekActivity extends Activity {
         b.setText(label);
         b.setContentDescription(label);
         WarnaAksen.terapkan(this, b);
+        Ui.rapikanTombol(this, b);
         // Template hanya mengisi/menimpa kolom struktur, tanpa toast.
         b.setOnClickListener(v -> kolomStruktur.setText(struktur));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(

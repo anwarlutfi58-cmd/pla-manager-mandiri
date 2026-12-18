@@ -136,10 +136,11 @@ abstract class BerkasTransfer extends BerkasZipSalin {
             perbaruiProses(indeks, berkasDatar.size(), src.getName(),
                     labelDari, labelKe, tersalin[0], totalByte, true);
             File tujuanAkhir = tujuan;
+            final long totalByteAkhir = totalByte;
             boolean ok = salinSatu(src, tujuanAkhir, n -> {
                 tersalin[0] += n;
                 perbaruiProses(indeks, berkasDatar.size(), src.getName(),
-                        labelDari, labelKe, tersalin[0], totalByte, false);
+                        labelDari, labelKe, tersalin[0], totalByteAkhir, false);
             });
             if (transferBerhenti) {
                 try { tujuanAkhir.delete(); } catch (Exception ignored) {}
