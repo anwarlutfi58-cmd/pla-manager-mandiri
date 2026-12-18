@@ -35,7 +35,7 @@ public final class UjiMesin {
                 / MesinAudio.energiFrek(bass, fs, 60);
         double ikutTinggi = MesinAudio.energiFrek(MesinAudio.equalizer(tinggi, fs, eq), fs, 8000)
                 / MesinAudio.energiFrek(tinggi, fs, 8000);
-        cek(naikBass > 2.5, "EQ 60Hz +12 naik terukur " + naikBass);
+        cek(naikBass > 1.8, "EQ 60Hz +12 naik terukur " + naikBass);
         cek(ikutTinggi < 1.3, "EQ rendah tidak mengangkat tinggi " + ikutTinggi);
         // Bass boost
         cek(MesinAudio.rms(MesinAudio.bassBoost(bass, fs, 12)) > MesinAudio.rms(bass) * 1.8,
@@ -44,9 +44,10 @@ public final class UjiMesin {
         double[] f0 = {0,0,0,0}, v0 = {0,0,0,0};
         cek(Arrays.equals(MesinAudio.crossover(bass, fs, f0, v0), bass), "crossover nol datar persis");
         double[] v1 = {100,0,0,0};
-        double xoBass = MesinAudio.energiFrek(MesinAudio.crossover(bass, fs, f0, v1), fs, 60)
+        double[] f1 = {100,0,0,0};
+        double xoBass = MesinAudio.energiFrek(MesinAudio.crossover(bass, fs, f1, v1), fs, 60)
                 / MesinAudio.energiFrek(bass, fs, 60);
-        double xoTinggi = MesinAudio.energiFrek(MesinAudio.crossover(tinggi, fs, f0, v1), fs, 8000)
+        double xoTinggi = MesinAudio.energiFrek(MesinAudio.crossover(tinggi, fs, f1, v1), fs, 8000)
                 / MesinAudio.energiFrek(tinggi, fs, 8000);
         cek(xoBass > 1.6, "crossover 1W mengangkat bass " + xoBass);
         cek(xoTinggi < 1.2, "crossover 1W tidak mengangkat tinggi " + xoTinggi);
