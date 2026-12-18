@@ -171,15 +171,15 @@ abstract class MesinPdfDekripsiKunci extends MesinPdfDekripsiKripto {
         // Pengguna: hash(sandi + garam validasi U) == U[0..32)
         byte[] hashU = hashR56(sandi, Arrays.copyOfRange(u, 32, 40), null, r);
         if (Arrays.equals(hashU, Arrays.copyOf(u, 32))) {
-            byte[] kunciU = sha("SHA-256", sandi, Arrays.copyOfRange(u, 40, 48));
+            byte[] kunciU = hashR56(sandi, Arrays.copyOfRange(u, 40, 48), null, r);
             return aesCbc(kunciU, new byte[16], ue, false, false);
         }
         // Pemilik: hash(sandi + garam validasi O + U[0..48)) == O[0..32)
         byte[] hashO = hashR56(sandi, Arrays.copyOfRange(o, 32, 40),
                 Arrays.copyOf(u, 48), r);
         if (Arrays.equals(hashO, Arrays.copyOf(o, 32))) {
-            byte[] kunciO = sha("SHA-256", sandi, Arrays.copyOfRange(o, 40, 48),
-                    Arrays.copyOf(u, 48));
+            byte[] kunciO = hashR56(sandi, Arrays.copyOfRange(o, 40, 48),
+                    Arrays.copyOf(u, 48), r);
             return aesCbc(kunciO, new byte[16], oe, false, false);
         }
         throw new MesinBerkas.SandiSalahException("Kata sandi salah.");
@@ -212,10 +212,12 @@ abstract class MesinPdfDekripsiKunci extends MesinPdfDekripsiKripto {
             for (int i = 0; i < 16; i++) jumlah += e[i] & 0xFF;
             String alg = jumlah % 3 == 0 ? "SHA-256"
                     : jumlah % 3 == 1 ? "SHA-384" : "SHA-512";
-            k = Arrays.copyOf(sha(alg, e), 32);
+            // K utuh hasil hash (32/48/64 byte) dipakai putaran
+            // berikutnya; pemotongan 32 hanya di hasil akhir.
+            k = sha(alg, e);
             putaran++;
             if (putaran >= 64 && (e[e.length - 1] & 0xFF) <= putaran - 32) break;
         }
-        return k;
+        return Arrays.copyOf(k, 32);
     }
 }

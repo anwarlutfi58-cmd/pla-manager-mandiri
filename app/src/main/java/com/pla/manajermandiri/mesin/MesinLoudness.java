@@ -54,51 +54,116 @@ public final class MesinLoudness extends MesinAudioDasar {
         return r <= 0 ? -70 : 20 * Math.log10(r);
     }
 
-    // ===== Loudness BS.1770 (K-weighting) =====
-    /** Ukur berkas: {LUFS terintegrasi bergating, LRA LU, True Peak dBFS}. */
-    public static double[] ukurLoudness(float[] in, int fs) {
-        int frames = in.length / 2;
-        if (frames == 0) return new double[]{-70, 0, -70};
-        // K-weighting: rak tinggi + highpass RLB (koefisien RBJ pendekatan).
-        float[] k = jalankanBiquad(in, () -> Biquad.highShelf(fs, 1681, 4.0));
-        k = jalankanBiquad(k, () -> Biquad.highPass(fs, 38, 0.5));
-        int blok = Math.max(1, fs * 400 / 1000);
-        int lompat = Math.max(1, fs * 100 / 1000);
-        java.util.List<Double> energiBlok = new java.util.ArrayList<>();
-        for (int mulai = 0; mulai + blok <= frames; mulai += lompat) {
-            double jumlah = 0;
-            for (int i = mulai; i < mulai + blok; i++)
-                jumlah += (double) k[i * 2] * k[i * 2]
-                        + (double) k[i * 2 + 1] * k[i * 2 + 1];
-            energiBlok.add(jumlah / blok);
+    // ===== Loudness BS.1770 (K-weighting sungguhan) =====
+    /**
+     * Koefisien pre-filter BS.1770 (rak tinggi peniru kepala) untuk
+     * laju sampel berapa pun: prototipe analog f0 = 1681,974450955533
+     * Hz, G = +3,999843853973347 dB, Q = 0,7071752369554196, diubah ke
+     * digital dengan transformasi bilinear eksak (K = tan(pi f0/fs),
+     * Vh = 10^(G/20), Vb = Vh^0,4996667741545416). Bukan pendekatan
+     * RBJ. Pada 48 kHz hasilnya persis tabel BS.1770:
+     * b = {1,53512485958697; -2,69169618940638; 1,19839281085285},
+     * a = {1; -1,69065929318241; 0,73248077421585}.
+     *
+     * @return {b0, b1, b2, a1, a2}
+     */
+    static double[] koefPreFilter(int fs) {
+        double f0 = 1681.974450955533, g = 3.999843853973347;
+        double q = 0.7071752369554196;
+        double k = Math.tan(Math.PI * f0 / fs);
+        double vh = Math.pow(10, g / 20.0);
+        double vb = Math.pow(vh, 0.4996667741545416);
+        double a0 = 1 + k / q + k * k;
+        return new double[]{
+                (vh + vb * k / q + k * k) / a0,
+                2 * (k * k - vh) / a0,
+                (vh - vb * k / q + k * k) / a0,
+                2 * (k * k - 1) / a0,
+                (1 - k / q + k * k) / a0};
+    }
+
+    /**
+     * Koefisien highpass RLB BS.1770: prototipe analog f0 =
+     * 38,13547087602444 Hz, Q = 0,5003270373238773, bilinear eksak.
+     * Pembilangnya persis {1, -2, 1} seperti tabel BS.1770; pada
+     * 48 kHz a = {1; -1,99004745483398; 0,99007225036621}.
+     *
+     * @return {b0, b1, b2, a1, a2}
+     */
+    static double[] koefRlb(int fs) {
+        double f0 = 38.13547087602444, q = 0.5003270373238773;
+        double k = Math.tan(Math.PI * f0 / fs);
+        double a0 = 1 + k / q + k * k;
+        return new double[]{1, -2, 1,
+                2 * (k * k - 1) / a0,
+                (1 - k / q + k * k) / a0};
+    }
+
+    /** Keadaan biquad berpresisi double (RLB 38 Hz peka di float). */
+    private static final class KeadaanBiquad {
+        double x1, x2, y1, y2;
+        double proses(double[] c, double x) {
+            double y = c[0] * x + c[1] * x1 + c[2] * x2 - c[3] * y1 - c[4] * y2;
+            x2 = x1; x1 = x; y2 = y1; y1 = y;
+            return y;
         }
-        if (energiBlok.isEmpty()) {
-            double jumlah = 0;
-            for (float v : k) jumlah += (double) v * v;
-            energiBlok.add(jumlah / Math.max(1, frames));
-        }
-        double lufs = gatedLufs(energiBlok);
-        // LRA: loudness jangka pendek 3 detik, persentil 10..95 bergating.
-        int blok3 = Math.max(1, fs * 3);
-        java.util.List<Double> jangkaPendek = new java.util.ArrayList<>();
-        if (frames >= blok3) {
-            for (int mulai = 0; mulai + blok3 <= frames; mulai += lompat) {
-                double jumlah = 0;
-                for (int i = mulai; i < mulai + blok3; i++)
-                    jumlah += (double) k[i * 2] * k[i * 2]
-                            + (double) k[i * 2 + 1] * k[i * 2 + 1];
-                double e = jumlah / blok3;
-                if (e > 0) jangkaPendek.add(-0.691 + 10 * Math.log10(e));
+    }
+
+    /** K-weighting kedua kanal: pre-filter lalu RLB, satu lintasan. */
+    private static float[] saringK(float[] in, int frames, int fs) {
+        double[] pre = koefPreFilter(fs), rlb = koefRlb(fs);
+        KeadaanBiquad[] tahapPre = {new KeadaanBiquad(), new KeadaanBiquad()};
+        KeadaanBiquad[] tahapRlb = {new KeadaanBiquad(), new KeadaanBiquad()};
+        float[] out = new float[frames * 2];
+        for (int i = 0; i < frames; i++) {
+            for (int kanal = 0; kanal < 2; kanal++) {
+                double y = tahapPre[kanal].proses(pre, in[i * 2 + kanal]);
+                out[i * 2 + kanal] = (float) tahapRlb[kanal].proses(rlb, y);
             }
         }
-        double lra = 0;
-        if (jangkaPendek.size() >= 2) {
-            java.util.Collections.sort(jangkaPendek);
-            double bawah = jangkaPendek.get((int) (jangkaPendek.size() * 0.10));
-            double atas = jangkaPendek.get(
-                    Math.min(jangkaPendek.size() - 1, (int) (jangkaPendek.size() * 0.95)));
-            lra = Math.max(0, atas - bawah);
+        return out;
+    }
+
+    /** Loudness satu blok dari energi rata-ratanya (kedua kanal, G=1). */
+    private static double loudnessDariEnergi(double energi) {
+        return energi > 0 ? -0.691 + 10 * Math.log10(energi)
+                : Double.NEGATIVE_INFINITY;
+    }
+
+    /**
+     * Ukur berkas: {LUFS terintegrasi bergating, LRA LU, True Peak dBFS}.
+     * Terintegrasi BS.1770: blok 400 ms tumpang-tindih 75% (lompat
+     * 100 ms), gerbang mutlak -70 LUFS lalu gerbang relatif -10 LU.
+     * LRA EBU Tech 3342: loudness jangka pendek 3 detik lompat 100 ms,
+     * gerbang mutlak -70 LUFS dan relatif -20 LU, selisih persentil
+     * 95 dan 10. Hening penuh = {-70, 0, -70}.
+     */
+    public static double[] ukurLoudness(float[] in, int fs) {
+        int frames = in.length / 2;
+        if (frames == 0 || fs <= 0) return new double[]{-70, 0, -70};
+        float[] k = saringK(in, frames, fs);
+        // Jumlah awalan energi per frame: energi blok mana pun O(1),
+        // lagu panjang tidak membayar blok x tumpang-tindih.
+        double[] awalan = new double[frames + 1];
+        for (int i = 0; i < frames; i++) {
+            double l = k[i * 2], r = k[i * 2 + 1];
+            awalan[i + 1] = awalan[i] + l * l + r * r;
         }
+        int blok = Math.max(1, (int) Math.round(fs * 0.400));
+        int lompat = Math.max(1, (int) Math.round(fs * 0.100));
+        double[] energiBlok;
+        if (frames >= blok) {
+            energiBlok = new double[(frames - blok) / lompat + 1];
+            for (int b = 0; b < energiBlok.length; b++) {
+                int mulai = b * lompat;
+                energiBlok[b] = (awalan[mulai + blok] - awalan[mulai]) / blok;
+            }
+        } else {
+            // Lebih pendek dari 400 ms: satu blok sepanjang sinyal.
+            energiBlok = new double[]{awalan[frames] / frames};
+        }
+        double lufs = gatedLufs(energiBlok);
+        double lra = hitungLra(awalan, frames, fs, lompat);
         // True peak: interpolasi 4x (Catmull-Rom) antar sampel.
         double puncak = 0;
         for (int c = 0; c < 2; c++) {
@@ -120,21 +185,72 @@ public final class MesinLoudness extends MesinAudioDasar {
         return new double[]{lufs, lra, tpDb};
     }
 
-    static double gatedLufs(java.util.List<Double> energiBlok) {
+    /**
+     * LUFS terintegrasi bergating BS.1770 dari energi blok 400 ms:
+     * gerbang mutlak -70 LUFS, lalu gerbang relatif 10 LU di bawah
+     * loudness hasil gerbang mutlak. Tanpa blok yang lolos = -70.
+     */
+    static double gatedLufs(double[] energiBlok) {
         double jumlah = 0; int n = 0;
-        for (double e : energiBlok) {
-            double l = e > 0 ? -0.691 + 10 * Math.log10(e) : -70;
-            if (l > -70) { jumlah += e; n++; }
-        }
+        for (double e : energiBlok)
+            if (loudnessDariEnergi(e) > -70) { jumlah += e; n++; }
         if (n == 0) return -70;
-        double awal = -0.691 + 10 * Math.log10(jumlah / n);
-        double ambangRelatif = awal - 10;
+        double ambangRelatif = loudnessDariEnergi(jumlah / n) - 10;
         jumlah = 0; n = 0;
         for (double e : energiBlok) {
-            double l = e > 0 ? -0.691 + 10 * Math.log10(e) : -70;
+            double l = loudnessDariEnergi(e);
             if (l > -70 && l > ambangRelatif) { jumlah += e; n++; }
         }
-        return n == 0 ? awal : -0.691 + 10 * Math.log10(jumlah / n);
+        return n == 0 ? -70 : loudnessDariEnergi(jumlah / n);
+    }
+
+    static double gatedLufs(java.util.List<Double> energiBlok) {
+        double[] e = new double[energiBlok.size()];
+        for (int i = 0; i < e.length; i++) e[i] = energiBlok.get(i);
+        return gatedLufs(e);
+    }
+
+    /**
+     * LRA (EBU Tech 3342) dari jumlah awalan energi K: loudness
+     * jangka pendek jendela 3 detik lompat 100 ms, disaring gerbang
+     * mutlak -70 LUFS dan gerbang relatif -20 LU di bawah loudness
+     * rata-rata energi yang lolos gerbang mutlak, lalu persentil 95
+     * dikurangi persentil 10 dari sisanya. Sinyal &lt; 3 detik atau
+     * kurang dari dua nilai lolos = 0.
+     */
+    private static double hitungLra(double[] awalan, int frames,
+                                    int fs, int lompat) {
+        int blok3 = fs * 3;
+        if (frames < blok3) return 0;
+        int jumlahBlok = (frames - blok3) / lompat + 1;
+        double[] energi = new double[jumlahBlok];
+        for (int b = 0; b < jumlahBlok; b++) {
+            int mulai = b * lompat;
+            energi[b] = (awalan[mulai + blok3] - awalan[mulai]) / blok3;
+        }
+        double jumlah = 0; int n = 0;
+        for (double e : energi)
+            if (loudnessDariEnergi(e) > -70) { jumlah += e; n++; }
+        if (n < 2) return 0;
+        double ambangRelatif = loudnessDariEnergi(jumlah / n) - 20;
+        double[] lolos = new double[n];
+        int m = 0;
+        for (double e : energi) {
+            double l = loudnessDariEnergi(e);
+            if (l > -70 && l > ambangRelatif) lolos[m++] = l;
+        }
+        if (m < 2) return 0;
+        java.util.Arrays.sort(lolos, 0, m);
+        return Math.max(0, persentil(lolos, m, 0.95) - persentil(lolos, m, 0.10));
+    }
+
+    /** Persentil interpolasi lurus dari larik terurut [0, n). */
+    private static double persentil(double[] terurut, int n, double p) {
+        double posisi = p * (n - 1);
+        int bawah = (int) Math.floor(posisi);
+        int atas = Math.min(n - 1, bawah + 1);
+        return terurut[bawah]
+                + (terurut[atas] - terurut[bawah]) * (posisi - bawah);
     }
 
     /** Normalisasi ke target LUFS, langit true-peak dBTP (loudnorm lama). */

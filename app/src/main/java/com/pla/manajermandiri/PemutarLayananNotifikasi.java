@@ -47,11 +47,13 @@ abstract class PemutarLayananNotifikasi extends PemutarLayananPutar {
     }
 
     void tampilkanNotifikasi(boolean sedangPutar) {
+        if (ditutupPengguna) return;
         try {
             String nama = berkasKini != null ? new File(berkasKini).getName()
                     : (judul == null || judul.isEmpty() ? "Musik" : judul);
             int durasi = durasiMs();
             int pos = posisiMs();
+            perbaruiMetadataSesi();
             perbaruiKeadaanSesi(sedangPutar);
             PendingIntent sebelum = intentAksi(AKSI_SEBELUMNYA, 10);
             PendingIntent putarJeda = intentAksi(AKSI_PUTAR_JEDA, 11);
@@ -77,6 +79,8 @@ abstract class PemutarLayananNotifikasi extends PemutarLayananPutar {
                     .setCategory(Notification.CATEGORY_TRANSPORT)
                     .setStyle(new Notification.MediaStyle()
                             .setShowActionsInCompactView(0, 1, 2)
+                            .setShowCancelButtonInCompactView(true)
+                            .setCancelButtonIntent(tutup)
                             .setMediaSession(sesiMedia != null
                                     ? sesiMedia.getSessionToken() : null))
                     .addAction(android.R.drawable.ic_media_previous,
@@ -85,7 +89,13 @@ abstract class PemutarLayananNotifikasi extends PemutarLayananPutar {
                                     : android.R.drawable.ic_media_play,
                             sedangPutar ? "Jeda" : "Putar", putarJeda)
                     .addAction(android.R.drawable.ic_media_next,
-                            "Berikutnya", berikut);
+                            "Berikutnya", berikut)
+                    .addAction(android.R.drawable.ic_menu_close_clear_cancel,
+                            "Tutup", tutup);
+            // Kemajuan + durasi lagu tampil dan bergerak (diperbarui
+            // tiap detik pembaru, dan sistem mengekstrapolasi dari
+            // metadata durasi + PlaybackState posisi/kecepatan).
+            if (durasi > 0) b.setProgress(durasi, Math.min(pos, durasi), false);
             startForeground(ID_NOTIF, b.build());
             if (!sedangPutar) {
                 // Jeda: lepas dari latar depan tetapi notifikasi tetap
@@ -109,7 +119,7 @@ abstract class PemutarLayananNotifikasi extends PemutarLayananPutar {
                             | PlaybackState.ACTION_SEEK_TO)
                     .setState(sedangPutar ? PlaybackState.STATE_PLAYING
                                     : PlaybackState.STATE_PAUSED,
-                            posisiMs(), 1.0f)
+                            posisiMs(), sedangPutar ? 1.0f : 0.0f)
                     .build());
         } catch (Exception ignored) {}
     }

@@ -222,10 +222,29 @@ abstract class PemisahSuaraAdbDialog extends PemisahSuaraKeluaran {
         }
     }
 
-    /** Buka aplikasi Shizuku bila ada; jujur bila tidak terpasang.
-     *  Tanpa pustaka Shizuku, izin/keberjalanannya tidak bisa
-     *  diperiksa dari sini — status hanya mengaku terpasang/tidak. */
+    /** Tombol Shizuku: server jalan tetapi izin belum ada = minta
+     *  izin (dialog konfirmasi Shizuku); izin sudah ada = kabari;
+     *  server belum jalan = buka aplikasi Shizuku; tidak terpasang
+     *  = jujur, jalan utama tetap ADB bawaan. */
     void bukaShizuku() {
+        if (MesinShizuku.hidup() && !MesinShizuku.izinAda(this)) {
+            boolean terkirim = MesinShizuku.mintaIzin(6101);
+            Toast.makeText(this, terkirim
+                    ? "Meminta izin Shizuku. Setujui dialog Shizuku yang "
+                            + "tampil, lalu kembali ke layar ini."
+                    : "Permintaan izin Shizuku gagal terkirim. Buka "
+                            + "aplikasi Shizuku dan izinkan PLA Manajer "
+                            + "di sana.",
+                    Toast.LENGTH_LONG).show();
+            segarkanStatusKoneksi(false);
+            return;
+        }
+        if (MesinShizuku.hidup() && MesinShizuku.izinAda(this)) {
+            Toast.makeText(this, "Shizuku jalan dan izin sudah diberikan.",
+                    Toast.LENGTH_SHORT).show();
+            segarkanStatusKoneksi(false);
+            return;
+        }
         if (shizukuTerpasang()) {
             Intent i = getPackageManager()
                     .getLaunchIntentForPackage("moe.shizuku.privileged.api");

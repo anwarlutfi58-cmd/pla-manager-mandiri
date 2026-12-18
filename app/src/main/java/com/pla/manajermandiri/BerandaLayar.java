@@ -96,7 +96,7 @@ abstract class BerandaLayar extends BerandaDasar {
         setContentView(akar);
 
         // Kepala Beranda lama: judul 20sp tebal di kiri, Segarkan
-        // (ikon 40dp) di kanan, satu baris.
+        // (tombol ikon 40dp) di kanan, satu baris.
         LinearLayout kepalaBeranda = new LinearLayout(this);
         kepalaBeranda.setOrientation(LinearLayout.HORIZONTAL);
         kepalaBeranda.setGravity(Gravity.CENTER_VERTICAL);
@@ -109,17 +109,19 @@ abstract class BerandaLayar extends BerandaDasar {
         WarnaAksen.terapkanJudul(this, judulBeranda);
         kepalaBeranda.addView(judulBeranda, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        // Tombol Segarkan persis lama: tombol ikon 40x40dp di kanan
+        // judul, tanpa teks; label TalkBack tetap "Segarkan".
         btnSegarkan = new Button(this);
-        btnSegarkan.setText("Segarkan");
+        btnSegarkan.setText("");
         btnSegarkan.setContentDescription("Segarkan");
         WarnaAksen.terapkan(this, btnSegarkan);
-        btnSegarkan.setTextSize(12);
-        btnSegarkan.setAllCaps(false);
         btnSegarkan.setMinHeight(Ui.dp(this, 40));
         btnSegarkan.setMinimumHeight(Ui.dp(this, 40));
-        btnSegarkan.setMinWidth(0);
-        btnSegarkan.setMinimumWidth(0);
-        btnSegarkan.setPadding(Ui.dp(this, 8), 0, Ui.dp(this, 8), 0);
+        btnSegarkan.setMinWidth(Ui.dp(this, 40));
+        btnSegarkan.setMinimumWidth(Ui.dp(this, 40));
+        btnSegarkan.setPadding(Ui.dp(this, 8), Ui.dp(this, 8),
+                Ui.dp(this, 8), Ui.dp(this, 8));
+        IkonGambar.pasangSegarkan(this, btnSegarkan);
         btnSegarkan.setOnClickListener(v -> segarkanDariTombol());
         kepalaBeranda.addView(btnSegarkan);
         LinearLayout.LayoutParams lpKepala = new LinearLayout.LayoutParams(

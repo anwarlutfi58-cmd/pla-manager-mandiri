@@ -10,18 +10,16 @@ import android.media.audiofx.DynamicsProcessing;
 import android.media.audiofx.Equalizer;
 import android.os.Build;
 import android.os.Bundle;
-import android.text.InputType;
-import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.ViewGroup;
 import android.widget.Button;
-import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
-/** Bagian EqualizerActivity: keadaan, kolom angka, label bass/way/pita dan segarkan.
+/** Bagian EqualizerActivity: keadaan, penggeser, label bass/way/pita dan segarkan.
  * Ubah bagian ini hanya di berkas ini; bagian lain tidak ikut berubah.
  * Kelas induk EqualizerActivity, bukan layar/kelas tersendiri. */
 abstract class EqualizerKontrol extends EqualizerLayar {
@@ -44,30 +42,31 @@ abstract class EqualizerKontrol extends EqualizerLayar {
             pitaDb[i] = jepit(p.getInt("eq_band_" + FREK[i], 0), -15, 15);
     }
 
-    /** Kolom angka: langsung berlaku saat diketik, tanpa Enter. */
-    EditText kolom(LinearLayout isi, int nilaiAwal, String keterangan,
-                   java.util.function.IntConsumer berubah) {
-        EditText e = new EditText(this);
-        e.setText(String.valueOf(nilaiAwal));
-        e.setInputType(InputType.TYPE_CLASS_NUMBER
-                | InputType.TYPE_NUMBER_FLAG_SIGNED);
-        e.setContentDescription(keterangan + ", kini " + nilaiAwal);
-        e.addTextChangedListener(new TextWatcher() {
-            public void beforeTextChanged(CharSequence s, int st, int c, int af) {}
-            public void onTextChanged(CharSequence s, int st, int b, int c) {}
-            public void afterTextChanged(android.text.Editable s) {
-                if (abaikan) return;
-                try {
-                    int v = Integer.parseInt(s.toString().trim());
-                    e.setContentDescription(keterangan + ", kini " + v);
-                    berubah.accept(v);
-                } catch (Exception ignored) {}
+    /** Penggeser persis pla-Manager lama (SeekBar): langsung berlaku
+     *  saat digeser; keterangan TalkBack diperbarui gambarLabel*
+     *  supaya nilai kini terbaca ("Pita 1 kHz, 0 desibel" dsb).
+     *  langkahTombol 0 = bawaan Android (lama hanya crossover yang
+     *  memasang keyProgressIncrement 10). */
+    SeekBar penggeser(LinearLayout isi, int maks, int nilaiAwal, int langkahTombol,
+                      String keterangan, java.util.function.IntConsumer berubah) {
+        SeekBar s = new SeekBar(this);
+        s.setMax(maks);
+        s.setProgress(nilaiAwal);
+        if (langkahTombol > 0) s.setKeyProgressIncrement(langkahTombol);
+        s.setContentDescription(keterangan);
+        WarnaAksen.terapkan(this, s);
+        s.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar sb, int nilai, boolean dariPengguna) {
+                if (abaikan || !dariPengguna) return;
+                berubah.accept(nilai);
             }
+            public void onStartTrackingTouch(SeekBar sb) {}
+            public void onStopTrackingTouch(SeekBar sb) {}
         });
-        isi.addView(e, new LinearLayout.LayoutParams(
+        isi.addView(s, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
-        return e;
+        return s;
     }
 
     static int jepit(int v, int bawah, int atas) {
@@ -78,6 +77,8 @@ abstract class EqualizerKontrol extends EqualizerLayar {
         String t = "Bass Boost: " + bassPersen + "%";
         labelBass.setText(t);
         labelBass.setContentDescription(t);
+        if (geserBass != null) geserBass.setContentDescription(
+                "Penggeser Bass Boost, " + bassPersen + " persen");
     }
 
     /** Titik Hz lurus dari persen: 0% batas bawah, 100% batas atas
@@ -94,18 +95,26 @@ abstract class EqualizerKontrol extends EqualizerLayar {
                 + hzWay(way) + " Hz";
         labelFrekWay[way].setText(f);
         labelFrekWay[way].setContentDescription(f);
+        if (geserFrekWay[way] != null) geserFrekWay[way].setContentDescription(
+                "Frekuensi " + nama + " " + frekWay[way] + " persen, "
+                        + hzWay(way) + " Hz");
         String v = "Volume " + nama + " " + volWay[way] + "%";
         labelVolWay[way].setText(v);
         labelVolWay[way].setContentDescription(v);
+        if (geserVolWay[way] != null) geserVolWay[way].setContentDescription(
+                "Volume " + nama + " " + volWay[way] + " persen");
     }
 
     void gambarLabelPita(int pita) {
         // Label persis lama: >=1000 Hz ditulis kHz pembagian integer.
         String nama = FREK[pita] >= 1000
                 ? (FREK[pita] / 1000) + " kHz" : FREK[pita] + " Hz";
-        String t = nama + ": " + pitaDb[pita] + " dB";
+        // Label teks persis lama: "1 kHz : 0 dB".
+        String t = nama + " : " + pitaDb[pita] + " dB";
         labelPita[pita].setText(t);
         labelPita[pita].setContentDescription(
+                "Pita " + nama + ", " + pitaDb[pita] + " desibel");
+        if (geserPita[pita] != null) geserPita[pita].setContentDescription(
                 "Pita " + nama + ", " + pitaDb[pita] + " desibel");
     }
 
@@ -120,14 +129,15 @@ abstract class EqualizerKontrol extends EqualizerLayar {
         for (int i = 0; i < 32; i++) e.putInt("eq_band_" + FREK[i], 0);
         e.apply();
         abaikan = true;
-        kolomBass.setText("0");
+        geserBass.setProgress(0);
         for (int w = 0; w < 4; w++) {
-            kolomFrekWay[w].setText("0");
-            kolomVolWay[w].setText("0");
+            geserFrekWay[w].setProgress(0);
+            geserVolWay[w].setProgress(0);
             gambarLabelWay(w);
         }
         for (int i = 0; i < 32; i++) {
-            kolomPita[i].setText("0");
+            // Pita nol dB = posisi tengah penggeser lama (15 dari 30).
+            geserPita[i].setProgress(15);
             gambarLabelPita(i);
         }
         gambarLabelBass();

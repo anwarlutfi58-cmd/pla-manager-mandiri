@@ -126,7 +126,7 @@ public final class MesinAudio extends MesinAudioDasar {
     /** Teruskan ke MesinEfekAudio. */
     public static float[] gemaRuangan(float[] in, int fs, double ekorDetik,
                                       int predelayMs, double lpHz, double basah) {
-        return MesinEfekAudio.gemaRuangan(in, fs, ekorDetik, predelayMs, lpHz, basah);
+        return MesinReverbKonvolusi.gemaKonvolusi(in, fs, ekorDetik, predelayMs, lpHz, basah);
     }
 
     /** Teruskan ke MesinEfekAudio. */

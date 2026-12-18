@@ -111,12 +111,28 @@ abstract class PemisahSuaraStatusKoneksi extends PemisahSuaraAdbDialog {
                             + "Debugging Nirkabel");
         }
 
-        aturTeks(statusShizuku, shizukuTerpasang()
-                ? "Shizuku: terpasang di HP ini. Ketuk Buka Shizuku untuk "
-                        + "membukanya; jalan utama mode ini tetap ADB bawaan."
-                : "Shizuku: tidak terpasang. Tidak apa-apa — jalan utama "
-                        + "mode ini adalah ADB bawaan di atas, Shizuku hanya "
-                        + "cadangan.");
+        // Status Shizuku dari binder sungguhan (MesinShizuku buatan
+        // sendiri): hidup/tidak, izin aplikasi ini, uid server.
+        String shizuku;
+        if (!shizukuTerpasang())
+            shizuku = "Shizuku: tidak terpasang. Tidak apa-apa — jalan utama "
+                    + "mode ini adalah ADB bawaan di atas, Shizuku hanya "
+                    + "cadangan.";
+        else if (!MesinShizuku.hidup())
+            shizuku = "Shizuku: terpasang, tetapi servernya belum jalan "
+                    + "atau binder belum diterima. Buka aplikasi Shizuku "
+                    + "dan jalankan servernya; jalan ADB bawaan tetap bisa "
+                    + "dipakai.";
+        else if (MesinShizuku.izinAda(this))
+            shizuku = "Shizuku: jalan dan izin diberikan (uid server "
+                    + MesinShizuku.uidServer() + "). Pemisahan memakai "
+                    + "jalur shell Shizuku; ADB bawaan jadi cadangan.";
+        else
+            shizuku = "Shizuku: jalan (uid server "
+                    + MesinShizuku.uidServer() + "), tetapi izin untuk "
+                    + "aplikasi ini belum diberikan. Ketuk Buka Shizuku "
+                    + "untuk meminta izin.";
+        aturTeks(statusShizuku, shizuku);
         segarkanTombolKelompok();
     }
 

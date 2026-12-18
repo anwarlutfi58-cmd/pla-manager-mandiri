@@ -76,6 +76,10 @@ public class UjiMesin {
         UjiMesinDaftar.jalankan();
         UjiMesinEditorAudio.jalankan();
         UjiMesinNadaTempo.jalankan();
+        UjiSisaAudio.main(args); lulus++;
+        UjiSisaArsip.main(args); lulus++;
+        UjiSisaPdfR6.main(args); lulus++;
+        UjiSisaNotif.main(args); lulus++;
         System.out.println("SEMUA UJI MESIN LULUS: " + lulus);
     }
 }

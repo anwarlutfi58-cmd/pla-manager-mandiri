@@ -128,8 +128,8 @@ abstract class BerandaDasar extends Activity {
 
     /** bawaan null = ikut eq_enabled (migrasi saklar Equalizer lama). */
     // Grid menu Beranda persis lama: 3 kolom, kartu padding 8dp,
-    // label 12sp (lama ikon 40dp di atas label 12sp; di sini teks
-    // saja, label dan urutannya sama). Dulu tiap menu tombol
+    // ikon buatan sendiri 40dp (penyimpanan 48dp) di atas label
+    // 12sp, label dan urutannya sama. Dulu tiap menu tombol
     // selebar layar bertumpuk sehingga Beranda terlihat besar.
     LinearLayout barisGridKini;
 

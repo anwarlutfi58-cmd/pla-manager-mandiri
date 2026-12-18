@@ -69,6 +69,71 @@ abstract class PemisahSuaraSaklar extends PemisahSuaraPemilih {
         }
         simpanRute(); // berkas peta terbaru sebelum penolong dinyalakan
         umumkan("Menyambungkan penolong, tunggu sebentar.");
+        // Izin Shizuku ada: jalur shell Shizuku dipakai lebih dulu;
+        // gagal di tengah jalan = jatuh ke ADB bawaan di bawah.
+        if (MesinShizuku.izinAda(this)) {
+            nyalakanLewatShizuku();
+            return;
+        }
+        nyalakanLewatAdb();
+    }
+
+    /** Nyalakan penolong lewat shell Shizuku, buktikan dari berkas
+     *  status pid-nya; gagal = fallback ADB bawaan. */
+    void nyalakanLewatShizuku() {
+        String apk = getApplicationInfo().sourceDir;
+        int fokus = Ui.prefs(this).getInt("pemisah_multifocus", 0);
+        String argFokus = fokus == 1 ? " multifocus-on"
+                : fokus == 2 ? " multifocus-off" : "";
+        String perintah = "CLASSPATH=" + AdbPenolong.kutip(apk)
+                + " nohup app_process /system/bin"
+                + " com.pla.manajermandiri.PlaRouteHelper"
+                + " " + AdbPenolong.kutip(berkasPeta().getAbsolutePath())
+                + " " + AdbPenolong.kutip(berkasStatus().getAbsolutePath())
+                + argFokus
+                + " >/dev/null 2>&1 & echo PLA_PID:$!";
+        try {
+            Files.deleteIfExists(new File(
+                    berkasStatus().getAbsolutePath() + ".stop").toPath());
+        } catch (Exception ignored) {}
+        MesinShizuku.jalankanShell(perintah, (berhasil, keluar) -> {
+            int pid = -1;
+            if (berhasil) {
+                for (String baris : keluar.split("\n"))
+                    if (baris.trim().startsWith("PLA_PID:"))
+                        try {
+                            pid = Integer.parseInt(
+                                    baris.trim().substring(8).trim());
+                        } catch (Exception ignored) {}
+            }
+            // Tunggu berkas status dari pid itu (penolong menulisnya).
+            com.pla.manajermandiri.mesin.MesinRute.Status st = null;
+            long batas = System.currentTimeMillis() + 6000;
+            while (pid > 0 && System.currentTimeMillis() < batas) {
+                st = bacaStatus();
+                if (st != null && st.pid == pid) break;
+                st = null;
+                try { Thread.sleep(400); } catch (Exception ignored) {}
+            }
+            final com.pla.manajermandiri.mesin.MesinRute.Status statusAkhir = st;
+            final int pidAkhir = pid;
+            runOnUiThread(() -> {
+                if (statusAkhir != null && statusAkhir.galat.isEmpty()) {
+                    umumkan("Pemisah suara menyala lewat Shizuku. Penolong "
+                            + "hidup, pid " + pidAkhir + ", "
+                            + statusAkhir.ruteTerpasang.size()
+                            + " rute terpasang.");
+                    Ui.nadaSelesai(this);
+                } else {
+                    umumkan("Jalur Shizuku belum berhasil, mencoba ADB "
+                            + "bawaan.");
+                    nyalakanLewatAdb();
+                }
+            });
+        });
+    }
+
+    void nyalakanLewatAdb() {
         AdbMandiri.temukanPort(this, false, (ok, host, port, pesan) -> {
             String h = host;
             int p = port;
@@ -97,6 +162,50 @@ abstract class PemisahSuaraSaklar extends PemisahSuaraPemilih {
 
     void matikan() {
         umumkan("Mematikan penolong, memeriksa pid-nya benar-benar hilang.");
+        // Izin Shizuku ada: matikan lewat shell Shizuku dulu;
+        // gagal = fallback ADB bawaan di bawah.
+        if (MesinShizuku.izinAda(this)) {
+            matikanLewatShizuku();
+            return;
+        }
+        matikanLewatAdb();
+    }
+
+    /** Matikan penolong lewat shell Shizuku: berkas .stop, lalu
+     *  kill pid dari berkas status, buktikan pid hilang. */
+    void matikanLewatShizuku() {
+        com.pla.manajermandiri.mesin.MesinRute.Status st = bacaStatus();
+        int pid = st != null ? st.pid : -1;
+        try {
+            Files.write(new File(berkasStatus().getAbsolutePath() + ".stop")
+                    .toPath(), new byte[0]);
+        } catch (Exception ignored) {}
+        if (pid <= 0) {
+            runOnUiThread(() -> umumkan(
+                    "Pemisah suara mati. Penolong memang tidak jalan, "
+                            + "tidak ada pid tercatat."));
+            return;
+        }
+        String perintah = "kill " + pid + " 2>/dev/null; sleep 1; "
+                + "kill -0 " + pid + " 2>/dev/null && kill -9 " + pid
+                + " 2>/dev/null; sleep 1; "
+                + "kill -0 " + pid + " 2>/dev/null && echo MASIH_HIDUP "
+                + "|| echo MATI";
+        MesinShizuku.jalankanShell(perintah, (berhasil, keluar) ->
+                runOnUiThread(() -> {
+                    if (berhasil && keluar.contains("MATI")
+                            && !keluar.contains("MASIH_HIDUP"))
+                        umumkan("Pemisah suara mati lewat Shizuku. Penolong "
+                                + "pid " + pid + " terbukti mati.");
+                    else {
+                        umumkan("Jalur Shizuku belum bisa mematikan "
+                                + "penolong, mencoba ADB bawaan.");
+                        matikanLewatAdb();
+                    }
+                }));
+    }
+
+    void matikanLewatAdb() {
         String host = Ui.prefs(this).getString("adb_host", "");
         int port = Ui.prefs(this).getInt("adb_port", 0);
         AdbMandiri.hentikanPenolong(this, host, port,

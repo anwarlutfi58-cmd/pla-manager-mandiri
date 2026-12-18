@@ -10,13 +10,11 @@ import android.media.audiofx.DynamicsProcessing;
 import android.media.audiofx.Equalizer;
 import android.os.Build;
 import android.os.Bundle;
-import android.text.InputType;
-import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.ViewGroup;
 import android.widget.Button;
-import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -70,9 +68,17 @@ abstract class EqualizerLayar extends EqualizerGlobal {
         isi.addView(barisSaklar);
 
         labelBass = Ui.teks(this, isi, "");
-        kolomBass = kolom(isi, bassPersen, "Kolom Bass Boost persen", nilai -> {
-            bassPersen = EqualizerKontrol.jepit(nilai, 0, 100);
-            prefs().edit().putInt("eq_bass_boost", bassPersen * 10)
+        // Penggeser Bass Boost persis lama: maks 1000, persen = nilai/10,
+        // tersimpan apa adanya di eq_bass_boost (mesin tetap memakai
+        // bassPersen seperti sebelumnya).
+        int bassAwal = prefs().contains("eq_bass_boost")
+                ? EqualizerKontrol.jepit(prefs().getInt("eq_bass_boost", 0), 0, 1000)
+                : bassPersen * 10;
+        geserBass = penggeser(isi, 1000, bassAwal, 0,
+                "Penggeser Bass Boost, " + bassPersen + " persen", nilai -> {
+            bassPersen = EqualizerKontrol.jepit(nilai, 0, 1000) / 10;
+            prefs().edit().putInt("eq_bass_boost",
+                            EqualizerKontrol.jepit(nilai, 0, 1000))
                     .putInt("eq_bass_persen", bassPersen).apply();
             gambarLabelBass();
             terapkan();
@@ -88,8 +94,10 @@ abstract class EqualizerLayar extends EqualizerGlobal {
             kepala.setTextSize(14);
             kepala.setContentDescription(judulWay);
             labelFrekWay[way] = Ui.teks(this, isi, "");
-            kolomFrekWay[way] = kolom(isi, frekWay[way],
-                    "Kolom Frekuensi " + (way + 1) + "W " + NAMA_WAY[way] + " persen",
+            // Frekuensi crossover persis lama: maks 100 persen, langkah 10.
+            geserFrekWay[way] = penggeser(isi, 100, frekWay[way], 10,
+                    "Frekuensi " + (way + 1) + "W " + NAMA_WAY[way] + " "
+                            + frekWay[way] + " persen",
                     nilai -> {
                         nyalakanInduk();
                         frekWay[way] = EqualizerKontrol.jepit(nilai, 0, 100);
@@ -98,8 +106,10 @@ abstract class EqualizerLayar extends EqualizerGlobal {
                         terapkan();
                     });
             labelVolWay[way] = Ui.teks(this, isi, "");
-            kolomVolWay[way] = kolom(isi, volWay[way],
-                    "Kolom Volume " + (way + 1) + "W " + NAMA_WAY[way] + " persen",
+            // Volume crossover persis lama: maks 200 persen, langkah 10.
+            geserVolWay[way] = penggeser(isi, 200, volWay[way], 10,
+                    "Volume " + (way + 1) + "W " + NAMA_WAY[way] + " "
+                            + volWay[way] + " persen",
                     nilai -> {
                         nyalakanInduk();
                         volWay[way] = EqualizerKontrol.jepit(nilai, 0, 200);
@@ -114,9 +124,12 @@ abstract class EqualizerLayar extends EqualizerGlobal {
         for (int i = 0; i < 32; i++) {
             final int pita = i;
             labelPita[pita] = Ui.teks(this, isi, "");
-            kolomPita[pita] = kolom(isi, pitaDb[pita],
-                    "Kolom pita " + FREK[pita] + " Hz desibel", nilai -> {
-                        pitaDb[pita] = EqualizerKontrol.jepit(nilai, -15, 15);
+            // Pita persis lama: maks 30, posisi = dB + 15 (-15..+15 dB).
+            String namaPita = FREK[pita] >= 1000
+                    ? (FREK[pita] / 1000) + " kHz" : FREK[pita] + " Hz";
+            geserPita[pita] = penggeser(isi, 30, pitaDb[pita] + 15, 0,
+                    "Pita " + namaPita + ", " + pitaDb[pita] + " desibel", nilai -> {
+                        pitaDb[pita] = EqualizerKontrol.jepit(nilai - 15, -15, 15);
                         prefs().edit().putInt("eq_band_" + FREK[pita], pitaDb[pita]).apply();
                         gambarLabelPita(pita);
                         terapkan();

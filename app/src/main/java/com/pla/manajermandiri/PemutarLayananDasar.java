@@ -107,9 +107,12 @@ abstract class PemutarLayananDasar extends Service {
 
     int hilangBeruntun = 0;
 
+    /** Sudah ditutup lewat Stop/Tutup: pembaru tidak boleh memposting ulang. */
+    volatile boolean ditutupPengguna = false;
+
     final Runnable pembaruNotif = new Runnable() {
         public void run() {
-            if (berbunyi) {
+            if (berbunyi && !ditutupPengguna) {
                 int durasi = PemutarLayananApi.durasiMs();
                 int pos = PemutarLayananApi.posisiMs();
                 if (Math.abs(pos - posisiTersimpanTerakhir) >= 5000) {

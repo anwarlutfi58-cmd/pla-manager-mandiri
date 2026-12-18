@@ -57,11 +57,9 @@ public final class MesinArsip {
             }
             return 1;
         }
-        // RAR/7z asli: jujur belum didukung, jangan pura-pura berhasil.
+        // RAR/7z asli: mesin RAR/7z mandiri (stored + LZMA/LZMA2/BCJ).
         String jenisAsli = jenisRar7z(arsip);
-        if (jenisAsli != null)
-            throw new IOException("Arsip " + jenisAsli
-                    + " asli belum bisa diekstrak mesin mandiri.");
+        if (jenisAsli != null) return MesinArsipRar7z.ekstrak(arsip, tujuan);
         // ZIP, dan percobaan terakhir untuk .rar/.7z salah nama.
         int n = 0;
         try (ZipInputStream z = new ZipInputStream(new FileInputStream(arsip))) {
@@ -83,8 +81,8 @@ public final class MesinArsip {
             }
         }
         if (n == 0)
-            throw new IOException("Arsip ini bukan ZIP/TAR/GZ yang bisa diekstrak "
-                    + "mesin mandiri (RAR/7z asli belum didukung).");
+            throw new IOException("Arsip ini bukan ZIP/TAR/GZ/RAR/7z yang "
+                    + "bisa diekstrak mesin mandiri.");
         return n;
     }
 

@@ -70,6 +70,9 @@ abstract class BerandaKartuFitur extends BerandaLayar {
         b.setMinimumWidth(0);
         int padKartu = Ui.dp(this, 8);
         b.setPadding(padKartu, padKartu, padKartu, padKartu);
+        // Ikon buatan sendiri di atas label, persis lama (40dp,
+        // penyimpanan 48dp); label TalkBack tetap nama menunya.
+        IkonGambar.pasangKartu(this, b, label);
         isiGridKini++;
         return b;
     }

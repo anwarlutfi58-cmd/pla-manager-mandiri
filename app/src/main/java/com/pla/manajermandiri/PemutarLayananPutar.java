@@ -41,6 +41,7 @@ abstract class PemutarLayananPutar extends PemutarLayananInti {
             berhentiDanLepas();
             return;
         }
+        ditutupPengguna = false;
         File berkas = new File(antrean.get(posisi));
         if (!berkas.exists()) {
             if (++hilangBeruntun >= antrean.size()) { berhentiDanLepas(); return; }
@@ -200,6 +201,10 @@ abstract class PemutarLayananPutar extends PemutarLayananInti {
     }
 
     void berhentiDanLepas() {
+        // Stop/Tutup persis lama: berhenti, notifikasi hilang,
+        // sesi nonaktif, layanan berhenti. Bendera ditutup mencegah
+        // pembaru yang sedang jalan memposting notifikasi lagi.
+        ditutupPengguna = true;
         berhentiPembaru();
         handler.removeCallbacks(sembunyiOtomatis);
         try { Ui.prefs(this).edit().putInt("terakhir_posisi_ms", 0).apply(); }
