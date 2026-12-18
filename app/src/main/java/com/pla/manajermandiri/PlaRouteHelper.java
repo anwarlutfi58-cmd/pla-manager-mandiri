@@ -16,13 +16,18 @@ import java.util.Set;
  * Penolong rute suara, ditulis sendiri dari nol.
  *
  * Jalan sebagai proses shell lewat app_process, BUKAN di dalam aplikasi:
- *   CLASSPATH=<apk> app_process /system/bin com.pla.manajermandiri.PlaRouteHelper <peta> <status>
+ *   CLASSPATH=<apk> app_process /system/bin com.pla.manajermandiri.PlaRouteHelper <peta> <status> [multifocus-on|multifocus-off]
  *
  * Argumen:
  *   <peta>   berkas peta rute, baris "speaker:<uid>", "bt:<uid>", "wired:<uid>"
  *   <status> berkas status yang ditulis penolong ini (format MesinRute.keTeksStatus)
  * Berkas turunan dari <status>: "<status>.pid" berisi pid penolong,
  * "<status>.stop" bila muncul = perintah berhenti bersih.
+ * Argumen ketiga opsional adalah persetujuan Fokus Audio Ganda
+ * pengguna (prefs pemisah_multifocus: 1=setuju, 2=menolak, belum
+ * memutuskan = argumen tidak dikirim dan pengaturan sistem tidak
+ * disentuh, persis lama). Hasilnya ditulis baris "multifocus=" di
+ * berkas status.
  *
  * Cara kerja: mendaftarkan AudioPolicy berisi satu AudioMix per uid.
  * AudioMix/AudioMixingRule/AudioPolicy adalah API tersembunyi Android,
@@ -55,6 +60,8 @@ public final class PlaRouteHelper {
     private final File berkasPid;
     private final File berkasStop;
     private final int pid;
+    private final String fokusGanda; // "on", "off", atau "" = belum memutuskan
+    private String statusFokus = "";
 
     private Object audioManager;   // android.media.AudioManager (refleksi)
     private Object policyAktif;    // android.media.AudioPolicy yang sedang terpasang
@@ -64,7 +71,8 @@ public final class PlaRouteHelper {
     private String galatTerakhir = "";
     private String galatSiap = ""; // sebab gagal menyiapkan AudioManager, dipertahankan
 
-    private PlaRouteHelper(File peta, File status) {
+    private PlaRouteHelper(File peta, File status, String fokusGanda) {
+        this.fokusGanda = fokusGanda;
         this.berkasPeta = peta;
         this.berkasStatus = status;
         this.berkasPid = new File(status.getPath() + ".pid");
@@ -78,7 +86,10 @@ public final class PlaRouteHelper {
             System.exit(2);
             return;
         }
-        PlaRouteHelper h = new PlaRouteHelper(new File(args[0]), new File(args[1]));
+        String fokus = args.length > 2 && args[2].equals("multifocus-on") ? "on"
+                : args.length > 2 && args[2].equals("multifocus-off") ? "off" : "";
+        PlaRouteHelper h = new PlaRouteHelper(new File(args[0]),
+                new File(args[1]), fokus);
         // Context sistem disiapkan di utas utama (systemMain menyiapkan Looper
         // utama di utas ini), pekerjaan menunggu di utas sendiri, lalu utas
         // utama menjalankan Looper (AudioPolicy mengantar callback lewat Looper).
@@ -108,6 +119,7 @@ public final class PlaRouteHelper {
         try {
             tulisTeks(berkasPid, pid + "\n");
         } catch (Throwable ignored) { }
+        terapkanFokusGanda();
         if (audioManager == null) tulisStatus();
         // Walau siap gagal, tetap menunggu berkas stop supaya aplikasi bisa
         // mematikan dengan bersih dan membaca sebab gagalnya, bukan proses
@@ -265,6 +277,73 @@ public final class PlaRouteHelper {
         }
     }
 
+    /**
+     * Fokus Audio Ganda (multi audio focus) persis lama: hanya
+     * disentuh sesudah pengguna memutuskan di aplikasi. Tanpa ini
+     * video/pesan suara aplikasi lain mengambil fokus dan musik
+     * menjeda sendiri; panggilan tetap menjeda semuanya. Mengganti
+     * pengaturan mengirim satu kehilangan fokus, jadi musik yang
+     * tadinya berbunyi dilanjutkan lagi.
+     */
+    private void terapkanFokusGanda() {
+        if (fokusGanda.isEmpty()) return; // belum memutuskan: jangan sentuh
+        boolean on = fokusGanda.equals("on");
+        try {
+            boolean kini = "1".equals(sh(
+                    "settings get system multi_audio_focus_enabled"));
+            if (kini == on) { statusFokus = fokusGanda; return; }
+            boolean was = adaYangBerbunyi();
+            Object as = layananAudio();
+            as.getClass().getMethod("setMultiAudioFocusEnabled", boolean.class)
+                    .invoke(as, on);
+            sh("settings put system multi_audio_focus_enabled " + (on ? 1 : 0));
+            statusFokus = fokusGanda;
+            for (int i = 0; was && i < 8; i++) {
+                tidur(1000);
+                if (!adaYangBerbunyi()) {
+                    sh("cmd media_session dispatch play");
+                    return;
+                }
+            }
+        } catch (Throwable t) {
+            statusFokus = "galat: " + sebab(t);
+        }
+    }
+
+    private static Object layananAudio() throws Exception {
+        Object binder = Class.forName("android.os.ServiceManager")
+                .getMethod("getService", String.class).invoke(null, "audio");
+        Class<?> iBinder = Class.forName("android.os.IBinder");
+        return Class.forName("android.media.IAudioService$Stub")
+                .getMethod("asInterface", iBinder).invoke(null, binder);
+    }
+
+    private boolean adaYangBerbunyi() {
+        try {
+            Object as = layananAudio();
+            java.util.List<?> daftar = (java.util.List<?>) as.getClass()
+                    .getMethod("getActivePlaybackConfigurations").invoke(as);
+            for (Object c : daftar)
+                if ((Integer) c.getClass().getMethod("getPlayerState")
+                        .invoke(c) == 2) return true; // STARTED
+        } catch (Throwable ignored) { }
+        return false;
+    }
+
+    private static String sh(String perintah) {
+        try {
+            Process p = Runtime.getRuntime()
+                    .exec(new String[]{"sh", "-c", perintah});
+            String keluar = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(p.getInputStream()))
+                    .readLine();
+            p.waitFor();
+            return keluar == null ? "" : keluar.trim();
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
     private void lepasPolicy() {
         if (policyAktif == null || audioManager == null) { policyAktif = null; return; }
         try {
@@ -279,8 +358,11 @@ public final class PlaRouteHelper {
 
     private void tulisStatus() {
         try {
-            tulisTeks(berkasStatus, MesinRute.keTeksStatus(
-                    pid, ruteTerpasang, galatTerakhir, System.currentTimeMillis()));
+            String isi = MesinRute.keTeksStatus(
+                    pid, ruteTerpasang, galatTerakhir, System.currentTimeMillis());
+            if (!statusFokus.isEmpty())
+                isi += "multifocus=" + statusFokus.replace('\n', ' ') + "\n";
+            tulisTeks(berkasStatus, isi);
         } catch (Throwable ignored) {
             // Berkas status tidak bisa ditulis: tidak ada tempat lain untuk melapor.
         }

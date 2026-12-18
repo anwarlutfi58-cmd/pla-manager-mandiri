@@ -385,10 +385,16 @@ public final class AdbMandiri {
             try {
                 File stop = new File(jalurStatus + ".stop");
                 Files.deleteIfExists(stop.toPath());
+                // Persetujuan Fokus Audio Ganda diteruskan ke penolong:
+                // 1=setuju, 2=menolak, 0=belum memutuskan (tidak dikirim).
+                int fokus = Ui.prefs(c).getInt("pemisah_multifocus", 0);
+                String argFokus = fokus == 1 ? " multifocus-on"
+                        : fokus == 2 ? " multifocus-off" : "";
                 String perintah = "CLASSPATH=" + kutip(jalurApk)
                         + " nohup app_process /system/bin"
                         + " com.pla.manajermandiri.PlaRouteHelper"
                         + " " + kutip(jalurPeta) + " " + kutip(jalurStatus)
+                        + argFokus
                         + " >/dev/null 2>&1 & echo PLA_PID:$!";
                 String keluar;
                 try (Sambungan s = new Sambungan(c, host, port, pasanganKunci(c))) {
@@ -691,6 +697,34 @@ public final class AdbMandiri {
                 hasil.selesai(false, pesan);
                 return;
             }
+            pairingLaluBuktikan(c, host, port, kodeBersih, hasil);
+        });
+    }
+
+    /**
+     * Pairing ke host/port pairing yang diketahui pemanggil (port
+     * manual dari jendela kode, persis dialog cadangan lama): tidak
+     * mencari port lewat mDNS lagi. Host kosong = 127.0.0.1.
+     */
+    public static void cobaKodePairing(Context c, String kode, String host,
+                                       int port, Hasil hasil) {
+        String kodeBersih = kode == null ? "" : kode.trim();
+        if (kodeBersih.length() != 6) {
+            hasil.selesai(false, "Kode pairing harus 6 angka.");
+            return;
+        }
+        if (port < 1 || port > 65535) {
+            hasil.selesai(false, "Port belum ditemukan. Biarkan jendela kode"
+                    + " terbuka, atau ketik nomor portnya secara manual.");
+            return;
+        }
+        String h = host == null || host.trim().isEmpty()
+                ? "127.0.0.1" : host.trim();
+        pairingLaluBuktikan(c, h, port, kodeBersih, hasil);
+    }
+
+    private static void pairingLaluBuktikan(Context c, String host, int port,
+                                            String kodeBersih, Hasil hasil) {
             new Thread(() -> {
                 try {
                     pairingKe(c, host, port, kodeBersih);
@@ -722,7 +756,6 @@ public final class AdbMandiri {
                                                             + keluar)));
                 });
             }, "adb-pairing").start();
-        });
     }
 
     /** Satu sesi pairing ke port pairing adbd. Melempar bila gagal. */

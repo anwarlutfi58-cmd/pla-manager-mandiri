@@ -4,10 +4,14 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.ContentValues;
 import android.database.Cursor;
+import android.media.MediaScannerConnection;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.text.Editable;
 import android.text.InputType;
@@ -16,6 +20,7 @@ import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 import com.pla.manajermandiri.mesin.MesinBerkas;
@@ -32,6 +37,8 @@ import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 /**
  * PLA TXT ke PDF — persis pla-Manager lama, nol pustaka: ubah berkas
@@ -80,8 +87,9 @@ public class PdfActivity extends Activity {
     private TextView tvKosongBerkas, tvKosongRiwayat, tvKemajuan;
     private Button btnMode, btnKertas, btnOrientasi, btnMargin, btnPerataan,
             btnJenisHuruf, btnUbah;
-    private EditText kolomUkuran, kolomSpasi, kolomPenulis, kolomTandaAir,
-            kolomSandi;
+    private TextView tvUkuranHuruf, tvSpasiBaris;
+    private SeekBar seekUkuran, seekSpasi;
+    private EditText kolomPenulis, kolomTandaAir, kolomSandi;
     private CheckBox centangJudulKepala, centangNomor, centangTanggalKaki,
             centangTanggalNama;
 
@@ -113,7 +121,7 @@ public class PdfActivity extends Activity {
         isi.addView(wadahBerkas);
 
         btnMode = Ui.tombol(this, isi, "", v -> dialogPilihan("Mode Konversi",
-                NAMA_MODE, prefs().getInt("pdf_mode", 1), pilihan -> {
+                NAMA_MODE, prefInt("pdf_mode", "pdf_mode", 1), pilihan -> {
                     prefs().edit().putInt("pdf_mode", pilihan).apply();
                     segarkanLabelPengaturan();
                 }));
@@ -121,64 +129,92 @@ public class PdfActivity extends Activity {
         // Pengaturan selalu terbuka, persis lama.
         Ui.teks(this, isi, "Pengaturan Halaman dan Teks");
         btnKertas = Ui.tombol(this, isi, "", v -> dialogPilihan("Ukuran Kertas",
-                NAMA_KERTAS, prefs().getInt("pdf_kertas", 0), pilihan -> {
-                    prefs().edit().putInt("pdf_kertas", pilihan).apply();
+                NAMA_KERTAS, prefInt("pdf_paper_size", "pdf_kertas", 0), pilihan -> {
+                    prefs().edit().putInt("pdf_paper_size", pilihan).apply();
                     segarkanLabelPengaturan();
                 }));
         btnOrientasi = Ui.tombol(this, isi, "", v -> dialogPilihan("Orientasi",
                 new String[]{"Tegak", "Rebah"},
-                prefs().getBoolean("pdf_rebah", false) ? 1 : 0, pilihan -> {
-                    prefs().edit().putBoolean("pdf_rebah", pilihan == 1).apply();
+                prefBool("pdf_landscape", "pdf_rebah", false) ? 1 : 0, pilihan -> {
+                    prefs().edit().putBoolean("pdf_landscape", pilihan == 1).apply();
                     segarkanLabelPengaturan();
                 }));
         btnMargin = Ui.tombol(this, isi, "", v -> dialogPilihan("Margin",
-                NAMA_MARGIN, prefs().getInt("pdf_margin", 1), pilihan -> {
+                NAMA_MARGIN, prefInt("pdf_margin", "pdf_margin", 1), pilihan -> {
                     prefs().edit().putInt("pdf_margin", pilihan).apply();
                     segarkanLabelPengaturan();
                 }));
         btnPerataan = Ui.tombol(this, isi, "", v -> dialogPilihan("Perataan Teks",
                 new String[]{"Kiri", "Rata Kanan-Kiri"},
-                prefs().getBoolean("pdf_rata", false) ? 1 : 0, pilihan -> {
-                    prefs().edit().putBoolean("pdf_rata", pilihan == 1).apply();
+                prefBool("pdf_justify", "pdf_rata", false) ? 1 : 0, pilihan -> {
+                    prefs().edit().putBoolean("pdf_justify", pilihan == 1).apply();
                     segarkanLabelPengaturan();
                 }));
         btnJenisHuruf = Ui.tombol(this, isi, "", v -> dialogPilihan("Jenis Huruf",
                 new String[]{"Biasa", "Monospace (untuk kode)"},
-                prefs().getBoolean("pdf_mono", false) ? 1 : 0, pilihan -> {
-                    prefs().edit().putBoolean("pdf_mono", pilihan == 1).apply();
+                prefBool("pdf_mono_font", "pdf_mono", false) ? 1 : 0, pilihan -> {
+                    prefs().edit().putBoolean("pdf_mono_font", pilihan == 1).apply();
                     segarkanLabelPengaturan();
                 }));
 
-        kolomUkuran = Ui.kolom(this, isi, "Ukuran Huruf",
-                String.valueOf(prefs().getInt("pdf_ukuran_huruf", 12)), "poin",
-                nilai -> prefs().edit().putInt("pdf_ukuran_huruf",
-                        (int) Math.round(Math.max(9, Math.min(20, nilai)))).apply());
-        kolomSpasi = Ui.kolom(this, isi, "Spasi Baris",
-                formatSpasi(prefs().getInt("pdf_spasi_baris", 140)), "kali",
-                nilai -> prefs().edit().putInt("pdf_spasi_baris",
-                        (int) Math.round(Math.max(100,
-                                Math.min(200, nilai * 100)))).apply());
+        // Penggeser persis lama: ukuran huruf 9..20 poin (max 11,
+        // awal 12), spasi baris 1,0..2,0 kali (max 10, awal 1,4).
+        tvUkuranHuruf = Ui.teks(this, isi, "Ukuran Huruf: 12 poin");
+        seekUkuran = new SeekBar(this);
+        seekUkuran.setMax(11);
+        seekUkuran.setProgress(batasi(
+                prefInt("pdf_font_size", "pdf_ukuran_huruf", 12), 9, 20) - 9);
+        seekUkuran.setContentDescription("Ukuran huruf PDF");
+        WarnaAksen.terapkan(this, seekUkuran);
+        seekUkuran.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar sb, int nilai, boolean dariPengguna) {
+                prefs().edit().putInt("pdf_font_size", nilai + 9).apply();
+                segarkanLabelPengaturan();
+            }
+            public void onStartTrackingTouch(SeekBar sb) {}
+            public void onStopTrackingTouch(SeekBar sb) {}
+        });
+        isi.addView(seekUkuran);
+
+        tvSpasiBaris = Ui.teks(this, isi, "Spasi Baris: 1,4 kali");
+        seekSpasi = new SeekBar(this);
+        seekSpasi.setMax(10);
+        seekSpasi.setProgress((batasi(
+                prefInt("pdf_line_spacing", "pdf_spasi_baris", 140), 100, 200) - 100) / 10);
+        seekSpasi.setContentDescription("Spasi baris PDF");
+        WarnaAksen.terapkan(this, seekSpasi);
+        seekSpasi.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar sb, int nilai, boolean dariPengguna) {
+                prefs().edit().putInt("pdf_line_spacing", 100 + nilai * 10).apply();
+                segarkanLabelPengaturan();
+            }
+            public void onStartTrackingTouch(SeekBar sb) {}
+            public void onStopTrackingTouch(SeekBar sb) {}
+        });
+        isi.addView(seekSpasi);
 
         centangJudulKepala = centangTersimpan(isi,
                 "Judul Dokumen sebagai Kepala Halaman Pertama",
-                "pdf_judul_kepala", true);
+                "pdf_show_title", "pdf_judul_kepala", true);
         centangNomor = centangTersimpan(isi,
                 "Nomor Halaman di Kaki (Halaman X dari Y)",
-                "pdf_nomor_halaman", true);
+                "pdf_page_numbers", "pdf_nomor_halaman", true);
         centangTanggalKaki = centangTersimpan(isi,
                 "Tanggal Pembuatan di Kaki Halaman",
-                "pdf_tanggal_kaki", false);
+                "pdf_show_date", "pdf_tanggal_kaki", false);
         centangTanggalNama = centangTersimpan(isi,
                 "Tambahkan Tanggal pada Nama Hasil",
-                "pdf_tanggal_nama", false);
+                "pdf_name_with_date", "pdf_tanggal_nama", false);
 
         kolomPenulis = kolomTeksTersimpan(isi,
                 "Nama Penulis (untuk data PDF, boleh kosong)",
-                "Nama penulis", "Nama penulis untuk data PDF", "pdf_penulis");
+                "Nama penulis", "Nama penulis untuk data PDF",
+                "pdf_author", "pdf_penulis");
         kolomTandaAir = kolomTeksTersimpan(isi,
                 "Tanda Air Teks (boleh kosong)",
                 "Contoh: nama atau organisasi",
-                "Teks tanda air, boleh kosong", "pdf_tanda_air");
+                "Teks tanda air, boleh kosong",
+                "pdf_watermark", "pdf_tanda_air");
         Ui.teks(this, isi, "Kata Sandi PDF (boleh kosong, tidak disimpan)");
         kolomSandi = new EditText(this);
         kolomSandi.setHint("Kata sandi untuk membuka PDF hasil");
@@ -226,22 +262,13 @@ public class PdfActivity extends Activity {
 
         setContentView(Ui.layar(this, isi));
 
-        // Berkas yang dikirim dari halaman berkas.
+        // Berkas yang dikirim dari halaman berkas: hanya extra
+        // "paths" persis lama (menu satu berkas pun mengirim paths).
         ArrayList<String> paths = getIntent().getStringArrayListExtra("paths");
         if (paths != null) {
             for (String p : paths) {
                 File f = new File(p);
                 if (f.isFile()) daftarButir.add(new Butir(f, f.getName()));
-            }
-        }
-        String path = getIntent().getStringExtra("path");
-        File berkasPdfSunting = null;
-        if (path != null) {
-            File f = new File(path);
-            if (f.isFile() && path.toLowerCase(Locale.US).endsWith(".pdf")) {
-                berkasPdfSunting = f;
-            } else if (f.isFile()) {
-                daftarButir.add(new Butir(f, f.getName()));
             }
         }
 
@@ -251,11 +278,30 @@ public class PdfActivity extends Activity {
         tampilkanRiwayat();
         if (!daftarButir.isEmpty())
             umumkan(daftarButir.size() + " berkas siap diubah menjadi PDF.");
-        if (berkasPdfSunting != null) suntingIsiPdf(berkasPdfSunting);
     }
 
     private SharedPreferences prefs() {
         return Ui.prefs(this);
+    }
+
+    // Kunci pengaturan persis lama; kunci mandiri sebelumnya dibaca
+    // sebagai cadangan supaya pengaturan pengguna tidak hilang.
+    private int prefInt(String kunci, String kunciLamaMandiri, int bawaan) {
+        SharedPreferences p = prefs();
+        if (p.contains(kunci)) return p.getInt(kunci, bawaan);
+        return p.getInt(kunciLamaMandiri, bawaan);
+    }
+    private boolean prefBool(String kunci, String kunciLamaMandiri, boolean bawaan) {
+        SharedPreferences p = prefs();
+        if (p.contains(kunci)) return p.getBoolean(kunci, bawaan);
+        return p.getBoolean(kunciLamaMandiri, bawaan);
+    }
+    private String prefTeks(String kunci, String kunciLamaMandiri) {
+        SharedPreferences p = prefs();
+        String v = p.getString(kunci, null);
+        if (v != null) return v;
+        v = p.getString(kunciLamaMandiri, "");
+        return v == null ? "" : v;
     }
 
     private static String formatSpasi(int persen) {
@@ -263,20 +309,26 @@ public class PdfActivity extends Activity {
     }
 
     private void segarkanLabelPengaturan() {
-        SharedPreferences p = prefs();
         aturLabel(btnMode, "Mode Konversi: "
-                + NAMA_MODE[batasi(p.getInt("pdf_mode", 1), 0, 2)]);
+                + NAMA_MODE[batasi(prefInt("pdf_mode", "pdf_mode", 1), 0, 2)]);
         aturLabel(btnKertas, "Ukuran Kertas: "
-                + NAMA_KERTAS[batasi(p.getInt("pdf_kertas", 0), 0, 2)]);
+                + NAMA_KERTAS[batasi(prefInt("pdf_paper_size", "pdf_kertas", 0), 0, 2)]);
         aturLabel(btnOrientasi, "Orientasi: "
-                + (p.getBoolean("pdf_rebah", false) ? "Rebah" : "Tegak"));
+                + (prefBool("pdf_landscape", "pdf_rebah", false) ? "Rebah" : "Tegak"));
         aturLabel(btnMargin, "Margin: "
-                + NAMA_MARGIN[batasi(p.getInt("pdf_margin", 1), 0, 2)]);
+                + NAMA_MARGIN[batasi(prefInt("pdf_margin", "pdf_margin", 1), 0, 2)]);
         aturLabel(btnPerataan, "Perataan Teks: "
-                + (p.getBoolean("pdf_rata", false) ? "Rata Kanan-Kiri" : "Kiri"));
+                + (prefBool("pdf_justify", "pdf_rata", false) ? "Rata Kanan-Kiri" : "Kiri"));
         aturLabel(btnJenisHuruf, "Jenis Huruf: "
-                + (p.getBoolean("pdf_mono", false)
+                + (prefBool("pdf_mono_font", "pdf_mono", false)
                         ? "Monospace (untuk kode)" : "Biasa"));
+        int ukuran = batasi(prefInt("pdf_font_size", "pdf_ukuran_huruf", 12), 9, 20);
+        tvUkuranHuruf.setText("Ukuran Huruf: " + ukuran + " poin");
+        seekUkuran.setContentDescription("Ukuran huruf PDF, " + ukuran + " poin");
+        int spasi = batasi(prefInt("pdf_line_spacing", "pdf_spasi_baris", 140), 100, 200);
+        tvSpasiBaris.setText("Spasi Baris: " + formatSpasi(spasi) + " kali");
+        seekSpasi.setContentDescription(
+                "Spasi baris PDF, " + formatSpasi(spasi) + " kali");
     }
 
     private static void aturLabel(Button tombol, String label) {
@@ -299,28 +351,29 @@ public class PdfActivity extends Activity {
     }
 
     private CheckBox centangTersimpan(LinearLayout wadah, String label,
-                                      String kunci, boolean bawaan) {
+                                      String kunci, String kunciLamaMandiri,
+                                      boolean bawaan) {
         CheckBox centang = Ui.centang(this, wadah, label);
-        centang.setChecked(prefs().getBoolean(kunci, bawaan));
+        // Label persis lama; keadaan tercentang diumumkan TalkBack
+        // sendiri, tidak ditulis ulang di deskripsi (anti dobel).
+        centang.setContentDescription(label);
+        centang.setChecked(prefBool(kunci, kunciLamaMandiri, bawaan));
         centang.setOnCheckedChangeListener((v, nyala) -> {
-            v.setContentDescription(label + (nyala
-                    ? ", tercentang" : ", tidak tercentang"));
+            v.setContentDescription(label);
             prefs().edit().putBoolean(kunci, nyala).apply();
         });
-        centang.setContentDescription(label + (centang.isChecked()
-                ? ", tercentang" : ", tidak tercentang"));
         return centang;
     }
 
     private EditText kolomTeksTersimpan(LinearLayout wadah, String label,
                                         String petunjuk, String deskripsi,
-                                        String kunci) {
+                                        String kunci, String kunciLamaMandiri) {
         Ui.teks(this, wadah, label);
         EditText kolom = new EditText(this);
         kolom.setHint(petunjuk);
         kolom.setContentDescription(deskripsi);
         kolom.setSingleLine(true);
-        kolom.setText(prefs().getString(kunci, ""));
+        kolom.setText(prefTeks(kunci, kunciLamaMandiri));
         kolom.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int a, int c, int d) {}
             public void onTextChanged(CharSequence s, int a, int c, int d) {}
@@ -486,19 +539,19 @@ public class PdfActivity extends Activity {
     }
 
     private MesinPdf.Opsi bacaOpsi() {
-        SharedPreferences p = prefs();
         MesinPdf.Opsi o = new MesinPdf.Opsi();
-        int kertas = batasi(p.getInt("pdf_kertas", 0), 0, 2);
-        o.ukuranKertas = kertas == 1 ? "Letter" : kertas == 2 ? "Legal" : "A4";
-        o.mendatar = p.getBoolean("pdf_rebah", false);
-        int margin = batasi(p.getInt("pdf_margin", 1), 0, 2);
+        int kertas = batasi(prefInt("pdf_paper_size", "pdf_kertas", 0), 0, 2);
+        o.ukuranKertas = kertas == 1 ? "Letter" : kertas == 2 ? "Legal/F4" : "A4";
+        o.mendatar = prefBool("pdf_landscape", "pdf_rebah", false);
+        int margin = batasi(prefInt("pdf_margin", "pdf_margin", 1), 0, 2);
         o.margin = margin == 0 ? "Kecil" : margin == 2 ? "Besar" : "Sedang";
-        o.perataan = p.getBoolean("pdf_rata", false) ? "Rata" : "Kiri";
-        o.jenisHuruf = p.getBoolean("pdf_mono", false) ? "Courier" : "Biasa";
+        o.perataan = prefBool("pdf_justify", "pdf_rata", false) ? "Rata" : "Kiri";
+        o.jenisHuruf = prefBool("pdf_mono_font", "pdf_mono", false) ? "Courier" : "Biasa";
         o.tebal = false;
         o.miring = false;
-        o.ukuranHuruf = Math.max(9, Math.min(20, Ui.nilai(kolomUkuran, 12)));
-        o.spasiBaris = Math.max(1.0, Math.min(2.0, Ui.nilai(kolomSpasi, 1.4)));
+        o.ukuranHuruf = batasi(prefInt("pdf_font_size", "pdf_ukuran_huruf", 12), 9, 20);
+        o.spasiBaris = batasi(prefInt("pdf_line_spacing", "pdf_spasi_baris", 140),
+                100, 200) / 100.0;
         o.judulKepala = centangJudulKepala.isChecked();
         o.nomorHalaman = centangNomor.isChecked();
         o.tanggalKaki = centangTanggalKaki.isChecked();
@@ -508,12 +561,17 @@ public class PdfActivity extends Activity {
         return o;
     }
 
+    /** Galat dengan pesan Bahasa Indonesia persis lama. */
+    private static final class GalatPesan extends Exception {
+        GalatPesan(String pesan) { super(pesan); }
+    }
+
     private void jalankanUbah(List<Butir> sasaran, String namaGabungan) {
         if (mengubah || sasaran.isEmpty()) return;
         mengubah = true;
         btnUbah.setEnabled(false);
-        MesinPdf.Opsi opsi = bacaOpsi();
-        boolean tanggalNama = centangTanggalNama.isChecked();
+        final MesinPdf.Opsi opsiDasar = bacaOpsi();
+        final boolean tanggalNama = centangTanggalNama.isChecked();
         new Thread(() -> {
             List<String> laporan = new ArrayList<>();
             List<Hasil> hasilBaru = new ArrayList<>();
@@ -521,12 +579,9 @@ public class PdfActivity extends Activity {
             try {
                 File folder = folderHasil();
                 if (namaGabungan != null) {
-                    runOnUiThread(() -> {
-                        kemajuan("Menggabungkan " + sasaran.size()
-                                + " berkas menjadi satu PDF.");
-                        umumkan("Menggabungkan " + sasaran.size()
-                                + " berkas menjadi satu PDF.");
-                    });
+                    // Pengumuman sekali saja, persis lama.
+                    runOnUiThread(() -> umumkan("Menggabungkan " + sasaran.size()
+                            + " berkas menjadi satu PDF."));
                     List<MesinPdf.Dokumen> dokumen = new ArrayList<>();
                     for (int i = 0; i < sasaran.size(); i++) {
                         Butir butir = sasaran.get(i);
@@ -536,23 +591,36 @@ public class PdfActivity extends Activity {
                         try {
                             dokumen.add(new MesinPdf.Dokumen(
                                     judulDasar(butir.nama), bacaTeks(butir.berkas)));
-                        } catch (Exception e) {
+                        } catch (GalatPesan e) {
                             laporan.add("Dilewati: " + butir.nama + " — "
                                     + e.getMessage());
+                        } catch (Throwable t) {
+                            laporan.add("Dilewati: " + butir.nama
+                                    + " — berkas tidak bisa dibaca.");
                         }
                     }
                     if (dokumen.isEmpty()) {
                         laporan.add("Tidak ada berkas yang bisa digabung.");
                     } else {
-                        int halaman = MesinPdf.hitungHalaman(dokumen, opsi);
-                        byte[] pdf = MesinPdf.buatPdf(dokumen, opsi);
-                        File keluar = berkasHasil(folder, namaGabungan, tanggalNama);
-                        Files.write(keluar.toPath(), pdf);
-                        hasilBaru.add(new Hasil(keluar, null, halaman));
-                        berhasil = dokumen.size();
-                        laporan.add("Berhasil: " + keluar.getName()
-                                + " — gabungan " + dokumen.size() + " berkas, "
-                                + halaman + " halaman.");
+                        try {
+                            MesinPdf.Opsi opsi = salinOpsi(opsiDasar);
+                            opsi.judulDokumen = namaGabungan;
+                            opsi.kepalaBagian = true;
+                            File keluar = berkasHasil(folder, namaGabungan, tanggalNama);
+                            int halaman = buatDanVerifikasi(dokumen, opsi, keluar);
+                            daftarMediaStore(keluar);
+                            hasilBaru.add(new Hasil(keluar, null, halaman));
+                            berhasil = dokumen.size();
+                            laporan.add("Berhasil: " + keluar.getName()
+                                    + " — gabungan " + dokumen.size() + " berkas, "
+                                    + halaman + " halaman.");
+                        } catch (GalatPesan e) {
+                            laporan.add("Tidak diubah: " + namaGabungan + " — "
+                                    + e.getMessage());
+                        } catch (Throwable t) {
+                            laporan.add("Tidak diubah: " + namaGabungan
+                                    + " — terjadi kesalahan tak terduga saat mengubah berkas ini.");
+                        }
                     }
                 } else {
                     for (int i = 0; i < sasaran.size(); i++) {
@@ -563,70 +631,152 @@ public class PdfActivity extends Activity {
                         try {
                             String teks = bacaTeks(butir.berkas);
                             String judul = judulDasar(butir.nama);
-                            List<MesinPdf.Dokumen> satu =
-                                    Collections.singletonList(
-                                            new MesinPdf.Dokumen(judul, teks));
-                            int halaman = MesinPdf.hitungHalaman(satu, opsi);
-                            byte[] pdf = MesinPdf.buatPdfSatu(judul, teks, opsi);
+                            MesinPdf.Opsi opsi = salinOpsi(opsiDasar);
+                            opsi.judulDokumen = judul;
+                            opsi.kepalaBagian = false;
                             File keluar = berkasHasil(folder, judul, tanggalNama);
-                            Files.write(keluar.toPath(), pdf);
+                            int halaman = buatDanVerifikasi(
+                                    Collections.singletonList(
+                                            new MesinPdf.Dokumen(judul, teks)),
+                                    opsi, keluar);
+                            daftarMediaStore(keluar);
                             hasilBaru.add(new Hasil(keluar, butir.berkas, halaman));
                             berhasil++;
                             laporan.add("Berhasil: " + butir.nama + " menjadi "
                                     + keluar.getName() + " (" + halaman
                                     + " halaman).");
-                        } catch (Exception e) {
+                        } catch (GalatPesan e) {
                             laporan.add("Tidak diubah: " + butir.nama + " — "
                                     + e.getMessage());
+                        } catch (Throwable t) {
+                            laporan.add("Tidak diubah: " + butir.nama
+                                    + " — terjadi kesalahan tak terduga saat mengubah berkas ini.");
                         }
                     }
                 }
-            } catch (Exception e) {
-                laporan.add("Tidak diubah: " + e.getMessage());
+            } finally {
+                final int berhasilAkhir = berhasil;
+                runOnUiThread(() -> {
+                    mengubah = false;
+                    btnUbah.setEnabled(true);
+                    kolomSandi.setText("");
+                    for (int i = hasilBaru.size() - 1; i >= 0; i--) {
+                        Hasil h = hasilBaru.get(i);
+                        daftarHasil.add(0, h);
+                        tambahRiwayat(h);
+                    }
+                    tampilkanHasil();
+                    tampilkanRiwayat();
+                    String ringkasan = namaGabungan != null
+                            ? (berhasilAkhir > 0
+                                    ? "Selesai: dokumen gabungan terbuat dari "
+                                            + berhasilAkhir + " berkas."
+                                    : "Selesai: tidak ada berkas yang bisa digabung.")
+                            : "Selesai: " + berhasilAkhir + " dari " + sasaran.size()
+                                    + " berkas menjadi PDF.";
+                    // kemajuan() sudah mengumumkan; jangan umumkan lagi.
+                    kemajuan(ringkasan);
+                    if (berhasilAkhir > 0) Ui.nadaSelesai(this);
+                    new AlertDialog.Builder(this)
+                            .setTitle("Laporan Hasil")
+                            .setMessage(String.join("\n", laporan))
+                            .setPositiveButton("Tutup", null)
+                            .show();
+                });
             }
-            final int berhasilAkhir = berhasil;
-            runOnUiThread(() -> {
-                mengubah = false;
-                btnUbah.setEnabled(true);
-                kolomSandi.setText("");
-                for (int i = hasilBaru.size() - 1; i >= 0; i--) {
-                    Hasil h = hasilBaru.get(i);
-                    daftarHasil.add(0, h);
-                    tambahRiwayat(h);
-                }
-                tampilkanHasil();
-                tampilkanRiwayat();
-                String ringkasan = namaGabungan != null
-                        ? (berhasilAkhir > 0
-                                ? "Selesai: dokumen gabungan terbuat dari "
-                                        + berhasilAkhir + " berkas."
-                                : "Selesai: tidak ada berkas yang bisa digabung.")
-                        : "Selesai: " + berhasilAkhir + " dari " + sasaran.size()
-                                + " berkas menjadi PDF.";
-                kemajuan(ringkasan);
-                umumkan(ringkasan);
-                if (berhasilAkhir > 0) Ui.nadaSelesai(this);
-                new AlertDialog.Builder(this)
-                        .setTitle("Laporan Hasil")
-                        .setMessage(String.join("\n", laporan))
-                        .setPositiveButton("Tutup", null)
-                        .show();
-            });
         }).start();
     }
 
-    private static File folderHasil() throws Exception {
+    private static MesinPdf.Opsi salinOpsi(MesinPdf.Opsi dari) {
+        MesinPdf.Opsi o = new MesinPdf.Opsi();
+        o.ukuranKertas = dari.ukuranKertas;
+        o.mendatar = dari.mendatar;
+        o.margin = dari.margin;
+        o.perataan = dari.perataan;
+        o.jenisHuruf = dari.jenisHuruf;
+        o.tebal = dari.tebal;
+        o.miring = dari.miring;
+        o.ukuranHuruf = dari.ukuranHuruf;
+        o.spasiBaris = dari.spasiBaris;
+        o.judulKepala = dari.judulKepala;
+        o.nomorHalaman = dari.nomorHalaman;
+        o.tanggalKaki = dari.tanggalKaki;
+        o.tanggalKakiTeks = dari.tanggalKakiTeks;
+        o.penulis = dari.penulis;
+        o.tandaAir = dari.tandaAir;
+        o.kataSandi = dari.kataSandi;
+        o.judulDokumen = dari.judulDokumen;
+        o.kepalaBagian = dari.kepalaBagian;
+        return o;
+    }
+
+    /**
+     * Buat PDF, tulis, lalu verifikasi DARI BERKAS HASIL persis lama:
+     * kepala "%PDF-" dan halaman dihitung dari PDF hasil (dibuka
+     * dengan kata sandinya bila bersandi). Mengembalikan halaman.
+     */
+    private int buatDanVerifikasi(List<MesinPdf.Dokumen> dokumen,
+                                  MesinPdf.Opsi opsi, File keluar)
+            throws GalatPesan {
+        byte[] pdf;
+        try {
+            pdf = MesinPdf.buatPdf(dokumen, opsi);
+        } catch (Throwable t) {
+            throw new GalatPesan(
+                    "Gagal membuat PDF — terjadi kesalahan tak terduga saat menyusun halaman.");
+        }
+        try {
+            Files.write(keluar.toPath(), pdf);
+        } catch (Exception e) {
+            try { keluar.delete(); } catch (Exception ignored) {}
+            throw new GalatPesan(
+                    "Gagal menulis berkas PDF — penyimpanan mungkin penuh atau tidak bisa ditulis.");
+        }
+        byte[] hasil;
+        try {
+            hasil = Files.readAllBytes(keluar.toPath());
+        } catch (Exception e) {
+            throw new GalatPesan("Berkas hasil tidak terbaca.");
+        }
+        if (hasil.length < 5
+                || !"%PDF-".equals(new String(hasil, 0, 5, StandardCharsets.US_ASCII)))
+            throw new GalatPesan("Berkas hasil bukan PDF yang sah.");
+        int halaman = MesinBerkas.jumlahHalamanPdf(hasil, opsi.kataSandi);
+        if (halaman <= 0)
+            throw new GalatPesan(
+                    "PDF terbuat tetapi tidak bisa dibuka kembali untuk diperiksa.");
+        return halaman;
+    }
+
+    /** Daftarkan PDF hasil ke MediaStore persis lama. */
+    private void daftarMediaStore(File berkasPdf) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ContentValues nilai = new ContentValues();
+                nilai.put(MediaStore.Files.FileColumns.DISPLAY_NAME, berkasPdf.getName());
+                nilai.put(MediaStore.Files.FileColumns.MIME_TYPE, "application/pdf");
+                nilai.put(MediaStore.Files.FileColumns.RELATIVE_PATH,
+                        "PlaProjects/TXT_ke_PDF");
+                getContentResolver().insert(
+                        MediaStore.Files.getContentUri("external"), nilai);
+            }
+            MediaScannerConnection.scanFile(this,
+                    new String[]{berkasPdf.getAbsolutePath()},
+                    new String[]{"application/pdf"}, null);
+        } catch (Exception ignored) {}
+    }
+
+    private static File folderHasil() {
         File folder = new File(Environment.getExternalStorageDirectory(),
                 "PlaProjects/TXT_ke_PDF");
-        if (!folder.isDirectory() && !folder.mkdirs())
-            throw new Exception("folder PlaProjects/TXT_ke_PDF tidak bisa dibuat.");
+        folder.mkdirs();
         return folder;
     }
 
     /** Nama hasil dari judul asli; bentrok tidak menimpa diam-diam. */
     private static File berkasHasil(File folder, String judul,
                                     boolean tanggalNama) {
-        String bersih = judul.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_").trim();
+        String bersih = judul.replaceAll("[\\\\/:*?\"<>|]", "_").trim();
         if (bersih.isEmpty()) bersih = "Dokumen";
         String tanggal = tanggalNama
                 ? " " + new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date())
@@ -645,23 +795,23 @@ public class PdfActivity extends Activity {
         return dasar.isEmpty() ? namaTampil : dasar;
     }
 
-    private static String bacaTeks(File berkas) throws Exception {
-        if (!berkas.isFile())
-            throw new Exception("Berkas tidak ditemukan — mungkin sudah dipindah atau dihapus.");
+    private static String bacaTeks(File berkas) throws GalatPesan {
+        if (!berkas.exists())
+            throw new GalatPesan("Berkas tidak ditemukan — mungkin sudah dipindah atau dihapus.");
         byte[] isi;
         try {
             isi = Files.readAllBytes(berkas.toPath());
         } catch (Exception e) {
-            throw new Exception("Berkas tidak bisa dibaca — periksa izin penyimpanan atau kondisi berkasnya.");
+            throw new GalatPesan("Berkas tidak bisa dibaca — periksa izin penyimpanan atau kondisi berkasnya.");
         }
         if (isi.length == 0)
-            throw new Exception("Berkas kosong — tidak ada teks untuk diubah menjadi PDF.");
+            throw new GalatPesan("Berkas kosong — tidak ada teks untuk diubah menjadi PDF.");
         String teks = new String(isi, StandardCharsets.UTF_8);
         // Berkas teks lama sering Latin-1.
         if (teks.indexOf('\uFFFD') >= 0)
             teks = new String(isi, StandardCharsets.ISO_8859_1);
         if (teks.trim().isEmpty())
-            throw new Exception("Berkas kosong — tidak ada teks untuk diubah menjadi PDF.");
+            throw new GalatPesan("Berkas kosong — tidak ada teks untuk diubah menjadi PDF.");
         return teks;
     }
 
@@ -678,11 +828,33 @@ public class PdfActivity extends Activity {
         }
     }
 
+    // Riwayat persis lama: JSON kunci pdf_history (name/path/source/
+    // pages/time, maks 50). Format tab mandiri sebelumnya dibaca
+    // sebagai cadangan.
     private List<Riwayat> bacaRiwayat() {
         List<Riwayat> hasil = new ArrayList<>();
-        String mentah = prefs().getString("pdf_riwayat_hasil", "");
-        if (mentah != null) {
-            for (String baris : mentah.split("\n")) {
+        String mentah = prefs().getString("pdf_history", null);
+        if (mentah != null && !mentah.isEmpty()) {
+            try {
+                JSONArray arr = new JSONArray(mentah);
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject o = arr.optJSONObject(i);
+                    if (o == null) continue;
+                    Riwayat r = new Riwayat();
+                    r.nama = o.optString("name", "");
+                    r.path = o.optString("path", "");
+                    String sumber = o.optString("source", "");
+                    r.sumber = sumber.isEmpty() ? null : sumber;
+                    r.halaman = o.optInt("pages", 0);
+                    r.waktu = o.optLong("time", 0);
+                    if (!r.nama.isEmpty()) hasil.add(r);
+                }
+                return hasil;
+            } catch (Exception ignored) {}
+        }
+        String lama = prefs().getString("pdf_riwayat_hasil", "");
+        if (lama != null) {
+            for (String baris : lama.split("\n")) {
                 String[] b = baris.split("\t", -1);
                 if (b.length != 5 || b[0].isEmpty()) continue;
                 Riwayat r = new Riwayat();
@@ -707,19 +879,19 @@ public class PdfActivity extends Activity {
         r.waktu = System.currentTimeMillis();
         daftar.add(0, r);
         while (daftar.size() > 50) daftar.remove(daftar.size() - 1);
-        StringBuilder sb = new StringBuilder();
-        for (Riwayat satu : daftar) {
-            sb.append(amanTab(satu.nama)).append('\t')
-                    .append(amanTab(satu.path)).append('\t')
-                    .append(satu.sumber == null ? "" : amanTab(satu.sumber))
-                    .append('\t').append(satu.halaman)
-                    .append('\t').append(satu.waktu).append('\n');
-        }
-        prefs().edit().putString("pdf_riwayat_hasil", sb.toString()).apply();
-    }
-
-    private static String amanTab(String s) {
-        return s.replace('\t', ' ').replace('\n', ' ').replace('\r', ' ');
+        try {
+            JSONArray arr = new JSONArray();
+            for (Riwayat satu : daftar) {
+                JSONObject o = new JSONObject();
+                o.put("name", satu.nama);
+                o.put("path", satu.path);
+                o.put("source", satu.sumber == null ? "" : satu.sumber);
+                o.put("pages", satu.halaman);
+                o.put("time", satu.waktu);
+                arr.put(o);
+            }
+            prefs().edit().putString("pdf_history", arr.toString()).apply();
+        } catch (Exception ignored) {}
     }
 
     private void tampilkanRiwayat() {
@@ -784,88 +956,78 @@ public class PdfActivity extends Activity {
     }
 
     private void bagikan(File berkasPdf) {
-        new Thread(() -> {
-            Uri uri = PdfReaderActivity.uriKonten(this, berkasPdf);
-            runOnUiThread(() -> {
-                try {
-                    Intent kirim = new Intent(Intent.ACTION_SEND);
-                    kirim.setType("application/pdf");
-                    kirim.putExtra(Intent.EXTRA_STREAM, uri);
-                    kirim.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    startActivity(Intent.createChooser(kirim, "Bagikan"));
-                } catch (Exception e) {
-                    toast("Tidak ada aplikasi untuk membagikan PDF ini.");
-                }
-            });
-        }).start();
+        // Persis ShareHelper lama: penyedia berkas, "Bagikan File via",
+        // nada selesai.
+        PdfReaderActivity.bagikanBerkas(this, berkasPdf, "application/pdf");
     }
 
     private void bukaDiAplikasiLain(File berkasPdf) {
-        new Thread(() -> {
-            Uri uri = PdfReaderActivity.uriKonten(this, berkasPdf);
-            runOnUiThread(() -> {
-                try {
-                    Intent buka = new Intent(Intent.ACTION_VIEW);
-                    buka.setDataAndType(uri, "application/pdf");
-                    buka.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    startActivity(Intent.createChooser(buka, "Buka PDF dengan"));
-                } catch (Exception e) {
-                    toast("Tidak ada aplikasi pembaca PDF lain di HP ini.");
-                }
-            });
-        }).start();
+        try {
+            Intent buka = new Intent(Intent.ACTION_VIEW);
+            buka.setDataAndType(
+                    PdfReaderActivity.uriPenyedia(this, berkasPdf), "application/pdf");
+            buka.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(buka, "Buka PDF dengan"));
+        } catch (Exception e) {
+            toast("Tidak ada aplikasi pembaca PDF lain di HP ini.");
+        }
     }
 
     // ===== Sunting isi PDF: ekstrak teks, sunting di PLA Teks, buat ulang =====
     private void suntingIsiPdf(File berkasPdf) {
+        // Pesan persis lama untuk tiap keadaan.
+        if (!berkasPdf.isFile()) {
+            new AlertDialog.Builder(this)
+                    .setTitle("Belum Bisa Disunting")
+                    .setMessage("Berkas PDF tidak ditemukan.")
+                    .setPositiveButton("Tutup", null)
+                    .show();
+            return;
+        }
         kemajuan("Membaca isi teks " + berkasPdf.getName() + "...");
         new Thread(() -> {
-            String teks = null;
             String galat = null;
+            boolean galatToast = false;
             File berkasKerja = null;
             try {
                 byte[] pdf = Files.readAllBytes(berkasPdf.toPath());
-                String mentah = new String(pdf, StandardCharsets.ISO_8859_1);
-                if (mentah.contains("/Encrypt")) {
-                    galat = "PDF ini terkunci kata sandi, teksnya tidak bisa"
-                            + " diambil untuk disunting.";
+                if (MesinBerkas.pdfTerkunci(pdf)) {
+                    galat = "PDF tidak bisa dibaca — berkasnya mungkin rusak atau berkunci kata sandi.";
                 } else {
-                    String hasil = MesinBerkas.ekstrakTeksPdf(pdf);
-                    StringBuilder bersih = new StringBuilder();
-                    for (String baris : hasil.split("\n")) {
-                        if (baris.trim().matches("Halaman \\d+ dari \\d+"))
-                            continue;
-                        bersih.append(baris).append('\n');
-                    }
-                    teks = bersih.toString().trim();
-                    if (teks.isEmpty()) {
-                        galat = "Tidak ada teks yang bisa diambil dari PDF ini"
-                                + " — kemungkinan isinya gambar atau hasil"
-                                + " pindaian (scan).";
+                    String teks = MesinBerkas.ekstrakTeksPdf(pdf);
+                    if (teks.trim().isEmpty()) {
+                        galat = "PDF ini tidak berisi teks yang bisa disunting — kemungkinan isinya gambar/pindaian, bukan teks.";
                     } else {
                         File folderSunting = new File(folderHasil(), "Sunting");
                         folderSunting.mkdirs();
                         berkasKerja = new File(folderSunting,
                                 judulDasar(berkasPdf.getName()) + ".txt");
+                        // Teks apa adanya persis lama, tanpa dipangkas.
                         Files.write(berkasKerja.toPath(),
                                 teks.getBytes(StandardCharsets.UTF_8));
                     }
                 }
             } catch (Exception e) {
                 galat = "Terjadi kesalahan saat membaca PDF ini.";
+                galatToast = true;
             }
             final String galatAkhir = galat;
+            final boolean toastAkhir = galatToast;
             final File kerjaAkhir = berkasKerja;
             runOnUiThread(() -> {
-                kemajuan("");
+                tvKemajuan.setText("");
                 if (galatAkhir != null || kerjaAkhir == null) {
-                    new AlertDialog.Builder(this)
-                            .setTitle("Belum Bisa Disunting")
-                            .setMessage(galatAkhir == null
-                                    ? "Terjadi kesalahan saat membaca PDF ini."
-                                    : galatAkhir)
-                            .setPositiveButton("Tutup", null)
-                            .show();
+                    if (toastAkhir) {
+                        toast("Terjadi kesalahan saat membaca PDF ini.");
+                    } else {
+                        new AlertDialog.Builder(this)
+                                .setTitle("Belum Bisa Disunting")
+                                .setMessage(galatAkhir == null
+                                        ? "Terjadi kesalahan saat membaca PDF ini."
+                                        : galatAkhir)
+                                .setPositiveButton("Tutup", null)
+                                .show();
+                    }
                     return;
                 }
                 boolean sudahAda = false;

@@ -3,8 +3,10 @@ package com.pla.manajermandiri;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ClipData;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
+import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
@@ -20,8 +22,11 @@ import android.media.MediaFormat;
 import android.media.MediaMetadataRetriever;
 import android.media.MediaMuxer;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.provider.MediaStore;
+import android.provider.OpenableColumns;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
@@ -61,23 +66,31 @@ public class EditorVideoActivity extends Activity {
     static final String[] RASIO = {"16:9 (Lanskap)", "9:16 (Potret/TikTok)",
             "1:1 (Persegi)"};
     static final double[][] RASIO_NILAI = {{16, 9}, {9, 16}, {1, 1}};
-    static final String[] FILTER = {"Normal", "Vintage", "Sepia", "Black & White",
-            "HDR", "Cyberpunk", "Neon", "Retro", "Cinematic", "Cold", "Warm",
-            "Fade", "Dramatic", "Pastel", "Glitch", "Invert"};
-    static final String[] EFEK_VISUAL = {"Normal", "Hitam Putih", "Sepia", "Vintage",
-            "Invert", "Vignette", "Mirror", "Pixelate", "Slow Motion", "Time-lapse"};
+    static final String[] FILTER = {"Normal", "Kulit Halus Pro",
+            "Wajah Cerah Natural", "Mata Tajam & Glowing", "Bibir Merah Alami",
+            "Rona Pipi Soft", "Anti-Keriput Halus", "Ton Warna Sinematik",
+            "Glow Kulit Premium", "Vintage", "Sepia", "Black & White", "HDR",
+            "Cyberpunk", "Neon", "Retro", "Cinematic", "Cold", "Warm", "Fade",
+            "Dramatic", "Pastel", "Glitch", "Invert"};
+    static final String[] EFEK_VISUAL = {"Normal", "Hitam Putih", "Sepia",
+            "Vintage", "Invert", "Vignette", "Glitch/VHS", "Mirror", "Cartoon",
+            "Sketch", "Oil Painting", "Pixelate", "Blur Area",
+            "Blur Background", "Slow Motion", "Time-lapse", "Boomerang",
+            "Freeze Frame", "Speed Ramping"};
     static final String[] SFX = {"Tidak Ada", "Tepuk Tangan", "Hujan", "Angin",
-            "Petir", "Sorak Sorai", "Sirene", "Alarm"};
+            "Suara Hati (Detak)", "Petir", "Sorak Sorai", "Sirene",
+            "Klik Kamera", "Bunyi Pop", "Whoosh", "Alarm"};
     static final String[] POSISI_TEKS = {"Kiri Atas", "Tengah Atas", "Kanan Atas",
             "Kiri Tengah", "Tengah", "Kanan Tengah", "Kiri Bawah", "Tengah Bawah",
             "Kanan Bawah"};
-    static final String[] NAMA_WARNA_TEKS = {"Putih", "Hitam", "Merah", "Kuning",
+    static final String[] NAMA_WARNA_TEKS = {"Putih", "Hitam", "Kuning", "Merah",
             "Biru", "Hijau"};
-    static final int[] NILAI_WARNA_TEKS = {0xFFFFFFFF, 0xFF000000, 0xFFFF0000,
-            0xFFFFFF00, 0xFF0000FF, 0xFF00C000};
+    static final int[] NILAI_WARNA_TEKS = {0xFFFFFFFF, 0xFF000000, 0xFFFFFF00,
+            0xFFFF0000, 0xFF0000FF, 0xFF00C000};
     static final String[] RESOLUSI = {"400p (Hemat Data)", "720p (HD)",
             "1080p (Full HD)"};
-    static final int[] RESOLUSI_TINGGI = {400, 720, 1080};
+    // 400p lama memetakan 640x360; tinggi 360/720/1080, lebar dari rasio.
+    static final int[] RESOLUSI_TINGGI = {360, 720, 1080};
 
     File sumber;                 // video utama
     File hasilTerakhir;
@@ -95,9 +108,9 @@ public class EditorVideoActivity extends Activity {
     Button[] tombolRasio = new Button[RASIO.length];
 
     int rasioIdx = 0, filterIdx = 0, efekIdx = 0, sfxIdx = 0;
-    int posisiTeksIdx = 4, warnaTeksIdx = 0;
-    int resolusiIdx = 1, fpsEkspor = 30;
-    boolean balikAktif = false, muteAktif = false, gifAktif = false;
+    int posisiTeksIdx = 0, warnaTeksIdx = 0;
+    int resolusiIdx = 0, fpsEkspor = 30;
+    boolean balikAktif = false, muteAktif = false, gifAktif = false, cepat2x = false;
     boolean lanskap = false;
     boolean pakaiSlideshow = false; // pilihan media terakhir yang berlaku
     double trimMulaiDetik = 0, trimSelesaiDetik = -1; // -1 = sampai habis
@@ -105,7 +118,7 @@ public class EditorVideoActivity extends Activity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         LinearLayout isi = new LinearLayout(this);
-        Ui.judul(this, isi, "Editor Video");
+        Ui.judul(this, isi, "Video Studio Pro");
         Ui.tombol(this, isi, "▶️ Putar Hasil Video", v -> putarHasil());
         Ui.tombol(this, isi, "🔧 Alat Video Lanjutan (Potong/Mute/GIF)",
                 v -> dialogAlatLanjutan());
@@ -152,6 +165,15 @@ public class EditorVideoActivity extends Activity {
             final int idx = i;
             tombolAlat[i] = Ui.tombol(this, daftarAlat, ALAT[i],
                     v -> ketukAlat(ALAT[idx]));
+            // Keterangan TalkBack khusus persis lama, sisanya label saja.
+            if (ALAT[i].equals("Ambil Suara"))
+                tombolAlat[i].setContentDescription("Ambil suara saja dari video");
+            else if (ALAT[i].equals("Ambil Gambar"))
+                tombolAlat[i].setContentDescription("Ambil gambar dari video");
+            else if (ALAT[i].equals("Kompres"))
+                tombolAlat[i].setContentDescription("Kompres ukuran video");
+            else if (ALAT[i].equals("Putar Video"))
+                tombolAlat[i].setContentDescription("Putar video 90 derajat");
         }
     }
     void tampilDaftarAlat() {
@@ -174,6 +196,8 @@ public class EditorVideoActivity extends Activity {
     }
     void ketukAlat(String nama) {
         switch (nama) {
+            case "Gambar": pilih(51, "image/*", true); break;
+            case "Video": pilih(50, "video/*", false); break;
             case "Putar": gantiOrientasi(); break;
             case "Balik":
                 balikAktif = !balikAktif;
@@ -226,13 +250,16 @@ public class EditorVideoActivity extends Activity {
         Ui.tombol(this, p, "Pilih Video", v -> pilih(50, "video/*", false));
 
         p = panelBaru("Durasi");
-        kDurasi = Ui.kolom(this, p, "Durasi per Gambar (Detik)", "3", "detik", null);
+        Ui.teks(this, p, "Durasi per Gambar (Detik):");
+        kDurasi = Ui.kolom(this, p, "Durasi per Gambar (Detik)", "3",
+                "detik, bawaan 3", null);
 
         p = panelBaru("Audio");
         infoAudio = Ui.teks(this, p, "Belum ada audio");
         Ui.tombol(this, p, "Pilih Audio", v -> pilih(52, "audio/*", false));
 
         p = panelBaru("Rasio");
+        Ui.teks(this, p, "Rasio: ");
         for (int i = 0; i < RASIO.length; i++) {
             final int ri = i;
             tombolRasio[i] = Ui.tombol(this, p, labelPilihan(RASIO[i], i == 0),
@@ -240,10 +267,12 @@ public class EditorVideoActivity extends Activity {
         }
 
         p = panelBaru("Warna");
-        kKecerahan = Ui.kolom(this, p, "Kecerahan", "100", "persen", null);
-        kKontras = Ui.kolom(this, p, "Kontras", "100", "persen", null);
+        kKecerahan = Ui.kolom(this, p, "Kecerahan", "100",
+                "persen 0 sampai 200, 100 normal", null);
+        kKontras = Ui.kolom(this, p, "Kontras", "100",
+                "persen 0 sampai 200, 100 normal", null);
         kSaturasi = Ui.kolom(this, p, "Saturasi (Ketebalan Warna)", "100",
-                "persen", null);
+                "persen 0 sampai 200, 100 normal", null);
         tombolFilter = Ui.tombol(this, p,
                 "Pilih Filter Warna (CapCut Style): " + FILTER[filterIdx], v ->
                         new AlertDialog.Builder(this)
@@ -251,6 +280,9 @@ public class EditorVideoActivity extends Activity {
                                 .setItems(FILTER, (d, w) -> {
                                     filterIdx = w;
                                     tombolFilter.setText(
+                                            "Pilih Filter Warna (CapCut Style): "
+                                                    + FILTER[w]);
+                                    tombolFilter.setContentDescription(
                                             "Pilih Filter Warna (CapCut Style): "
                                                     + FILTER[w]);
                                 }).show());
@@ -265,6 +297,8 @@ public class EditorVideoActivity extends Activity {
                         .setItems(POSISI_TEKS, (d, w) -> {
                             posisiTeksIdx = w;
                             tombolPosisi.setText("Posisi Teks: " + POSISI_TEKS[w]);
+                            tombolPosisi.setContentDescription(
+                                    "Posisi Teks: " + POSISI_TEKS[w]);
                         }).show());
         tombolWarnaTeks = Ui.tombol(this, p,
                 "Warna Teks: " + NAMA_WARNA_TEKS[warnaTeksIdx], v ->
@@ -273,13 +307,17 @@ public class EditorVideoActivity extends Activity {
                                     warnaTeksIdx = w;
                                     tombolWarnaTeks.setText(
                                             "Warna Teks: " + NAMA_WARNA_TEKS[w]);
+                                    tombolWarnaTeks.setContentDescription(
+                                            "Warna Teks: " + NAMA_WARNA_TEKS[w]);
                                 }).show());
 
         p = panelBaru("Kecepatan");
-        kKecepatan = Ui.kolom(this, p, "Kecepatan Video", "1.0", "kali", null);
+        kKecepatan = Ui.kolom(this, p, "Kecepatan Video", "100",
+                "persen 0 sampai 200, 100 normal", null);
 
         p = panelBaru("Volume");
-        kVolume = Ui.kolom(this, p, "Volume Audio", "100", "persen", null);
+        kVolume = Ui.kolom(this, p, "Volume Audio", "100",
+                "persen 0 sampai 200, 100 normal", null);
 
         p = panelBaru("Efek");
         tombolEfekVisual = Ui.tombol(this, p, "Efek Visual: " + EFEK_VISUAL[efekIdx],
@@ -288,12 +326,16 @@ public class EditorVideoActivity extends Activity {
                             efekIdx = w;
                             tombolEfekVisual.setText("Efek Visual: "
                                     + EFEK_VISUAL[w]);
+                            tombolEfekVisual.setContentDescription(
+                                    "Efek Visual: " + EFEK_VISUAL[w]);
                         }).show());
         tombolSfx = Ui.tombol(this, p, "Efek Suara (SFX): " + SFX[sfxIdx], v ->
                 new AlertDialog.Builder(this).setTitle("Efek Suara (SFX)")
                         .setItems(SFX, (d, w) -> {
                             sfxIdx = w;
                             tombolSfx.setText("Efek Suara (SFX): " + SFX[w]);
+                            tombolSfx.setContentDescription(
+                                    "Efek Suara (SFX): " + SFX[w]);
                         }).show());
     }
     String labelPilihan(String nama, boolean terpilih) {
@@ -358,15 +400,27 @@ public class EditorVideoActivity extends Activity {
                     String ext = mime != null && mime.contains("wav") ? ".wav"
                             : mime != null && mime.contains("mpeg") ? ".mp3" : ".m4a";
                     audioLatar = salinUri(data.getData(), "audio-latar" + ext);
+                    String namaAudio = namaDariUri(data.getData());
                     runOnUiThread(() -> {
-                        infoAudio.setText("Audio latar dipilih");
-                        Ui.toast(this, "Audio latar dipilih");
+                        infoAudio.setText(namaAudio);
+                        Ui.toast(this, "Audio latar dipilih: " + namaAudio);
                     });
                 }
             } catch (Exception e) {
                 runOnUiThread(() -> Ui.toast(this, "Gagal: " + e.getMessage()));
             }
         }).start();
+    }
+    String namaDariUri(Uri uri) {
+        try (Cursor cur = getContentResolver().query(uri,
+                new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (cur != null && cur.moveToFirst()) {
+                String nama = cur.getString(0);
+                if (nama != null && !nama.isEmpty()) return nama;
+            }
+        } catch (Exception ignored) {}
+        String seg = uri.getLastPathSegment();
+        return seg != null ? seg : "audio";
     }
     void segarkanInfoVideo() {
         if (sumber == null) return;
@@ -395,11 +449,19 @@ public class EditorVideoActivity extends Activity {
     }
     void putarHasil() {
         File putar = hasilTerakhir != null && hasilTerakhir.exists()
-                ? hasilTerakhir : sumber;
+                ? hasilTerakhir : null;
         if (putar == null) {
-            Ui.toast(this, gambarSlideshow.isEmpty()
-                    ? "Belum ada media dipilih"
-                    : "Slideshow belum diekspor, ketuk Ekspor Video dulu");
+            // Video mp4 terbaru di PlaProjects/Edit_Video.
+            File folder = folderHasil("Edit_Video");
+            File[] daftar = folder.listFiles((d, n) -> n.endsWith(".mp4"));
+            if (daftar != null) {
+                for (File f : daftar)
+                    if (putar == null || f.lastModified() > putar.lastModified())
+                        putar = f;
+            }
+        }
+        if (putar == null) {
+            Ui.toast(this, "Belum ada video yang dibuat.");
             return;
         }
         pratinjau.setVideoPath(putar.getAbsolutePath());
@@ -409,6 +471,10 @@ public class EditorVideoActivity extends Activity {
 
     // ---------- alat lanjutan & dialog ekspor ----------
     void dialogAlatLanjutan() {
+        if (sumber == null) {
+            Ui.toast(this, "Pilih video dulu lewat tombol \uD83C\uDFAC di baris alat!");
+            return;
+        }
         String[] alat = {"Potong Video (Trim)", "Hapus Suara (Mute)",
                 "Percepat Video 2x", "Jadikan GIF"};
         new AlertDialog.Builder(this).setTitle("Alat Video Lanjutan")
@@ -416,13 +482,13 @@ public class EditorVideoActivity extends Activity {
                     if (w == 0) dialogTrim();
                     else if (w == 1) {
                         muteAktif = true; segarkanSaklar();
-                        Ui.toast(this, "Mute Aktif");
+                        Ui.toast(this, "Suara akan dihapus saat ekspor");
                     } else if (w == 2) {
-                        kKecepatan.setText("2.0");
-                        Ui.toast(this, "Kecepatan video 2x, berlaku saat ekspor");
+                        cepat2x = true;
+                        Ui.toast(this, "Video akan dipercepat 2x saat ekspor");
                     } else {
                         gifAktif = true; segarkanSaklar();
-                        Ui.toast(this, "Mode GIF Aktif");
+                        Ui.toast(this, "Video akan diubah jadi GIF saat ekspor");
                     }
                 }).show();
     }
@@ -444,38 +510,27 @@ public class EditorVideoActivity extends Activity {
         LinearLayout isi = new LinearLayout(this);
         isi.setOrientation(LinearLayout.VERTICAL);
         isi.setPadding(48, 24, 48, 0);
-        TextView t1 = new TextView(this);
-        t1.setText("Mulai (JJ:MM:DD)");
-        isi.addView(t1);
         EditText eMulai = new EditText(this);
-        eMulai.setText(formatJam(trimMulaiDetik));
-        eMulai.setContentDescription("Kolom mulai potong, format jam menit detik");
+        eMulai.setHint("Mulai (contoh: 00:00:05)");
+        eMulai.setContentDescription("Kolom mulai potong, contoh 00:00:05");
         isi.addView(eMulai);
-        TextView t2 = new TextView(this);
-        t2.setText("Selesai (JJ:MM:DD, kosong = sampai habis)");
-        isi.addView(t2);
         EditText eSelesai = new EditText(this);
-        if (trimSelesaiDetik > 0) eSelesai.setText(formatJam(trimSelesaiDetik));
-        eSelesai.setContentDescription("Kolom selesai potong, format jam menit detik");
+        eSelesai.setHint("Selesai (contoh: 00:00:15)");
+        eSelesai.setContentDescription("Kolom selesai potong, contoh 00:00:15");
         isi.addView(eSelesai);
-        new AlertDialog.Builder(this).setTitle("Potong Video (Trim)")
+        new AlertDialog.Builder(this).setTitle("Potong Video")
                 .setView(isi)
                 .setPositiveButton("Simpan", (d, w) -> {
+                    // Hanya berlaku bila KEDUA kolom terisi, persis lama.
+                    String a = eMulai.getText().toString().trim();
+                    String b = eSelesai.getText().toString().trim();
+                    if (a.isEmpty() || b.isEmpty()) return;
                     try {
-                        double mulai = parseJam(eMulai.getText().toString());
-                        double selesai = parseJam(eSelesai.getText().toString());
-                        if (mulai < 0) mulai = 0;
-                        if (selesai > 0 && selesai <= mulai) {
-                            Ui.toast(this, "Selesai harus sesudah mulai");
-                            return;
-                        }
-                        trimMulaiDetik = mulai;
-                        trimSelesaiDetik = selesai;
-                        Ui.toast(this, "Potongan " + formatJam(mulai) + " sampai "
-                                + (selesai > 0 ? formatJam(selesai) : "habis")
-                                + ", berlaku saat ekspor");
+                        trimMulaiDetik = Math.max(0, parseJam(a));
+                        trimSelesaiDetik = parseJam(b);
+                        Ui.toast(this, "Video akan dipotong saat ekspor");
                     } catch (Exception e) {
-                        Ui.toast(this, "Format waktu salah, contoh 00:01:30");
+                        Ui.toast(this, "Format waktu salah, contoh 00:00:05");
                     }
                 })
                 .setNegativeButton("Batal", null)
@@ -483,7 +538,7 @@ public class EditorVideoActivity extends Activity {
     }
     void dialogEkspor() {
         if (sumber == null && gambarSlideshow.isEmpty()) {
-            Ui.toast(this, "Pilih video atau gambar slideshow dulu");
+            Ui.toast(this, "Pilih gambar atau video terlebih dahulu!");
             return;
         }
         LinearLayout isi = new LinearLayout(this);
@@ -491,16 +546,24 @@ public class EditorVideoActivity extends Activity {
         isi.setPadding(48, 24, 48, 0);
         Button bResolusi = new Button(this);
         bResolusi.setText("Resolusi: " + RESOLUSI[resolusiIdx]);
+        bResolusi.setContentDescription("Resolusi, kini " + RESOLUSI[resolusiIdx]);
         bResolusi.setOnClickListener(v -> {
             resolusiIdx = (resolusiIdx + 1) % RESOLUSI.length;
             bResolusi.setText("Resolusi: " + RESOLUSI[resolusiIdx]);
+            bResolusi.setContentDescription(
+                    "Resolusi, kini " + RESOLUSI[resolusiIdx]);
         });
         isi.addView(bResolusi);
+        TextView labelFps = new TextView(this);
+        labelFps.setText("FPS (Kelancaran):");
+        isi.addView(labelFps);
         Button bFps = new Button(this);
-        bFps.setText("FPS: " + fpsEkspor);
+        bFps.setText(fpsEkspor + " FPS");
+        bFps.setContentDescription("FPS, kini " + fpsEkspor + " FPS");
         bFps.setOnClickListener(v -> {
             fpsEkspor = fpsEkspor == 30 ? 60 : 30;
-            bFps.setText("FPS: " + fpsEkspor);
+            bFps.setText(fpsEkspor + " FPS");
+            bFps.setContentDescription("FPS, kini " + fpsEkspor + " FPS");
         });
         isi.addView(bFps);
         new AlertDialog.Builder(this).setTitle("Pengaturan Ekspor Video")
@@ -513,41 +576,37 @@ public class EditorVideoActivity extends Activity {
     // ---------- ambil suara / gambar ----------
     void ambilSuara() {
         if (!adaVideo()) return;
-        new AlertDialog.Builder(this).setTitle("Ambil Suara")
-                .setItems(new String[]{"MP3", "WAV"}, (d, w) -> {
-                    boolean mp3 = w == 0;
-                    Ui.toast(this, "Mengambil suara...");
-                    new Thread(() -> {
-                        try {
-                            DekoderAudio.Hasil h = DekoderAudio.dekode(sumber);
-                            File tujuan = berkasUnik(folderHasil("Ambil_Suara"),
-                                    "SUARA_", mp3 ? "mp3" : "wav");
-                            byte[] data = mp3
-                                    ? MesinMp3.enkode(h.pcm, h.fs, 128)
-                                    : MesinBerkas.tulisWav(h.pcm, h.fs, 16);
-                            try (OutputStream o = new FileOutputStream(tujuan)) {
-                                o.write(data);
-                            }
-                            runOnUiThread(() -> {
-                                Ui.toast(this, "Suara tersimpan di "
-                                        + "PlaProjects/Ambil_Suara/"
-                                        + tujuan.getName());
-                                Ui.nadaSelesai(this);
-                            });
-                        } catch (Exception e) {
-                            runOnUiThread(() -> Ui.toast(this,
-                                    "Ambil suara gagal: " + e.getMessage()));
-                        }
-                    }).start();
-                }).show();
+        new Thread(() -> {
+            try {
+                DekoderAudio.Hasil h = DekoderAudio.dekode(sumber);
+                int laju = h.fs == 32000 || h.fs == 44100 || h.fs == 48000
+                        ? h.fs : 44100;
+                float[] pcm = laju == h.fs ? h.pcm
+                        : com.pla.manajermandiri.mesin.MesinAudio
+                                .resampleBerkualitas(h.pcm, h.fs, laju);
+                File tujuan = new File(folderHasil("Ambil_Suara"),
+                        "SUARA_" + System.currentTimeMillis() + ".mp3");
+                try (OutputStream o = new FileOutputStream(tujuan)) {
+                    o.write(MesinMp3.enkode(pcm, laju, 192));
+                }
+                runOnUiThread(() -> Ui.toast(this,
+                        "Suara saja tersimpan: PlaProjects/Ambil_Suara/"
+                                + tujuan.getName()));
+            } catch (Exception e) {
+                runOnUiThread(() -> Ui.toast(this,
+                        "Ambil suara gagal: " + e.getMessage()));
+            }
+        }).start();
     }
     void ambilGambar() {
         if (!adaVideo()) return;
         EditText e = new EditText(this);
-        e.setText("0");
-        e.setHint("Detik ke berapa");
+        e.setText("1");
+        e.setHint("Detik ke-berapa? (mis. 3)");
+        e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER
+                | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);
         e.setContentDescription("Kolom detik pengambilan gambar");
-        new AlertDialog.Builder(this).setTitle("Ambil Gambar pada Detik")
+        new AlertDialog.Builder(this).setTitle("Ambil Gambar dari Video")
                 .setView(e)
                 .setPositiveButton("Ambil", (d, w) -> {
                     double detik;
@@ -563,18 +622,15 @@ public class EditorVideoActivity extends Activity {
                                     MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
                             if (bmp == null) throw new Exception(
                                     "bingkai tidak ditemukan pada detik itu");
-                            File tujuan = berkasUnik(folderHasil("Ambil_Gambar"),
-                                    "GAMBAR_", "jpg");
+                            File tujuan = new File(folderHasil("Ambil_Gambar"),
+                                    "GAMBAR_" + System.currentTimeMillis() + ".jpg");
                             try (OutputStream o = new FileOutputStream(tujuan)) {
                                 if (!bmp.compress(Bitmap.CompressFormat.JPEG, 92, o))
                                     throw new Exception("gagal menulis JPG");
                             }
-                            runOnUiThread(() -> {
-                                Ui.toast(this, "Gambar tersimpan di "
-                                        + "PlaProjects/Ambil_Gambar/"
-                                        + tujuan.getName());
-                                Ui.nadaSelesai(this);
-                            });
+                            runOnUiThread(() -> Ui.toast(this,
+                                    "Gambar tersimpan: PlaProjects/Ambil_Gambar/"
+                                            + tujuan.getName()));
                         } catch (Exception ex) {
                             runOnUiThread(() -> Ui.toast(this,
                                     "Ambil gambar gagal: " + ex.getMessage()));
@@ -611,15 +667,18 @@ public class EditorVideoActivity extends Activity {
         int tinggi = RESOLUSI_TINGGI[resolusiIdx];
         int lebar = (int) Math.round(tinggi * RASIO_NILAI[rasioIdx][0]
                 / RASIO_NILAI[rasioIdx][1]);
-        if (lebar > 1920) { tinggi = tinggi * 1920 / lebar; lebar = 1920; }
         lebar = genap(lebar); tinggi = genap(tinggi);
+        boolean slideshow = pakaiSlideshow && !gambarSlideshow.isEmpty();
+        String awalan = slideshow ? "EDIT_" : "EDIT_VIDEO_";
         if (gifAktif) {
-            if (lebar > 480) { tinggi = genap(tinggi * 480 / lebar); lebar = 480; }
-            File tujuan = berkasUnik(folderHasil("Edit_Video"), "EDIT_VIDEO_", "gif");
-            jalankanEkspor(tujuan, lebar, tinggi, 10, true, false, true);
+            // GIF memakai resolusi + FPS dialog, tanpa cap 480/30 detik.
+            File tujuan = new File(folderHasil("Edit_Video"),
+                    awalan + System.currentTimeMillis() + ".gif");
+            jalankanEkspor(tujuan, lebar, tinggi, fpsEkspor, true, false, true, 0);
         } else {
-            File tujuan = berkasUnik(folderHasil("Edit_Video"), "EDIT_VIDEO_", "mp4");
-            jalankanEkspor(tujuan, lebar, tinggi, fpsEkspor, true, false, false);
+            File tujuan = new File(folderHasil("Edit_Video"),
+                    awalan + System.currentTimeMillis() + ".mp4");
+            jalankanEkspor(tujuan, lebar, tinggi, fpsEkspor, true, false, false, 0);
         }
     }
     void kompresVideo() {
@@ -627,16 +686,19 @@ public class EditorVideoActivity extends Activity {
         int[] ukuran = ukuranSumber();
         int tinggi = 480;
         int lebar = genap(ukuran[0] * tinggi / Math.max(1, ukuran[1]));
-        File tujuan = berkasUnik(folderHasil("Kompres_Video"), "KOMPRES_", "mp4");
-        jalankanEkspor(tujuan, lebar, tinggi, 30, false, false, false);
+        File tujuan = new File(folderHasil("Kompres_Video"),
+                "KOMPRES_" + System.currentTimeMillis() + ".mp4");
+        jalankanEkspor(tujuan, lebar, tinggi, 30, false, false, false, 1);
     }
     void putarVideo90() {
         if (!adaVideo()) return;
         int[] ukuran = ukuranSumber();
-        int lebar = genap(Math.min(1280, ukuran[1]));
-        int tinggi = genap(lebar * ukuran[0] / Math.max(1, ukuran[1]));
-        File tujuan = berkasUnik(folderHasil("Putar_Video"), "PUTAR_", "mp4");
-        jalankanEkspor(tujuan, lebar, tinggi, 30, false, true, false);
+        // Ukuran tukar asli tanpa cap 1280.
+        int lebar = genap(ukuran[1]);
+        int tinggi = genap(ukuran[0]);
+        File tujuan = new File(folderHasil("Putar_Video"),
+                "PUTAR_" + System.currentTimeMillis() + ".mp4");
+        jalankanEkspor(tujuan, lebar, tinggi, 30, false, true, false, 2);
     }
     int[] ukuranSumber() {
         MediaMetadataRetriever r = new MediaMetadataRetriever();
@@ -677,8 +739,9 @@ public class EditorVideoActivity extends Activity {
      * mute, warna, filter, efek, teks, volume, SFX); lengkap=false
      * polos untuk Kompres dan Putar Video.
      */
+    // mode: 0 ekspor utama/slideshow, 1 kompres, 2 putar 90
     void jalankanEkspor(File tujuan, int lebar, int tinggi, int fps,
-                        boolean lengkap, boolean putar90, boolean gif) {
+                        boolean lengkap, boolean putar90, boolean gif, int mode) {
         Ui.toast(this, gif ? "Membuat GIF..." : "Mengekspor video...");
         final Setelan setelan = ambilSetelan(); // dibaca di utas tampilan
         new Thread(() -> {
@@ -704,14 +767,28 @@ public class EditorVideoActivity extends Activity {
                     }
                 }
                 if (tujuan.length() <= 0) throw new Exception("hasil kosong");
-                hasilTerakhir = tujuan;
+                if (mode == 0) {
+                    hasilTerakhir = tujuan;
+                    daftarMediaStoreVideo(tujuan, gif);
+                }
                 final String cat = catatan;
                 runOnUiThread(() -> {
-                    Ui.toast(this, "Tersimpan di PlaProjects/"
-                            + tujuan.getParentFile().getName() + "/"
-                            + tujuan.getName()
-                            + (cat != null ? ". " + cat : ""));
-                    Ui.nadaSelesai(this);
+                    if (mode == 0) {
+                        Ui.toast(this, "\u2705 Berhasil! Tekan 'Putar Hasil Video'"
+                                + (cat != null ? ". " + cat : ""));
+                        Ui.nadaSelesai(this);
+                        // Saklar reset sesudah ekspor sukses, persis lama.
+                        balikAktif = false; muteAktif = false;
+                        gifAktif = false; cepat2x = false;
+                        trimMulaiDetik = 0; trimSelesaiDetik = -1;
+                        segarkanSaklar();
+                    } else if (mode == 1) {
+                        Ui.toast(this, "Video terkompres tersimpan: "
+                                + "PlaProjects/Kompres_Video/" + tujuan.getName());
+                    } else {
+                        Ui.toast(this, "Video terputar 90 derajat: "
+                                + "PlaProjects/Putar_Video/" + tujuan.getName());
+                    }
                     if (!gif) pratinjau.setVideoPath(tujuan.getAbsolutePath());
                 });
             } catch (OutOfMemoryError e) {
@@ -722,6 +799,22 @@ public class EditorVideoActivity extends Activity {
                         "Ekspor gagal: " + e.getMessage()));
             }
         }).start();
+    }
+    void daftarMediaStoreVideo(File berkas, boolean gif) {
+        try {
+            ContentValues nilai = new ContentValues();
+            nilai.put(MediaStore.Video.Media.DISPLAY_NAME, berkas.getName());
+            nilai.put(MediaStore.Video.Media.MIME_TYPE,
+                    gif ? "image/gif" : "video/mp4");
+            if (Build.VERSION.SDK_INT >= 29) {
+                nilai.put(MediaStore.Video.Media.RELATIVE_PATH,
+                        "Movies/PlaProjects");
+            } else {
+                nilai.put(MediaStore.Video.Media.DATA, berkas.getAbsolutePath());
+            }
+            getContentResolver().insert(
+                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI, nilai);
+        } catch (Exception ignored) {}
     }
     static void salinBerkas(File dari, File ke) throws Exception {
         try (InputStream in = new FileInputStream(dari);
@@ -743,17 +836,18 @@ public class EditorVideoActivity extends Activity {
         s.kecerahan = jepit(Ui.nilai(kKecerahan, 100), 0, 200);
         s.kontras = jepit(Ui.nilai(kKontras, 100), 0, 200);
         s.saturasi = jepit(Ui.nilai(kSaturasi, 100), 0, 200);
-        s.kecepatan = jepit(Ui.nilai(kKecepatan, 1.0), 0.1, 8);
-        s.volume = jepit(Ui.nilai(kVolume, 100), 0, 300);
+        s.kecepatan = jepit(Ui.nilai(kKecepatan, 100), 0, 200) / 100.0;
+        s.volume = jepit(Ui.nilai(kVolume, 100), 0, 200);
         s.durasiPerGambar = jepit(Ui.nilai(kDurasi, 3), 0.2, 60);
         s.teks = kTeks.getText().toString().trim();
         return s;
     }
     double kecepatanEfektif(Setelan s, boolean lengkap) {
         if (!lengkap) return 1.0;
-        double k = s.kecepatan;
-        if (efekIdx == 8) k *= 0.5;       // Slow Motion
-        else if (efekIdx == 9) k *= 4.0;  // Time-lapse
+        double k = Math.max(0.05, s.kecepatan);
+        if (cepat2x) k *= 2.0;
+        if (efekIdx == 14) k *= 0.5;      // Slow Motion setpts 2.0
+        else if (efekIdx == 15) k *= 2.0; // Time-lapse setpts 0.5
         return Math.max(0.05, k);
     }
 
@@ -774,8 +868,22 @@ public class EditorVideoActivity extends Activity {
             PenyediaBingkai p = new PenyediaBingkai() {
                 Bitmap bingkai(long indeks) throws Exception {
                     double perGambar = s.durasiPerGambar;
-                    int gi = (int) Math.min(daftar.size() - 1,
-                            indeks / (double) fps / perGambar);
+                    double tKeluar = indeks / (double) fps;
+                    int gi;
+                    if (efekIdx == 16 && daftar.size() > 1) { // Boomerang
+                        double total = daftar.size() * perGambar;
+                        double t = tKeluar % (2 * total);
+                        if (t > total) t = 2 * total - t;
+                        gi = (int) Math.min(daftar.size() - 1, t / perGambar);
+                    } else if (efekIdx == 18) { // Speed Ramping
+                        double total = daftar.size() * perGambar;
+                        double frac = Math.min(1, tKeluar / total);
+                        gi = (int) Math.min(daftar.size() - 1,
+                                frac * frac * daftar.size());
+                    } else {
+                        gi = (int) Math.min(daftar.size() - 1,
+                                tKeluar / perGambar);
+                    }
                     if (balikAktif) gi = daftar.size() - 1 - gi; // Reverse
                     if (cache[gi] == null) {
                         Bitmap mentah = dekodeGambarBerkas(daftar.get(gi), 1600);
@@ -788,7 +896,9 @@ public class EditorVideoActivity extends Activity {
                 }
             };
             p.lebar = lebar; p.tinggi = tinggi; p.fps = fps;
-            p.durasiKeluarDetik = daftar.size() * s.durasiPerGambar;
+            p.durasiKeluarDetik = daftar.size() * s.durasiPerGambar
+                    * (efekIdx == 16 ? 2 : 1)
+                    + (efekIdx == 17 ? 1 : 0); // Freeze +1 detik
             p.totalBingkai = Math.max(1, Math.round(p.durasiKeluarDetik * fps));
             return p;
         }
@@ -810,9 +920,23 @@ public class EditorVideoActivity extends Activity {
         PenyediaBingkai p = new PenyediaBingkai() {
             Bitmap bingkai(long indeks) {
                 double keluarDetik = indeks / (double) fps;
+                double durasiSumber = (akhirTetap - mulaiUs) / 1000000.0;
+                double posisiSumber;
+                if (efekIdx == 16) { // Boomerang maju-mundur sungguhan
+                    double satuArah = durasiSumber / kecepatan;
+                    double t = keluarDetik % (2 * satuArah);
+                    if (t > satuArah) t = 2 * satuArah - t;
+                    posisiSumber = t * kecepatan;
+                } else if (efekIdx == 18) { // Speed Ramping lambat ke cepat
+                    double total = durasiSumber / kecepatan;
+                    double frac = Math.min(1, keluarDetik / total);
+                    posisiSumber = frac * frac * durasiSumber;
+                } else {
+                    posisiSumber = keluarDetik * kecepatan;
+                }
                 long waktuSumberUs = balik
-                        ? akhirTetap - (long) (keluarDetik * kecepatan * 1000000)
-                        : mulaiUs + (long) (keluarDetik * kecepatan * 1000000);
+                        ? akhirTetap - (long) (posisiSumber * 1000000)
+                        : mulaiUs + (long) (posisiSumber * 1000000);
                 waktuSumberUs = Math.max(0, Math.min(akhirTetap - 1, waktuSumberUs));
                 Bitmap mentah = r.getFrameAtTime(waktuSumberUs,
                         MediaMetadataRetriever.OPTION_CLOSEST);
@@ -830,12 +954,9 @@ public class EditorVideoActivity extends Activity {
             void tutup() { try { r.release(); } catch (Exception ignored) {} }
         };
         p.lebar = lebar; p.tinggi = tinggi; p.fps = fps;
-        p.durasiKeluarDetik = (akhirTetap - mulaiUs) / 1000000.0 / kecepatan;
-        if (p.durasiKeluarDetik > 1800) {
-            r.release();
-            throw new Exception("video lebih dari 30 menit, potong dulu "
-                    + "lewat Alat Video Lanjutan");
-        }
+        p.durasiKeluarDetik = (akhirTetap - mulaiUs) / 1000000.0 / kecepatan
+                * (efekIdx == 16 && lengkap ? 2 : 1)
+                + (efekIdx == 17 && lengkap ? 1 : 0); // Freeze tpad 1 detik
         p.totalBingkai = Math.max(1, Math.round(p.durasiKeluarDetik * fps));
         return p;
     }
@@ -889,14 +1010,11 @@ public class EditorVideoActivity extends Activity {
         if (!lengkap) return keluar;
         boolean warnaBerubah = s.kecerahan != 100 || s.kontras != 100
                 || s.saturasi != 100;
-        if (warnaBerubah || filterIdx != 0 || (efekIdx >= 1 && efekIdx <= 7)) {
+        if (warnaBerubah || filterIdx != 0 || (efekIdx >= 1 && efekIdx <= 13)) {
             int[] px = new int[lebar * tinggi];
             keluar.getPixels(px, 0, lebar, 0, 0, lebar, tinggi);
-            if (warnaBerubah) {
-                px = MesinBerkas.terangKontras(px, (s.kecerahan - 100) * 1.27,
-                        s.kontras / 100.0);
-                if (s.saturasi != 100) px = saturasiPiksel(px, s.saturasi / 100.0);
-            }
+            if (warnaBerubah) px = warnaLama(px, s.kecerahan, s.kontras,
+                    s.saturasi);
             px = filterVideo(px, lebar, tinggi, filterIdx);
             px = efekVideo(px, lebar, tinggi, efekIdx);
             keluar.setPixels(px, 0, lebar, 0, 0, lebar, tinggi);
@@ -904,32 +1022,42 @@ public class EditorVideoActivity extends Activity {
         if (!s.teks.isEmpty()) gambarWatermark(keluar, s.teks);
         return keluar;
     }
+    /** Rumus warna lama: saturasi matrix dulu, lalu
+     *  scale = brightness * contrast, translate = (-0.5*scale + 0.5)*255. */
+    static int[] warnaLama(int[] px, double kecerahan, double kontras,
+            double saturasi) {
+        double sat = saturasi / 100.0;
+        double scale = (kecerahan / 100.0) * (kontras / 100.0);
+        double translate = (-0.5 * scale + 0.5) * 255;
+        double inv = 1 - sat;
+        double rR = 0.213 * inv + sat, rG = 0.715 * inv, rB = 0.072 * inv;
+        double gR = 0.213 * inv, gG = 0.715 * inv + sat, gB = 0.072 * inv;
+        double bR = 0.213 * inv, bG = 0.715 * inv, bB = 0.072 * inv + sat;
+        return petakan(px, px.length, 1, (r, g, b, x, y) -> rgb(
+                (rR * r + rG * g + rB * b) * scale + translate,
+                (gR * r + gG * g + gB * b) * scale + translate,
+                (bR * r + bG * g + bB * b) * scale + translate));
+    }
     void gambarWatermark(Bitmap bmp, String teks) {
         Canvas c = new Canvas(bmp);
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         p.setColor(NILAI_WARNA_TEKS[warnaTeksIdx]);
-        p.setTypeface(Typeface.DEFAULT_BOLD);
-        float ukuran = Math.max(18f, bmp.getHeight() / 14f);
-        p.setTextSize(ukuran);
-        while (p.measureText(teks) > bmp.getWidth() * 0.92f && ukuran > 10f) {
-            ukuran *= 0.9f;
-            p.setTextSize(ukuran);
-        }
-        int bayangan = NILAI_WARNA_TEKS[warnaTeksIdx] == 0xFF000000
-                ? 0xFFFFFFFF : 0xFF000000;
-        p.setShadowLayer(ukuran / 12f, 0, 0, bayangan);
+        p.setTextSize(36);
         int kolom = posisiTeksIdx % 3, baris = posisiTeksIdx / 3;
-        float pad = bmp.getWidth() * 0.03f;
-        float x;
-        if (kolom == 0) { p.setTextAlign(Paint.Align.LEFT); x = pad; }
-        else if (kolom == 1) { p.setTextAlign(Paint.Align.CENTER); x = bmp.getWidth() / 2f; }
-        else { p.setTextAlign(Paint.Align.RIGHT); x = bmp.getWidth() - pad; }
+        float lebarTeks = p.measureText(teks);
+        float x = kolom == 0 ? 20
+                : kolom == 1 ? (bmp.getWidth() - lebarTeks) / 2f
+                : bmp.getWidth() - lebarTeks - 20;
         Paint.FontMetrics fm = p.getFontMetrics();
-        float y;
-        if (baris == 0) y = pad - fm.ascent;
-        else if (baris == 1) y = bmp.getHeight() / 2f - (fm.ascent + fm.descent) / 2f;
-        else y = bmp.getHeight() - pad - fm.descent;
-        c.drawText(teks, x, y, p);
+        float tinggiTeks = fm.descent - fm.ascent;
+        float atas = baris == 0 ? 20
+                : baris == 1 ? (bmp.getHeight() - tinggiTeks) / 2f
+                : bmp.getHeight() - tinggiTeks - 20;
+        Paint kotak = new Paint();
+        kotak.setColor(0x80000000); // box hitam 0,5 persis lama
+        c.drawRect(x - 8, atas - 4, x + lebarTeks + 8, atas + tinggiTeks + 4,
+                kotak);
+        c.drawText(teks, x, atas - fm.ascent, p);
     }
 
     // ---------- piksel video ----------
@@ -998,55 +1126,139 @@ public class EditorVideoActivity extends Activity {
     static int[] invert(int[] px, int w, int h) {
         return petakan(px, w, h, (r, g, b, x, y) -> rgb(255 - r, 255 - g, 255 - b));
     }
-    /** Filter CapCut Style ringkas, per piksel sungguhan. */
+    static int[] blurKotak(int[] px, int w, int h, int radius) {
+        if (radius < 1) return px;
+        int[] tmp = new int[px.length];
+        int[] out = new int[px.length];
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                long sr = 0, sg = 0, sb = 0;
+                int n = 0;
+                for (int dx = -radius; dx <= radius; dx++) {
+                    int xx = Math.max(0, Math.min(w - 1, x + dx));
+                    int p = px[y * w + xx];
+                    sr += (p >> 16) & 0xFF; sg += (p >> 8) & 0xFF; sb += p & 0xFF;
+                    n++;
+                }
+                tmp[y * w + x] = (px[y * w + x] & 0xFF000000)
+                        | rgb(sr / (double) n, sg / (double) n, sb / (double) n);
+            }
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                long sr = 0, sg = 0, sb = 0;
+                int n = 0;
+                for (int dy = -radius; dy <= radius; dy++) {
+                    int yy = Math.max(0, Math.min(h - 1, y + dy));
+                    int p = tmp[yy * w + x];
+                    sr += (p >> 16) & 0xFF; sg += (p >> 8) & 0xFF; sb += p & 0xFF;
+                    n++;
+                }
+                out[y * w + x] = (tmp[y * w + x] & 0xFF000000)
+                        | rgb(sr / (double) n, sg / (double) n, sb / (double) n);
+            }
+        return out;
+    }
+    static int[] campurPiksel(int[] a, int[] b, double bobotB) {
+        int[] out = new int[a.length];
+        for (int i = 0; i < a.length; i++) {
+            int pa = a[i], pb = b[i];
+            out[i] = (pa & 0xFF000000) | rgb(
+                    ((pa >> 16) & 0xFF) * (1 - bobotB) + ((pb >> 16) & 0xFF) * bobotB,
+                    ((pa >> 8) & 0xFF) * (1 - bobotB) + ((pb >> 8) & 0xFF) * bobotB,
+                    (pa & 0xFF) * (1 - bobotB) + (pb & 0xFF) * bobotB);
+        }
+        return out;
+    }
+    static int[] tajamkan(int[] px, int w, int h, double kuat) {
+        int[] kabur = blurKotak(px, w, h, 1);
+        int[] out = new int[px.length];
+        for (int i = 0; i < px.length; i++) {
+            int pa = px[i], pb = kabur[i];
+            out[i] = (pa & 0xFF000000) | rgb(
+                    ((pa >> 16) & 0xFF) + (((pa >> 16) & 0xFF) - ((pb >> 16) & 0xFF)) * kuat,
+                    ((pa >> 8) & 0xFF) + (((pa >> 8) & 0xFF) - ((pb >> 8) & 0xFF)) * kuat,
+                    (pa & 0xFF) + ((pa & 0xFF) - (pb & 0xFF)) * kuat);
+        }
+        return out;
+    }
+    /** 24 filter termasuk 8 kecantikan, urutan persis lama. */
     static int[] filterVideo(int[] px, int w, int h, int idx) {
         switch (idx) {
             case 0: return px; // Normal
-            case 1: return vintage(px, w, h);
-            case 2: return sepia(px, w, h);
-            case 3: return hitamPutih(px, w, h); // Black & White
-            case 4: { // HDR aproksimasi
-                int[] s = petakan(px, w, h, (r, g, b, x, y) -> rgb(
-                        kurvaS(r), kurvaS(g), kurvaS(b)));
-                return saturasiPiksel(s, 1.35);
+            case 1: // Kulit Halus Pro: blur overlay 0,35 + unsharp 0,7
+                return tajamkan(campurPiksel(px, blurKotak(px, w, h, 3), 0.35),
+                        w, h, 0.7);
+            case 2: // Wajah Cerah Natural: b0.08 c1.05 s1.1 gamma1.08
+                return saturasiPiksel(petakan(px, w, h, (r, g, b, x, y) -> rgb(
+                        gamma((r * 1.05 + 0.08 * 255), 1.08),
+                        gamma((g * 1.05 + 0.08 * 255), 1.08),
+                        gamma((b * 1.05 + 0.08 * 255), 1.08))), 1.1);
+            case 3: // Mata Tajam & Glowing: unsharp kuat + denoise ringan
+                return tajamkan(campurPiksel(px, blurKotak(px, w, h, 1), 0.15),
+                        w, h, 1.4);
+            case 4: // Bibir Merah Alami: kanal merah dinaikkan
+                return petakan(px, w, h, (r, g, b, x, y) -> rgb(
+                        r * 1.22 + g * 0.05, g * 0.96, b * 0.94));
+            case 5: // Rona Pipi Soft: colorbalance + saturasi 1,08
+                return saturasiPiksel(petakan(px, w, h, (r, g, b, x, y) -> rgb(
+                        r * 1.08 + 8, g * 1.02 + 2, b * 0.98 - 2)), 1.08);
+            case 6: // Anti-Keriput Halus: denoise + unsharp 0,4
+                return tajamkan(campurPiksel(px, blurKotak(px, w, h, 2), 0.45),
+                        w, h, 0.4);
+            case 7: { // Ton Warna Sinematik: kontras sedang + colorbalance
+                int[] s2 = petakan(px, w, h, (r, g, b, x, y) -> rgb(
+                        (r - 128) * 1.12 + 128 + 6, (g - 128) * 1.12 + 128,
+                        (b - 128) * 1.12 + 128 + 10));
+                return saturasiPiksel(s2, 0.95);
             }
-            case 5: return petakan(px, w, h, (r, g, b, x, y) -> rgb(
+            case 8: // Glow Kulit Premium: blur screen 0,25 + saturasi 1,12
+                return saturasiPiksel(campurPiksel(px, blurKotak(px, w, h, 4),
+                        0.25), 1.12);
+            case 9: return vintage(px, w, h);
+            case 10: return sepia(px, w, h);
+            case 11: return hitamPutih(px, w, h); // Black & White
+            case 12: { // HDR aproksimasi
+                int[] s2 = petakan(px, w, h, (r, g, b, x, y) -> rgb(
+                        kurvaS(r), kurvaS(g), kurvaS(b)));
+                return saturasiPiksel(s2, 1.35);
+            }
+            case 13: return petakan(px, w, h, (r, g, b, x, y) -> rgb(
                     r * 1.15 + b * 0.25, g * 0.75 + b * 0.2,
                     b * 1.25 + r * 0.2)); // Cyberpunk
-            case 6: return saturasiPiksel(posterize(
+            case 14: return saturasiPiksel(posterize(
                     MesinBerkas.terangKontras(px, 18, 1.15), 8), 1.7); // Neon
-            case 7: return petakan(px, w, h, (r, g, b, x, y) -> rgb(
+            case 15: return petakan(px, w, h, (r, g, b, x, y) -> rgb(
                     r * 0.85 + 32, g * 0.8 + 24, b * 0.7 + 28)); // Retro
-            case 8: { // Cinematic: teal-oranye, kontras lembut
-                int[] s = petakan(px, w, h, (r, g, b, x, y) -> rgb(
+            case 16: { // Cinematic: teal-oranye, kontras lembut
+                int[] s2 = petakan(px, w, h, (r, g, b, x, y) -> rgb(
                         r * 1.08 + 6, g * 1.0, b * 0.92 + 14));
-                return vignette(saturasiPiksel(s, 0.9), w, h, 0.35);
+                return vignette(saturasiPiksel(s2, 0.9), w, h, 0.35);
             }
-            case 9: return petakan(px, w, h, (r, g, b, x, y) -> rgb(
+            case 17: return petakan(px, w, h, (r, g, b, x, y) -> rgb(
                     r * 0.88, g * 0.97, b * 1.18 + 8)); // Cold
-            case 10: return petakan(px, w, h, (r, g, b, x, y) -> rgb(
+            case 18: return petakan(px, w, h, (r, g, b, x, y) -> rgb(
                     r * 1.16 + 10, g * 1.02, b * 0.82)); // Warm
-            case 11: { // Fade
-                int[] s = petakan(px, w, h, (r, g, b, x, y) -> rgb(
+            case 19: { // Fade
+                int[] s2 = petakan(px, w, h, (r, g, b, x, y) -> rgb(
                         r * 0.78 + 42, g * 0.78 + 42, b * 0.78 + 42));
-                return saturasiPiksel(s, 0.75);
+                return saturasiPiksel(s2, 0.75);
             }
-            case 12: return saturasiPiksel(
+            case 20: return saturasiPiksel(
                     MesinBerkas.terangKontras(px, -28, 1.45), 0.8); // Dramatic
-            case 13: { // Pastel
-                int[] s = petakan(px, w, h, (r, g, b, x, y) -> rgb(
+            case 21: { // Pastel
+                int[] s2 = petakan(px, w, h, (r, g, b, x, y) -> rgb(
                         r * 0.72 + 64, g * 0.72 + 64, b * 0.72 + 64));
-                return saturasiPiksel(s, 0.65);
+                return saturasiPiksel(s2, 0.65);
             }
-            case 14: { // Glitch
+            case 22: { // Glitch
                 int[] out = new int[px.length];
                 int geser = Math.max(2, w / 60);
                 for (int y = 0; y < h; y++) {
-                    int s = (y / 24) % 3 == 0 ? geser * 2 : geser;
+                    int s2 = (y / 24) % 3 == 0 ? geser * 2 : geser;
                     for (int x = 0; x < w; x++) {
                         int p = px[y * w + x];
-                        int pr = px[y * w + Math.min(w - 1, x + s)];
-                        int pb = px[y * w + Math.max(0, x - s)];
+                        int pr = px[y * w + Math.min(w - 1, x + s2)];
+                        int pb = px[y * w + Math.max(0, x - s2)];
                         out[y * w + x] = (p & 0xFF000000)
                                 | (((pr >> 16) & 0xFF) << 16)
                                 | (p & 0xFF00) | (pb & 0xFF);
@@ -1054,14 +1266,18 @@ public class EditorVideoActivity extends Activity {
                 }
                 return out;
             }
-            case 15: return invert(px, w, h);
+            case 23: return invert(px, w, h);
             default: return px;
         }
+    }
+    static double gamma(double v, double g) {
+        return Math.pow(Math.max(0, Math.min(255, v)) / 255.0, 1.0 / g) * 255;
     }
     static double kurvaS(int v) {
         double t = v / 255.0;
         return (t * t * (3 - 2 * t) * 0.6 + t * 0.4) * 255;
     }
+    /** 19 efek visual urutan lama; 14-18 efek waktu di penyedia bingkai. */
     static int[] efekVideo(int[] px, int w, int h, int idx) {
         switch (idx) {
             case 1: return hitamPutih(px, w, h);
@@ -1069,14 +1285,52 @@ public class EditorVideoActivity extends Activity {
             case 3: return vintage(px, w, h);
             case 4: return invert(px, w, h);
             case 5: return vignette(px, w, h, 0.75);
-            case 6: { // Mirror
+            case 6: { // Glitch/VHS: geser kanal + garis pindai
+                int[] out = new int[px.length];
+                int geser = Math.max(2, w / 50);
+                for (int y = 0; y < h; y++) {
+                    double redup = (y % 3 == 0) ? 0.82 : 1.0;
+                    for (int x = 0; x < w; x++) {
+                        int p = px[y * w + x];
+                        int pr = px[y * w + Math.min(w - 1, x + geser)];
+                        int pb = px[y * w + Math.max(0, x - geser)];
+                        out[y * w + x] = (p & 0xFF000000) | rgb(
+                                ((pr >> 16) & 0xFF) * redup,
+                                ((p >> 8) & 0xFF) * redup,
+                                (pb & 0xFF) * redup);
+                    }
+                }
+                return out;
+            }
+            case 7: { // Mirror
                 int[] out = new int[px.length];
                 for (int y = 0; y < h; y++)
                     for (int x = 0; x < w; x++)
                         out[y * w + x] = px[y * w + (w - 1 - x)];
                 return out;
             }
-            case 7: { // Pixelate
+            case 8: // Cartoon: posterize + saturasi
+                return saturasiPiksel(posterize(px, 5), 1.35);
+            case 9: { // Sketch
+                int[] out = new int[px.length];
+                for (int y = 0; y < h; y++)
+                    for (int x = 0; x < w; x++) {
+                        int p = px[y * w + x];
+                        double a = abu((p >> 16) & 0xFF, (p >> 8) & 0xFF, p & 0xFF);
+                        int pk = px[y * w + Math.min(w - 1, x + 1)];
+                        int pb = px[Math.min(h - 1, y + 1) * w + x];
+                        double ak = abu((pk >> 16) & 0xFF, (pk >> 8) & 0xFF, pk & 0xFF);
+                        double ab = abu((pb >> 16) & 0xFF, (pb >> 8) & 0xFF, pb & 0xFF);
+                        double tepi = Math.min(255,
+                                (Math.abs(a - ak) + Math.abs(a - ab)) * 2.2);
+                        int kertas = jepit255(248 - tepi - (255 - a) * 0.12);
+                        out[y * w + x] = (p & 0xFF000000) | rgb(kertas, kertas, kertas);
+                    }
+                return out;
+            }
+            case 10: // Oil Painting aproksimasi
+                return posterize(blurKotak(px, w, h, 3), 7);
+            case 11: { // Pixelate
                 int blok = Math.max(6, Math.min(w, h) / 60);
                 int[] out = new int[px.length];
                 for (int by = 0; by < h; by += blok)
@@ -1098,8 +1352,35 @@ public class EditorVideoActivity extends Activity {
                     }
                 return out;
             }
-            default: return px; // Normal, Slow Motion, Time-lapse
+            case 12: // Blur Area: kabur wilayah tengah (lama mati, kini jalan)
+                return blurWilayah(px, w, h, true);
+            case 13: // Blur Background: kabur tepi, tengah tajam
+                return blurWilayah(px, w, h, false);
+            default: return px;
         }
+    }
+    static int[] blurWilayah(int[] px, int w, int h, boolean tengahKabur) {
+        int[] kabur = blurKotak(px, w, h, Math.max(3, Math.min(w, h) / 80));
+        int[] out = new int[px.length];
+        double cx = w / 2.0, cy = h / 2.0;
+        double rx = w * 0.32, ry = h * 0.32;
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                double d = Math.sqrt(Math.pow((x - cx) / rx, 2)
+                        + Math.pow((y - cy) / ry, 2));
+                double bobotKabur = tengahKabur
+                        ? Math.max(0, Math.min(1, 1.4 - d))
+                        : Math.max(0, Math.min(1, d - 0.6));
+                int pa = px[y * w + x], pb = kabur[y * w + x];
+                out[y * w + x] = (pa & 0xFF000000) | rgb(
+                        ((pa >> 16) & 0xFF) * (1 - bobotKabur)
+                                + ((pb >> 16) & 0xFF) * bobotKabur,
+                        ((pa >> 8) & 0xFF) * (1 - bobotKabur)
+                                + ((pb >> 8) & 0xFF) * bobotKabur,
+                        (pa & 0xFF) * (1 - bobotKabur)
+                                + (pb & 0xFF) * bobotKabur);
+            }
+        return out;
     }
 
     // ---------- encode video (mesin perkecil lama, diperluas) ----------
@@ -1304,10 +1585,6 @@ public class EditorVideoActivity extends Activity {
         AudioHasil hasil = new AudioHasil();
         boolean slideshow = lengkap && pakaiSlideshow && !gambarSlideshow.isEmpty();
         float[] dasar = null;
-        if (durasiKeluarDetik > 600) {
-            hasil.catatan = "Audio dilewati karena lebih dari 10 menit";
-            return hasil;
-        }
         try {
             if (lengkap && muteAktif) {
                 dasar = null;
@@ -1324,10 +1601,6 @@ public class EditorVideoActivity extends Activity {
                         dasar[i * 2 + 1] = h.pcm[j + 1];
                     }
                 }
-            } else if (sumber != null && durasiSumberDetik() > 900) {
-                // DekoderAudio membaca seluruh trek ke memori; video sangat
-                // panjang dilewati audionya agar tidak kehabisan memori.
-                hasil.catatan = "Audio dilewati karena video lebih dari 15 menit";
             } else if (sumber != null) {
                 DekoderAudio.Hasil h = DekoderAudio.dekode(sumber);
                 hasil.fs = h.fs;
@@ -1362,6 +1635,23 @@ public class EditorVideoActivity extends Activity {
             hasil.catatan = "Audio sumber tidak terbaca, hasil tanpa suara";
             dasar = null;
         }
+        if (dasar != null && lengkap && efekIdx == 16) {
+            // Boomerang: audio maju lalu mundur.
+            float[] gabung = new float[dasar.length * 2];
+            System.arraycopy(dasar, 0, gabung, 0, dasar.length);
+            int frame = dasar.length / 2;
+            for (int i = 0; i < frame; i++) {
+                gabung[dasar.length + i * 2] = dasar[(frame - 1 - i) * 2];
+                gabung[dasar.length + i * 2 + 1] = dasar[(frame - 1 - i) * 2 + 1];
+            }
+            dasar = gabung;
+        }
+        if (dasar != null && lengkap && efekIdx == 17) {
+            // Freeze Frame: tambah 1 detik hening di akhir.
+            float[] gabung = new float[dasar.length + hasil.fs * 2];
+            System.arraycopy(dasar, 0, gabung, 0, dasar.length);
+            dasar = gabung;
+        }
         if (dasar != null && lengkap) {
             double volume = s.volume / 100.0;
             if (volume != 1.0)
@@ -1389,7 +1679,7 @@ public class EditorVideoActivity extends Activity {
     /** SFX disintesis sendiri dari nol, stereo. */
     static float[] buatSfx(int idx, int fs, int frame) {
         float[] out = new float[frame * 2];
-        boolean samaKeduaKanal = idx != 2 && idx != 3; // hujan/angin beda kanal
+        boolean samaKeduaKanal = idx != 2 && idx != 3 && idx != 10;
         float[] kiri = sfxMono(idx, fs, frame, 12345);
         float[] kanan = samaKeduaKanal ? kiri : sfxMono(idx, fs, frame, 67890);
         for (int i = 0; i < frame; i++) {
@@ -1422,27 +1712,55 @@ public class EditorVideoActivity extends Activity {
                     rendah2 += 0.03 * (rendah - rendah2);
                     v = rendah2 * (2.2 + 1.6 * Math.sin(2 * Math.PI * 0.13 * t));
                     break;
-                case 4: { // Petir: gemuruh rendah meledak lalu meluruh
+                case 5: { // Petir: gemuruh rendah meledak lalu meluruh
                     double dalam = t % 7.0;
                     rendah += 0.012 * (derau - rendah);
                     v = rendah * 6.0 * Math.exp(-dalam * 1.1)
                             + derau * 0.25 * Math.exp(-dalam * 9);
                     break;
                 }
-                case 5: // Sorak Sorai: derau pita tengah bergelombang
+                case 6: // Sorak Sorai: derau pita tengah bergelombang
                     rendah += 0.35 * (derau - rendah);
                     rendah2 += 0.05 * (derau - rendah2);
                     v = (rendah - rendah2)
                             * (0.55 + 0.45 * Math.sin(2 * Math.PI * 4.7 * t)) * 0.8;
                     break;
-                case 6: { // Sirene: sapuan nada naik-turun
+                case 7: { // Sirene: sapuan nada naik-turun
                     double sapu = Math.abs((t % 1.2) / 1.2 * 2 - 1);
                     double frek = 700 + 700 * (1 - sapu);
                     fase += 2 * Math.PI * frek / fs;
                     v = Math.sin(fase) * 0.22;
                     break;
                 }
-                case 7: // Alarm: bunyi putus-putus
+                case 4: { // Suara Hati (Detak): dua denyut rendah per detik
+                    double dalam = t % 1.0;
+                    double denyut = Math.exp(-dalam * 18)
+                            + 0.7 * Math.exp(-Math.abs(dalam - 0.22) * 22);
+                    v = Math.sin(2 * Math.PI * 55 * t) * denyut * 0.55;
+                    break;
+                }
+                case 8: { // Klik Kamera: dua klik derau pendek
+                    double dalam = t % 1.5;
+                    double klik = Math.exp(-dalam * 160)
+                            + Math.exp(-Math.abs(dalam - 0.12) * 160);
+                    v = derau * klik * 0.5;
+                    break;
+                }
+                case 9: { // Bunyi Pop: letupan nada turun
+                    double dalam = t % 0.8;
+                    double frek = 900 * Math.exp(-dalam * 14) + 180;
+                    fase += 2 * Math.PI * frek / fs;
+                    v = Math.sin(fase) * Math.exp(-dalam * 10) * 0.45;
+                    break;
+                }
+                case 10: { // Whoosh: derau menyapu naik-turun
+                    double sapu = 0.5 + 0.5 * Math.sin(2 * Math.PI * 0.35 * t);
+                    rendah += (0.02 + sapu * 0.35) * (derau - rendah);
+                    rendah2 += 0.02 * (derau - rendah2);
+                    v = (rendah - rendah2) * 1.1;
+                    break;
+                }
+                case 11: // Alarm: bunyi putus-putus
                     v = (t % 0.3) < 0.15
                             ? Math.sin(2 * Math.PI * 880 * t) * 0.25 : 0;
                     break;
@@ -1456,11 +1774,8 @@ public class EditorVideoActivity extends Activity {
     // ---------- GIF tulis sendiri ----------
     void tulisGif(PenyediaBingkai penyedia, File tujuan) throws Exception {
         try {
-            if (penyedia.durasiKeluarDetik > 30)
-                throw new Exception("GIF maksimal 30 detik, potong dulu "
-                        + "lewat Alat Video Lanjutan");
-            int lebar = Math.min(480, penyedia.lebar);
-            int tinggi = Math.max(2, penyedia.tinggi * lebar / penyedia.lebar);
+            int lebar = penyedia.lebar;
+            int tinggi = penyedia.tinggi;
             try (OutputStream o = new java.io.BufferedOutputStream(
                     new FileOutputStream(tujuan))) {
                 o.write("GIF89a".getBytes("US-ASCII"));

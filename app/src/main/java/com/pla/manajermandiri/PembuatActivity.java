@@ -2,566 +2,560 @@ package com.pla.manajermandiri;
 
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.content.*;
-import android.graphics.Color;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
 import android.text.InputType;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.*;
-import com.pla.manajermandiri.mesin.MesinProyek;
-import java.io.File;
-import java.text.SimpleDateFormat;
-import java.util.*;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
 
-/** PLA GitHub: masuk dengan token, 13 menu persis pla-Manager lama.
- *  Semua lewat GitHub REST API; error ditampilkan jelas bahasa Indonesia. */
+import com.pla.manajermandiri.mesin.MesinProyek;
+
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * PLA GitHub persis pla-Manager lama: keadaan belum login dan sudah
+ * login saling menggantikan (tidak tampil bersama), 13 menu, tombol
+ * Kembali di akhir guliran, semua hasil berupa dialog (bukan panel di
+ * bawah daftar, hasil tidak menumpuk). Token hanya disimpan terenkripsi
+ * sesudah terbukti sah ke /user. Tanpa bunyi tambahan.
+ */
 public class PembuatActivity extends Activity {
-    LinearLayout isi, panel;
-    TextView status;
+    LinearLayout isi;
+    LinearLayout layoutLogin;
+    LinearLayout layoutMain;
     EditText kolomToken;
+    static final int KODE_SUARA_AI = 77;
 
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         isi = new LinearLayout(this);
+        setContentView(Ui.layar(this, isi));
         Ui.judul(this, isi, "PLA GitHub");
-        status = Ui.teks(this, isi, GitHubApi.sudahLogin(this)
-                ? "Token tersimpan di HP ini (tidak ditampilkan). Ketuk menu di bawah."
-                : "Belum masuk. Tempel token GitHub lalu ketuk Simpan & Login.");
-        Ui.teks(this, isi, "Masukkan Personal Access Token GitHub Anda:");
+
+        layoutLogin = new LinearLayout(this);
+        layoutLogin.setOrientation(LinearLayout.VERTICAL);
+        isi.addView(layoutLogin, penuh());
+        Ui.teks(this, layoutLogin, "Masukkan Personal Access Token GitHub Anda:");
         kolomToken = new EditText(this);
-        kolomToken.setContentDescription("Kolom token GitHub");
-        kolomToken.setHint("Tempel token di sini");
         kolomToken.setInputType(InputType.TYPE_CLASS_TEXT
                 | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        isi.addView(kolomToken);
-        Ui.tombol(this, isi, "Simpan & Login", v -> simpanLogin());
-        Ui.tombol(this, isi, "Buat Token di Web GitHub", v -> bukaWebToken());
-        String[] menu = {
-                "1. Repositori saya", "2. Cari repositori", "3. Lihat rilis repositori",
-                "4. Buat repositori baru", "5. Situs web (GitHub Pages)",
-                "6. Salin token saya", "7. Buat token di web",
-                "8. Pengaturan bangun APK", "9. Tema tampilan",
-                "10. Pusat Bantuan (luring, tanpa internet)",
-                "11. Pengaturan: Pemakaian, Limit & Langganan",
-                "12. Asisten AI (tanpa kunci API)", "13. Keluar akun"};
-        for (int i = 0; i < menu.length; i++) {
-            final int nomor = i + 1;
-            Ui.tombol(this, isi, menu[i], v -> bukaMenu(nomor));
-        }
-        panel = new LinearLayout(this);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        isi.addView(panel);
-        setContentView(Ui.layar(this, isi));
-        terapkanTema();
-        if (GitHubApi.sudahLogin(this)) verifikasiToken(false);
+        WarnaAksen.terapkan(this, kolomToken);
+        layoutLogin.addView(kolomToken, penuh());
+        Button masuk = Ui.tombol(this, layoutLogin, "Simpan & Login", v -> {
+            String token = kolomToken.getText().toString().trim();
+            if (token.isEmpty()) Ui.toast(this, "Token tidak boleh kosong");
+            else periksaDanSimpanToken(token);
+        });
+        masuk.setMinHeight(dp(60));
+        Button buatToken = Ui.tombol(this, layoutLogin, "Buat Token di Web GitHub",
+                v -> bukaHalamanToken());
+        buatToken.setMinHeight(dp(60));
+
+        layoutMain = new LinearLayout(this);
+        layoutMain.setOrientation(LinearLayout.VERTICAL);
+        isi.addView(layoutMain, penuh());
+        bangunMenu();
+
+        Button kembali = Ui.tombol(this, isi, "Kembali", v -> finish());
+        kembali.setMinHeight(dp(60));
+
+        segarkanKeadaan();
     }
 
-    // ---------- pembantu panel ----------
-    void panelBaru(String judul) {
-        panel.removeAllViews();
-        Ui.judul(this, panel, judul);
-        status.setText(judul);
+    int dp(int nilai) {
+        return (int) (nilai * getResources().getDisplayMetrics().density + 0.5f);
     }
-    void teksPanel(String teks) {
-        TextView t = Ui.teks(this, panel, teks);
-        t.setContentDescription(teks);
+
+    LinearLayout.LayoutParams penuh() {
+        return new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
     }
-    EditText kolomPanel(String label, String petunjuk, String awal, boolean banyakBaris) {
-        Ui.teks(this, panel, label);
-        EditText e = new EditText(this);
-        e.setHint(petunjuk);
-        e.setContentDescription("Kolom " + label);
-        if (awal != null) e.setText(awal);
-        if (banyakBaris) {
-            e.setMinLines(6);
-            e.setGravity(android.view.Gravity.TOP);
-        }
-        panel.addView(e, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        return e;
+
+    void segarkanKeadaan() {
+        boolean login = GitHubApi.sudahLogin(this);
+        layoutLogin.setVisibility(login ? View.GONE : View.VISIBLE);
+        layoutMain.setVisibility(login ? View.VISIBLE : View.GONE);
     }
-    Button tombolPanel(String label, View.OnClickListener klik) {
-        return Ui.tombol(this, panel, label, klik);
+
+    void bangunMenu() {
+        menu("1. Repositori saya", v -> ambilRepoSaya());
+        menu("2. Cari repositori", v -> dialogCari());
+        menu("3. Lihat rilis repositori", v -> dialogLihatRilis());
+        menu("4. Buat repositori baru", v -> dialogBuatRepo());
+        menu("5. Situs web (GitHub Pages)", v -> dialogPages());
+        menu("6. Salin token saya", v -> {
+            ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            cm.setPrimaryClip(ClipData.newPlainText("GitHub Token", GitHubApi.token(this)));
+            Ui.toast(this, "Token disalin ke clipboard");
+        });
+        menu("7. Buat token di web", v -> bukaHalamanToken());
+        menu("8. Pengaturan bangun APK", v -> dialogPengaturanBangun());
+        menu("9. Tema tampilan", v -> Ui.toast(this, "Tema: Mengikuti Sistem"));
+        menu("10. Pusat Bantuan (luring, tanpa internet)", v ->
+                new AlertDialog.Builder(this).setTitle("Pusat Bantuan (Luring)")
+                        .setMessage(MesinProyek.teksBantuan())
+                        .setPositiveButton("Tutup", null).show());
+        menu("11. Pengaturan: Pemakaian, Limit & Langganan", v -> tampilPemakaian());
+        Button ai = menu("12. Asisten AI (tanpa kunci API)",
+                v -> AsistenAi.tampilkanUmum(this, KODE_SUARA_AI));
+        ai.setContentDescription("Asisten AI, menu nomor 12");
+        menu("13. Keluar akun", v -> {
+            GitHubApi.hapusToken(this);
+            kolomToken.setText("");
+            segarkanKeadaan();
+            Ui.toast(this, "Berhasil Logout");
+        });
     }
-    interface KerjaApi { void jalan() throws Exception; }
-    /** Jalankan kerja jaringan di utas latar; error selalu ditampilkan. */
-    void latar(String pesanSibuk, KerjaApi kerja) {
-        status.setText(pesanSibuk);
-        Ui.toast(this, pesanSibuk);
+
+    Button menu(String label, View.OnClickListener klik) {
+        Button b = Ui.tombol(this, layoutMain, label, klik);
+        b.setMinHeight(dp(60));
+        return b;
+    }
+
+    void bukaHalamanToken() {
+        startActivity(new Intent(Intent.ACTION_VIEW,
+                Uri.parse("https://github.com/settings/tokens/new")));
+    }
+
+    void periksaDanSimpanToken(String tokenCalon) {
         new Thread(() -> {
-            try { kerja.jalan(); }
-            catch (Exception e) {
-                String pesan = "Gagal: " + (e.getMessage() == null
-                        ? "tidak ada sambungan internet" : e.getMessage());
-                runOnUiThread(() -> { status.setText(pesan); teksPanel(pesan); Ui.toast(this, pesan); });
-            }
+            boolean sah;
+            try {
+                sah = GitHubApi.getDenganToken(this, "/user", tokenCalon).ok();
+            } catch (Exception e) { sah = false; }
+            final boolean hasil = sah;
+            runOnUiThread(() -> {
+                if (hasil) {
+                    GitHubApi.simpanToken(this, tokenCalon);
+                    segarkanKeadaan();
+                    Ui.toast(this, "Login Berhasil!");
+                } else {
+                    Toast.makeText(this, "Token tidak valid atau tidak ada internet",
+                            Toast.LENGTH_LONG).show();
+                }
+            });
         }).start();
     }
-    void tampilError(GitHubApi.Hasil h) {
-        runOnUiThread(() -> {
-            String pesan = h.pesanError();
-            status.setText(pesan);
-            teksPanel(pesan);
-            Ui.toast(this, pesan);
-        });
+
+    // ---------- pembantu dialog & latar ----------
+    interface KerjaLatar<T> { T jalan() throws Exception; }
+    interface Selesai<T> { void terima(T hasil); }
+
+    <T> void latar(KerjaLatar<T> kerja, Selesai<T> selesai) {
+        new Thread(() -> {
+            T hasil;
+            try { hasil = kerja.jalan(); } catch (Exception e) { hasil = null; }
+            final T akhir = hasil;
+            runOnUiThread(() -> { if (!isFinishing()) selesai.terima(akhir); });
+        }).start();
     }
-    boolean wajibLogin() {
-        if (GitHubApi.sudahLogin(this)) return true;
-        panelBaru("Belum masuk");
-        teksPanel("Menu ini butuh token GitHub. Tempel token di kolom atas lalu ketuk Simpan & Login, "
-                + "atau buat token lewat tombol Buat Token di Web GitHub.");
-        return false;
+
+    EditText kolomDialog(LinearLayout wadah, String petunjuk) {
+        EditText e = new EditText(this);
+        e.setHint(petunjuk);
+        WarnaAksen.terapkan(this, e);
+        if (wadah != null) wadah.addView(e, penuh());
+        return e;
     }
-    void bukaRepo(String owner, String repo) {
+
+    LinearLayout wadahDialog() {
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.VERTICAL);
+        l.setPadding(dp(24), dp(10), dp(24), dp(10));
+        return l;
+    }
+
+    void bukaDetailRepo(String nama, String namaPenuh, boolean privat, String url) {
         Intent i = new Intent(this, RepoDetailActivity.class);
-        i.putExtra("owner", owner);
-        i.putExtra("repo", repo);
+        i.putExtra("repo_name", nama);
+        i.putExtra("repo_full_name", namaPenuh);
+        i.putExtra("repo_private", privat);
+        i.putExtra("repo_url", url);
         startActivity(i);
     }
-    void bukaBrowser(String url) {
-        try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
-        catch (Exception e) { Ui.toast(this, "Tidak ada peramban untuk membuka " + url); }
-    }
-    void salin(String label, String teks) {
-        ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-        if (cm != null) cm.setPrimaryClip(ClipData.newPlainText(label, teks));
-        Ui.toast(this, label + " tersalin");
-        status.setText(label + " tersalin");
-    }
-    static String ukuran(long b) {
-        if (b < 1024) return b + " byte";
-        if (b < 1024 * 1024) return (b / 1024) + " KB";
-        return String.format(Locale.US, "%.1f MB", b / 1048576.0);
+
+    static final class Repo {
+        String nama, namaPenuh, url;
+        boolean privat;
+        long bintang;
     }
 
-    // ---------- masuk / keluar ----------
-    void bukaWebToken() {
-        bukaBrowser("https://github.com/settings/tokens/new?scopes=repo,workflow,delete_repo"
-                + "&description=PLA%20Manajer%20Mandiri");
-        status.setText("Peramban dibuka ke halaman buat token GitHub. "
-                + "Izin repo, workflow, dan delete_repo sudah tercentang di alamatnya.");
+    static Repo bacaRepo(String objek) {
+        Repo r = new Repo();
+        r.nama = GitHubApi.ambilString(objek, "name");
+        r.namaPenuh = GitHubApi.ambilString(objek, "full_name");
+        r.privat = GitHubApi.ambilBoolean(objek, "private", false);
+        r.url = GitHubApi.ambilString(objek, "html_url");
+        r.bintang = GitHubApi.ambilAngka(objek, "stargazers_count", 0);
+        return r;
     }
-    void simpanLogin() {
-        String t = kolomToken.getText().toString().trim();
-        if (t.isEmpty()) { Ui.toast(this, "Kolom token masih kosong"); return; }
-        Ui.prefs(this).edit().putString("github_token", t).apply();
-        kolomToken.setText("");
-        verifikasiToken(true);
-    }
-    void verifikasiToken(boolean baruSimpan) {
-        latar("Memeriksa token ke GitHub...", () -> {
-            GitHubApi.Hasil h = GitHubApi.get(this, "/user");
-            if (h.ok()) {
-                String login = GitHubApi.ambilString(h.isi, "login");
-                Ui.prefs(this).edit().putString("github_login", login).apply();
-                runOnUiThread(() -> {
-                    status.setText("Masuk sebagai " + login + ". Token tersimpan di HP ini.");
-                    Ui.toast(this, "Masuk sebagai " + login);
-                    Ui.nadaSelesai(this);
-                });
-            } else if (h.kode == 401) {
-                Ui.prefs(this).edit().remove("github_token").remove("github_login").apply();
-                runOnUiThread(() -> {
-                    status.setText(h.pesanError() + " Token yang salah sudah dihapus dari HP ini.");
-                    Ui.toast(this, "Token ditolak GitHub");
-                });
+
+    // ---------- menu 1: Repositori saya ----------
+    void ambilRepoSaya() {
+        Ui.toast(this, "Mengambil data...");
+        latar(() -> {
+            GitHubApi.Hasil h = GitHubApi.get(this, "/user/repos?per_page=100&sort=updated");
+            if (!h.ok()) return null;
+            List<Repo> daftar = new ArrayList<>();
+            for (String o : GitHubApi.objekArray(h.isi)) daftar.add(bacaRepo(o));
+            return daftar;
+        }, daftar -> {
+            if (daftar == null) {
+                Ui.toast(this, "Gagal mengambil data repo");
+            } else if (daftar.isEmpty()) {
+                Ui.toast(this, "Belum ada repositori.");
             } else {
-                runOnUiThread(() -> status.setText((baruSimpan
-                        ? "Token tersimpan, tetapi pemeriksaan gagal. " : "Pemeriksaan token gagal. ")
-                        + h.pesanError()));
+                String[] label = new String[daftar.size()];
+                for (int i = 0; i < daftar.size(); i++)
+                    label[i] = daftar.get(i).nama
+                            + (daftar.get(i).privat ? " [Privat]" : " [Publik]");
+                new AlertDialog.Builder(this)
+                        .setTitle("Repositori Saya (" + daftar.size() + ")")
+                        .setItems(label, (d, w) -> {
+                            Repo r = daftar.get(w);
+                            bukaDetailRepo(r.nama, r.namaPenuh, r.privat, r.url);
+                        })
+                        .setPositiveButton("Tutup", null).show();
             }
         });
     }
 
-    void bukaMenu(int nomor) {
-        switch (nomor) {
-            case 1: menuRepoSaya(); break;
-            case 2: menuCariRepo(); break;
-            case 3: menuLihatRilis(); break;
-            case 4: menuBuatRepo(); break;
-            case 5: menuPages(); break;
-            case 6:
-                if (!wajibLogin()) return;
-                salin("Token GitHub", GitHubApi.token(this));
-                panelBaru("6. Salin token saya");
-                teksPanel("Token sudah tersalin ke papan klip. Hati-hati, siapa pun yang memegang "
-                        + "token ini bisa masuk ke akun GitHub Anda.");
-                break;
-            case 7:
-                panelBaru("7. Buat token di web");
-                teksPanel("Halaman buat token klasik GitHub akan dibuka di peramban, dengan izin repo, "
-                        + "workflow, dan delete_repo. Setelah token jadi, salin dan tempel di kolom token di atas.");
-                tombolPanel("Buka halaman buat token GitHub", v -> bukaWebToken());
-                break;
-            case 8: menuPengaturanBangun(); break;
-            case 9: menuTema(); break;
-            case 10:
-                panelBaru("10. Pusat Bantuan (luring, tanpa internet)");
-                teksPanel(MesinProyek.teksBantuan());
-                break;
-            case 11: menuPemakaian(); break;
-            case 12: menuAsisten(); break;
-            case 13: menuKeluar(); break;
-        }
-    }
-
-    // ---------- 1 repo saya ----------
-    int filterRepo = 0; // 0 semua, 1 hanya publik, 2 hanya privat
-    List<String> repoTerakhir = new ArrayList<>();
-
-    void menuRepoSaya() {
-        if (!wajibLogin()) return;
-        panelBaru("1. Repositori saya");
-        teksPanel("Memuat daftar repositori dari GitHub...");
-        latar("Memuat repositori saya...", () -> {
-            GitHubApi.Hasil h = GitHubApi.get(this,
-                    "/user/repos?per_page=100&sort=updated&affiliation=owner,collaborator,organization_member");
-            if (!h.ok()) { tampilError(h); return; }
-            repoTerakhir = GitHubApi.objekArray(h.isi);
-            runOnUiThread(this::gambarDaftarRepo);
-        });
-    }
-    void gambarDaftarRepo() {
-        panelBaru("1. Repositori saya");
-        String[] namaFilter = {"Semua", "Hanya Publik", "Hanya Privat"};
-        tombolPanel("Filter: " + namaFilter[filterRepo], v -> {
-            new AlertDialog.Builder(this).setTitle("Filter Repositori")
-                    .setItems(new String[]{"Semua Repositori", "Hanya Publik", "Hanya Privat"},
-                            (d, w) -> { filterRepo = w; gambarDaftarRepo(); })
-                    .setNegativeButton("Batal", null).show();
-        });
-        tombolPanel("Segarkan daftar", v -> menuRepoSaya());
-        int tampil = 0;
-        for (String r : repoTerakhir) {
-            boolean privat = GitHubApi.ambilBoolean(r, "private", false);
-            if (filterRepo == 1 && privat) continue;
-            if (filterRepo == 2 && !privat) continue;
-            tampil++;
-        }
-        teksPanel(tampil + " repositori (" + namaFilter[filterRepo]
-                + "). Ketuk repo untuk membuka 40 menu repo.");
-        if (repoTerakhir.isEmpty()) teksPanel("Belum ada repositori. Buat lewat menu 4.");
-        for (String r : repoTerakhir) {
-            boolean privat = GitHubApi.ambilBoolean(r, "private", false);
-            if (filterRepo == 1 && privat) continue;
-            if (filterRepo == 2 && !privat) continue;
-            tombolRepo(r);
-        }
-    }
-    void tombolRepo(String jsonRepo) {
-        String penuh = GitHubApi.ambilString(jsonRepo, "full_name");
-        String owner = GitHubApi.ambilString(GitHubApi.ambilMentah(jsonRepo, "owner"), "login");
-        String nama = GitHubApi.ambilString(jsonRepo, "name");
-        boolean privat = GitHubApi.ambilBoolean(jsonRepo, "private", false);
-        String bahasa = GitHubApi.ambilString(jsonRepo, "language");
-        String label = penuh + (privat ? ", privat" : ", publik")
-                + (bahasa.isEmpty() ? "" : ", bahasa " + bahasa);
-        tombolPanel(label, v -> bukaRepo(owner, nama));
-    }
-
-    // ---------- 2 cari repo ----------
-    void menuCariRepo() {
-        panelBaru("2. Cari repositori");
-        EditText kata = kolomPanel("Kata kunci pencarian", "Contoh: pla manager", "", false);
-        tombolPanel("Cari di GitHub", v -> {
-            String q = kata.getText().toString().trim();
-            if (q.isEmpty()) { Ui.toast(this, "Isi kata kunci dulu"); return; }
-            latar("Mencari repositori " + q + "...", () -> {
-                GitHubApi.Hasil h = GitHubApi.get(this,
-                        "/search/repositories?q=" + GitHubApi.kueri(q) + "&per_page=30");
-                if (!h.ok()) { tampilError(h); return; }
-                long total = GitHubApi.ambilAngka(h.isi, "total_count", 0);
-                List<String> items = GitHubApi.objekArray(GitHubApi.ambilMentah(h.isi, "items"));
-                runOnUiThread(() -> {
-                    teksPanel("Ditemukan " + total + " repositori, ditampilkan " + items.size() + ".");
-                    for (String r : items) tombolRepo(r);
-                });
-            });
-        });
-    }
-
-    // ---------- 3 lihat rilis ----------
-    void menuLihatRilis() {
-        panelBaru("3. Lihat rilis repositori");
-        EditText owner = kolomPanel("Pemilik repo (owner)", "Contoh: anwarlutfi58-cmd",
-                Ui.prefs(this).getString("github_login", ""), false);
-        EditText repo = kolomPanel("Nama repo", "Contoh: pla-store", "", false);
-        tombolPanel("Lihat rilis", v -> {
-            String o = owner.getText().toString().trim(), r = repo.getText().toString().trim();
-            if (o.isEmpty() || r.isEmpty()) { Ui.toast(this, "Isi pemilik dan nama repo"); return; }
-            latar("Memuat rilis " + o + "/" + r + "...", () -> {
-                GitHubApi.Hasil h = GitHubApi.get(this, "/repos/" + GitHubApi.seg(o)
-                        + "/" + GitHubApi.seg(r) + "/releases?per_page=30");
-                if (!h.ok()) { tampilError(h); return; }
-                List<String> rilis = GitHubApi.objekArray(h.isi);
-                runOnUiThread(() -> {
-                    teksPanel(rilis.size() + " rilis di " + o + "/" + r + ". Ketuk rilis untuk asetnya.");
-                    for (String rel : rilis) {
-                        String tag = GitHubApi.ambilString(rel, "tag_name");
-                        String nama = GitHubApi.ambilString(rel, "name");
-                        List<String> aset = GitHubApi.objekArray(GitHubApi.ambilMentah(rel, "assets"));
-                        tombolPanel("Rilis " + tag + (nama.isEmpty() ? "" : ", " + nama)
-                                + ", " + aset.size() + " aset", v2 -> {
-                            teksPanel("Aset rilis " + tag + ":");
-                            if (aset.isEmpty()) teksPanel("Rilis ini tidak punya aset berkas.");
-                            for (String a : aset) {
-                                String namaAset = GitHubApi.ambilString(a, "name");
-                                long uk = GitHubApi.ambilAngka(a, "size", 0);
-                                String urlApi = GitHubApi.ambilString(a, "url");
-                                tombolPanel("Unduh " + namaAset + ", " + ukuran(uk),
-                                        v3 -> unduhAset(urlApi, namaAset));
-                            }
-                        });
-                    }
-                });
-            });
-        });
-    }
-    void unduhAset(String urlApi, String namaAset) {
-        latar("Mengunduh " + namaAset + "...", () -> {
-            File tujuan = new File(new File(Environment.getExternalStorageDirectory(), "PlaProjects"),
-                    namaAset);
-            long n = GitHubApi.unduhKeBerkas(this, urlApi, tujuan);
-            runOnUiThread(() -> {
-                String pesan = "Terunduh " + namaAset + ", " + ukuran(n)
-                        + ", tersimpan di " + tujuan.getAbsolutePath();
-                status.setText(pesan); teksPanel(pesan); Ui.nadaSelesai(this);
-            });
-        });
-    }
-
-    // ---------- 4 buat repo ----------
-    void menuBuatRepo() {
-        if (!wajibLogin()) return;
-        panelBaru("4. Buat repositori baru");
-        EditText nama = kolomPanel("Nama repositori baru", "Huruf, angka, strip, garis bawah", "", false);
-        EditText desk = kolomPanel("Keterangan (boleh kosong)", "Keterangan repo", "", false);
-        CheckBox privat = Ui.centang(this, panel, "Repositori privat");
-        CheckBox readme = Ui.centang(this, panel, "Buat README awal (repo tidak kosong)");
-        tombolPanel("Buat repositori", v -> {
-            String n = nama.getText().toString().trim();
-            if (!MesinProyek.namaRepoSah(n)) {
-                Ui.toast(this, "Nama repo tidak sah: hanya huruf, angka, titik, strip, garis bawah");
-                return;
-            }
-            String badan = "{\"name\":" + GitHubApi.kutip(n)
-                    + ",\"description\":" + GitHubApi.kutip(desk.getText().toString().trim())
-                    + ",\"private\":" + privat.isChecked()
-                    + ",\"auto_init\":" + readme.isChecked() + "}";
-            latar("Membuat repositori " + n + "...", () -> {
-                GitHubApi.Hasil h = GitHubApi.post(this, "/user/repos", badan);
-                if (!h.ok()) { tampilError(h); return; }
-                String penuh = GitHubApi.ambilString(h.isi, "full_name");
-                String owner = GitHubApi.ambilString(GitHubApi.ambilMentah(h.isi, "owner"), "login");
-                runOnUiThread(() -> {
-                    teksPanel("Repositori " + penuh + " berhasil dibuat.");
-                    tombolPanel("Buka " + penuh, v2 -> bukaRepo(owner, n));
-                    Ui.nadaSelesai(this);
-                });
-            });
-        });
-    }
-
-    // ---------- 5 Pages ----------
-    void menuPages() {
-        if (!wajibLogin()) return;
-        panelBaru("5. Situs web (GitHub Pages)");
-        EditText owner = kolomPanel("Pemilik repo (owner)", "Pemilik repo",
-                Ui.prefs(this).getString("github_login", ""), false);
-        EditText repo = kolomPanel("Nama repo", "Nama repo", "", false);
-        tombolPanel("Lihat status situs web", v -> {
-            String[] or = ambilOwnerRepo(owner, repo); if (or == null) return;
-            latar("Memeriksa GitHub Pages...", () -> {
-                GitHubApi.Hasil h = GitHubApi.get(this, jalurPages(or));
-                if (!h.ok()) { tampilError(h); return; }
-                String url = GitHubApi.ambilString(h.isi, "html_url");
-                String st = GitHubApi.ambilString(h.isi, "status");
-                runOnUiThread(() -> {
-                    teksPanel("Situs web aktif: " + url + (st.isEmpty() ? "" : ", status " + st));
-                    tombolPanel("Buka situs web di peramban", v2 -> bukaBrowser(url));
-                    tombolPanel("Salin alamat situs web", v2 -> salin("Alamat situs web", url));
-                });
-            });
-        });
-        tombolPanel("Aktifkan situs web dari cabang main", v -> {
-            String[] or = ambilOwnerRepo(owner, repo); if (or == null) return;
-            latar("Mengaktifkan GitHub Pages...", () -> {
-                GitHubApi.Hasil h = GitHubApi.post(this, jalurPages(or),
-                        "{\"source\":{\"branch\":\"main\",\"path\":\"/\"}}");
-                if (!h.ok()) { tampilError(h); return; }
-                String url = GitHubApi.ambilString(h.isi, "html_url");
-                runOnUiThread(() -> teksPanel("Situs web diaktifkan: " + url
-                        + ". Tunggu beberapa menit sampai bisa dibuka."));
-            });
-        });
-        tombolPanel("Nonaktifkan situs web", v -> {
-            String[] or = ambilOwnerRepo(owner, repo); if (or == null) return;
-            konfirmasi("Nonaktifkan GitHub Pages untuk " + or[0] + "/" + or[1] + "?", () ->
-                    latar("Menonaktifkan GitHub Pages...", () -> {
-                        GitHubApi.Hasil h = GitHubApi.hapus(this, jalurPages(or));
-                        if (!h.ok()) { tampilError(h); return; }
-                        runOnUiThread(() -> teksPanel("Situs web dinonaktifkan."));
-                    }));
-        });
-    }
-    String jalurPages(String[] or) {
-        return "/repos/" + GitHubApi.seg(or[0]) + "/" + GitHubApi.seg(or[1]) + "/pages";
-    }
-    String[] ambilOwnerRepo(EditText owner, EditText repo) {
-        String o = owner.getText().toString().trim(), r = repo.getText().toString().trim();
-        if (o.isEmpty() || r.isEmpty()) { Ui.toast(this, "Isi pemilik dan nama repo"); return null; }
-        return new String[]{o, r};
-    }
-    void konfirmasi(String pesan, Runnable ya) {
-        new AlertDialog.Builder(this).setMessage(pesan)
-                .setPositiveButton("Ya", (d, w) -> ya.run())
+    // ---------- menu 2: Cari repositori ----------
+    void dialogCari() {
+        EditText input = kolomDialog(null, "Kata kunci repo");
+        new AlertDialog.Builder(this).setTitle("Cari Repositori GitHub").setView(input)
+                .setPositiveButton("Cari", (d, w) -> {
+                    String kata = input.getText().toString().trim();
+                    if (!kata.isEmpty()) cariRepo(kata);
+                })
                 .setNegativeButton("Batal", null).show();
     }
 
-    // ---------- 8 pengaturan bangun ----------
-    void menuPengaturanBangun() {
-        panelBaru("8. Pengaturan bangun APK");
-        EditText cabang = kolomPanel("Cabang untuk membangun (branch)", "main",
-                Ui.prefs(this).getString("branch_bangun", "main"), false);
-        String yamlTersimpan = Ui.prefs(this).getString("workflow_yaml", "");
-        EditText yaml = kolomPanel("Isi workflow bangun APK (YAML)", "Workflow YAML",
-                yamlTersimpan.isEmpty() ? MesinProyek.workflowYaml("aplikasi") : yamlTersimpan, true);
-        tombolPanel("Simpan pengaturan bangun", v -> {
-            Ui.prefs(this).edit()
-                    .putString("branch_bangun", cabang.getText().toString().trim().isEmpty()
-                            ? "main" : cabang.getText().toString().trim())
-                    .putString("workflow_yaml", yaml.getText().toString()).apply();
-            Ui.toast(this, "Pengaturan bangun tersimpan");
-            teksPanel("Pengaturan bangun tersimpan. Workflow ini dipasang ke repo lewat menu 4 di dalam repo.");
-            Ui.nadaSelesai(this);
-        });
-        tombolPanel("Pakai workflow bawaan PLA", v -> {
-            yaml.setText(MesinProyek.workflowYaml("aplikasi"));
-            Ui.toast(this, "Workflow bawaan dimuat, ketuk Simpan pengaturan bangun");
-        });
-    }
-
-    // ---------- 9 tema ----------
-    void menuTema() {
-        panelBaru("9. Tema tampilan");
-        String kini = Ui.prefs(this).getString("tema_tampilan", "sistem");
-        teksPanel("Tema sekarang: " + namaTema(kini));
-        for (String[] t : new String[][]{{"terang", "Tema Terang"}, {"gelap", "Tema Gelap"},
-                {"sistem", "Tema Ikuti Sistem"}}) {
-            tombolPanel(t[1], v -> {
-                Ui.prefs(this).edit().putString("tema_tampilan", t[0]).apply();
-                terapkanTema();
-                teksPanel("Tema tersimpan: " + t[1] + " dan diterapkan di layar ini.");
-                Ui.toast(this, t[1] + " tersimpan");
-            });
-        }
-    }
-    String namaTema(String t) {
-        return "terang".equals(t) ? "Terang" : "gelap".equals(t) ? "Gelap" : "Ikuti Sistem";
-    }
-    /** Terapkan tema tersimpan ke layar ini (latar + warna teks). */
-    void terapkanTema() {
-        String t = Ui.prefs(this).getString("tema_tampilan", "sistem");
-        boolean gelap = "gelap".equals(t) || ("sistem".equals(t)
-                && (getResources().getConfiguration().uiMode
-                & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
-                == android.content.res.Configuration.UI_MODE_NIGHT_YES);
-        int latarWarna = gelap ? Color.rgb(18, 18, 18) : Color.WHITE;
-        int teksWarna = gelap ? Color.WHITE : Color.BLACK;
-        isi.setBackgroundColor(latarWarna);
-        warnai(isi, teksWarna);
-    }
-    void warnai(View v, int warna) {
-        if (v instanceof TextView && !(v instanceof Button) && !(v instanceof EditText))
-            ((TextView) v).setTextColor(warna);
-        if (v instanceof ViewGroup) {
-            ViewGroup g = (ViewGroup) v;
-            for (int i = 0; i < g.getChildCount(); i++) warnai(g.getChildAt(i), warna);
-        }
-    }
-
-    // ---------- 11 pemakaian ----------
-    void menuPemakaian() {
-        if (!wajibLogin()) return;
-        panelBaru("11. Pengaturan: Pemakaian, Limit & Langganan");
-        latar("Memuat pemakaian dan limit GitHub...", () -> {
-            GitHubApi.Hasil user = GitHubApi.get(this, "/user");
-            GitHubApi.Hasil rate = GitHubApi.get(this, "/rate_limit");
-            if (!user.ok()) { tampilError(user); return; }
-            if (!rate.ok()) { tampilError(rate); return; }
-            String login = GitHubApi.ambilString(user.isi, "login");
-            String paket = GitHubApi.ambilString(GitHubApi.ambilMentah(user.isi, "plan"), "name");
-            long repoPublik = GitHubApi.ambilAngka(user.isi, "public_repos", 0);
-            long repoPrivat = GitHubApi.ambilAngka(user.isi, "total_private_repos", 0);
-            String core = GitHubApi.ambilMentah(GitHubApi.ambilMentah(rate.isi, "resources"), "core");
-            String search = GitHubApi.ambilMentah(GitHubApi.ambilMentah(rate.isi, "resources"), "search");
-            long sisa = GitHubApi.ambilAngka(core, "remaining", 0);
-            long batas = GitHubApi.ambilAngka(core, "limit", 0);
-            long reset = GitHubApi.ambilAngka(core, "reset", 0);
-            long sisaCari = GitHubApi.ambilAngka(search, "remaining", 0);
-            long batasCari = GitHubApi.ambilAngka(search, "limit", 0);
-            String jamReset = new SimpleDateFormat("HH:mm", Locale.US)
-                    .format(new Date(reset * 1000L));
-            runOnUiThread(() -> {
-                teksPanel("Akun: " + login);
-                teksPanel("Langganan/paket: " + (paket.isEmpty() ? "tidak terbaca dari GitHub" : paket));
-                teksPanel("Repositori publik: " + repoPublik + ", privat: " + repoPrivat);
-                teksPanel("Limit API utama: sisa " + sisa + " dari " + batas
-                        + " panggilan, reset pukul " + jamReset);
-                teksPanel("Limit pencarian: sisa " + sisaCari + " dari " + batasCari + " per menit");
-                teksPanel("Catatan jujur: menit GitHub Actions dan penyimpanan paket tidak "
-                        + "diberikan GitHub lewat token biasa, jadi tidak ditampilkan di sini. "
-                        + "Lihat di web GitHub menu Settings, Billing.");
-                tombolPanel("Buka halaman billing GitHub di peramban",
-                        v -> bukaBrowser("https://github.com/settings/billing"));
-            });
-        });
-    }
-
-    // ---------- 12 asisten ----------
-    void menuAsisten() {
-        panelBaru("12. Asisten AI (tanpa kunci API)");
-        AsistenAi.tampilkan(this, panel, penampilAi(),
-                "Kamu asisten di dalam aplikasi PLA Manajer (pembuat aplikasi berbasis "
-                        + "GitHub). Jawab Bahasa Indonesia, singkat, jelas, ramah untuk "
-                        + "pengguna tunanetra (tanpa tabel rumit).", 77);
-    }
-    AsistenAi.Penampil penampilAi() {
-        return new AsistenAi.Penampil() {
-            public void teks(String t) { teksPanel(t); }
-            public EditText kolom(String label, String petunjuk, boolean banyak) {
-                return kolomPanel(label, petunjuk, "", banyak);
+    void cariRepo(String kata) {
+        Ui.toast(this, "Mencari...");
+        latar(() -> {
+            GitHubApi.Hasil h = GitHubApi.get(this, "/search/repositories?q="
+                    + GitHubApi.kueri(kata) + "&per_page=15");
+            if (!h.ok()) return null;
+            List<Repo> daftar = new ArrayList<>();
+            for (String o : GitHubApi.objekArray(GitHubApi.ambilMentah(h.isi, "items")))
+                daftar.add(bacaRepo(o));
+            return daftar;
+        }, daftar -> {
+            if (daftar == null) {
+                Ui.toast(this, "Pencarian gagal");
+            } else if (daftar.isEmpty()) {
+                Ui.toast(this, "Tidak ditemukan");
+            } else {
+                String[] label = new String[daftar.size()];
+                for (int i = 0; i < daftar.size(); i++)
+                    label[i] = daftar.get(i).namaPenuh + "\n⭐ " + daftar.get(i).bintang;
+                new AlertDialog.Builder(this)
+                        .setTitle("Hasil Pencarian: " + kata)
+                        .setItems(label, (d, w) -> {
+                            Repo r = daftar.get(w);
+                            bukaDetailRepo(r.nama, r.namaPenuh, r.privat, r.url);
+                        })
+                        .setPositiveButton("Tutup", null).show();
             }
-            public void tombol(String label, View.OnClickListener klik) {
-                tombolPanel(label, klik);
-            }
-        };
-    }
-    protected void onActivityResult(int kode, int hasil, Intent data) {
-        super.onActivityResult(kode, hasil, data);
-        AsistenAi.hasilSuara(this, kode, hasil, data, 77);
+        });
     }
 
-    // ---------- 13 keluar ----------
-    void menuKeluar() {
-        panelBaru("13. Keluar akun");
-        if (!GitHubApi.sudahLogin(this)) {
-            teksPanel("Belum ada akun yang masuk di HP ini.");
+    // ---------- menu 3: Lihat rilis repositori ----------
+    void dialogLihatRilis() {
+        EditText input = kolomDialog(null, "username/nama-repo");
+        new AlertDialog.Builder(this).setTitle("Lihat Rilis Repositori").setView(input)
+                .setPositiveButton("Lihat", (d, w) -> {
+                    String repo = input.getText().toString().trim();
+                    if (!repo.isEmpty()) ambilRilis(repo);
+                })
+                .setNegativeButton("Batal", null).show();
+    }
+
+    void ambilRilis(String repoPenuh) {
+        Ui.toast(this, "Mengambil rilis...");
+        latar(() -> {
+            GitHubApi.Hasil h = GitHubApi.get(this, "/repos/" + repoPenuh + "/releases");
+            if (!h.ok()) return null;
+            List<String> label = new ArrayList<>();
+            for (String o : GitHubApi.objekArray(h.isi))
+                label.add(GitHubApi.ambilString(o, "tag_name") + " - "
+                        + GitHubApi.ambilString(o, "name"));
+            return label;
+        }, label -> {
+            if (label == null) {
+                Ui.toast(this, "Gagal mengambil rilis");
+            } else if (label.isEmpty()) {
+                Ui.toast(this, "Tidak ada rilis");
+            } else {
+                new AlertDialog.Builder(this)
+                        .setTitle("Rilis " + repoPenuh)
+                        .setItems(label.toArray(new String[0]),
+                                (d, w) -> detailRilis(repoPenuh))
+                        .setPositiveButton("Tutup", null).show();
+            }
+        });
+    }
+
+    void detailRilis(String repoPenuh) {
+        String[] bagian = repoPenuh.split("/");
+        if (bagian.length != 2) return;
+        latar(() -> {
+            GitHubApi.Hasil h = GitHubApi.get(this,
+                    "/repos/" + GitHubApi.seg(bagian[0]) + "/" + GitHubApi.seg(bagian[1])
+                            + "/releases");
+            if (!h.ok()) return null;
+            return GitHubApi.objekArray(h.isi);
+        }, rilis -> {
+            if (rilis == null || rilis.isEmpty()) {
+                Ui.toast(this, "Tidak ada detail rilis.");
+                return;
+            }
+            String[] label = new String[rilis.size()];
+            for (int i = 0; i < rilis.size(); i++)
+                label[i] = GitHubApi.ambilString(rilis.get(i), "tag_name") + " - "
+                        + GitHubApi.ambilString(rilis.get(i), "name");
+            new AlertDialog.Builder(this).setTitle("Pilih Rilis")
+                    .setItems(label, (d, w) -> tampilRilis(rilis.get(w)))
+                    .setNegativeButton("Batal", null).show();
+        });
+    }
+
+    void tampilRilis(String rilis) {
+        String judul = GitHubApi.ambilString(rilis, "tag_name") + " - "
+                + GitHubApi.ambilString(rilis, "name");
+        String catatan = GitHubApi.ambilString(rilis, "body");
+        if (catatan.isEmpty()) catatan = "(tanpa catatan rilis)";
+        List<String> aset = GitHubApi.objekArray(GitHubApi.ambilMentah(rilis, "assets"));
+        if (aset.isEmpty()) {
+            new AlertDialog.Builder(this).setTitle(judul).setMessage(catatan)
+                    .setPositiveButton("Tutup", null).show();
             return;
         }
-        String login = Ui.prefs(this).getString("github_login", "");
-        teksPanel("Keluar akan menghapus token dari HP ini"
-                + (login.isEmpty() ? "" : " (akun " + login + ")")
-                + ". Repositori di GitHub tidak ikut terhapus.");
-        tombolPanel("Keluar akun, hapus token dari HP ini", v ->
-                konfirmasi("Keluar akun dan hapus token dari HP ini?", () -> {
-                    Ui.prefs(this).edit().remove("github_token").remove("github_login").apply();
-                    status.setText("Sudah keluar. Token terhapus dari HP ini.");
-                    teksPanel("Sudah keluar akun. Untuk masuk lagi, tempel token dan ketuk Simpan & Login.");
-                    Ui.toast(this, "Sudah keluar akun");
-                }));
+        String[] label = new String[aset.size()];
+        for (int i = 0; i < aset.size(); i++)
+            label[i] = GitHubApi.ambilString(aset.get(i), "name") + " ("
+                    + (GitHubApi.ambilAngka(aset.get(i), "size", 0) / 1024) + " KB)";
+        new AlertDialog.Builder(this).setTitle(judul)
+                .setMessage(catatan + "\n\nKetuk aset untuk mengunduh di dalam aplikasi:")
+                .setItems(label, (d, w) -> unduhAset(aset.get(w)))
+                .setPositiveButton("Tutup", null).show();
+    }
+
+    void unduhAset(String aset) {
+        String nama = GitHubApi.ambilString(aset, "name");
+        String url = GitHubApi.ambilString(aset, "url");
+        Toast.makeText(this, "Mengunduh " + nama + "...", Toast.LENGTH_LONG).show();
+        latar(() -> {
+            File dir = new File(Environment.getExternalStoragePublicDirectory(
+                    Environment.DIRECTORY_DOWNLOADS), "PLA_Rilis");
+            dir.mkdirs();
+            File tujuan = new File(dir, nama);
+            GitHubApi.unduhKeBerkas(this, url, tujuan);
+            return tujuan;
+        }, berkas -> Toast.makeText(this,
+                berkas != null ? "Terunduh: " + berkas.getAbsolutePath() : "Gagal mengunduh",
+                Toast.LENGTH_LONG).show());
+    }
+
+    // ---------- menu 4: Buat repositori baru ----------
+    void dialogBuatRepo() {
+        LinearLayout wadah = wadahDialog();
+        EditText nama = kolomDialog(wadah, "Nama Repositori");
+        EditText deskripsi = kolomDialog(wadah, "Deskripsi Singkat");
+        new AlertDialog.Builder(this).setTitle("Buat Repositori Baru").setView(wadah)
+                .setPositiveButton("Buat", (d, w) -> {
+                    String n = nama.getText().toString().trim();
+                    String ket = deskripsi.getText().toString().trim();
+                    if (!n.isEmpty()) buatRepo(n, ket);
+                })
+                .setNegativeButton("Batal", null).show();
+    }
+
+    void buatRepo(String nama, String deskripsi) {
+        latar(() -> {
+            String badan = "{\"name\":" + GitHubApi.kutip(nama)
+                    + ",\"description\":" + GitHubApi.kutip(deskripsi)
+                    + ",\"private\":false}";
+            return GitHubApi.post(this, "/user/repos", badan).ok();
+        }, ok -> {
+            if (!Boolean.TRUE.equals(ok)) {
+                Ui.toast(this, "Gagal membuat repositori");
+                return;
+            }
+            Toast.makeText(this, "Repositori '" + nama + "' berhasil dibuat!",
+                    Toast.LENGTH_LONG).show();
+            latar(() -> GitHubApi.loginSaya(this), pemilik -> {
+                if (pemilik == null || pemilik.isEmpty()) return;
+                new AlertDialog.Builder(this)
+                        .setTitle("Proyek Baru dari Nol")
+                        .setMessage("Pasang template pembangunan APK sekarang agar proyek '"
+                                + nama + "' langsung bisa dibangun dari aplikasi?")
+                        .setPositiveButton("Template Profesional", (d, w) ->
+                                pasangTemplateProfesional(pemilik, nama))
+                        .setNeutralButton("Template Standar", (d, w) ->
+                                pasangTemplateStandar(pemilik, nama))
+                        .setNegativeButton("Nanti Saja", null).show();
+            });
+        });
+    }
+
+    void pasangTemplateProfesional(String pemilik, String nama) {
+        latar(() -> {
+            boolean ok = GitHubApi.pasangWorkflow(this, pemilik, nama,
+                    MesinProyek.workflowBertahap(), "Template profesional PLA");
+            GitHubApi.upsertBerkas(this, pemilik, nama, "README.md",
+                    GitHubApi.base64(("# " + nama
+                            + "\n\nProyek dibuat dengan PLA Manajer (template profesional).\n")
+                            .getBytes(StandardCharsets.UTF_8)),
+                    "README template profesional");
+            GitHubApi.upsertBerkas(this, pemilik, nama, ".gitignore",
+                    GitHubApi.base64("*.iml\n.gradle\n/local.properties\n/build\n/app/build\n"
+                            .getBytes(StandardCharsets.UTF_8)),
+                    "gitignore template profesional");
+            return ok;
+        }, ok -> Toast.makeText(this, Boolean.TRUE.equals(ok)
+                ? "Template profesional terpasang (workflow bertahap + README + .gitignore)."
+                : "Gagal memasang template profesional.", Toast.LENGTH_LONG).show());
+    }
+
+    void pasangTemplateStandar(String pemilik, String nama) {
+        latar(() -> GitHubApi.pasangWorkflow(this, pemilik, nama,
+                MesinProyek.workflowBangun(), "Setup APK Builder Workflow"),
+                ok -> Toast.makeText(this, Boolean.TRUE.equals(ok)
+                        ? "Template standar terpasang & build pertama dipicu."
+                        : "Gagal memasang template.", Toast.LENGTH_LONG).show());
+    }
+
+    // ---------- menu 5: Situs web (GitHub Pages), hanya status ----------
+    void dialogPages() {
+        EditText input = kolomDialog(null, "username/nama-repo");
+        new AlertDialog.Builder(this).setTitle("Status GitHub Pages").setView(input)
+                .setPositiveButton("Lihat", (d, w) -> {
+                    String[] bagian = input.getText().toString().trim().split("/");
+                    if (bagian.length == 2)
+                        latar(() -> GitHubApi.infoPages(this, bagian[0], bagian[1]),
+                                info -> new AlertDialog.Builder(this)
+                                        .setTitle("GitHub Pages").setMessage(info)
+                                        .setPositiveButton("Tutup", null).show());
+                })
+                .setNegativeButton("Batal", null).show();
+    }
+
+    // ---------- menu 8: Pengaturan bangun APK ----------
+    void dialogPengaturanBangun() {
+        String[] pilihan = {
+                "Pasang Workflow Build di Semua Repo",
+                "Info Cara Kerja Build Otomatis",
+                "Buka Dokumentasi GitHub Actions"};
+        new AlertDialog.Builder(this).setTitle("Pengaturan Build APK")
+                .setItems(pilihan, (d, w) -> {
+                    if (w == 0) pasangWorkflowPilihRepo();
+                    else if (w == 1) new AlertDialog.Builder(this)
+                            .setTitle("Cara Kerja Build")
+                            .setMessage("Cara kerja Build APK otomatis di PLA Manajer:\n\n"
+                                    + "1. PLA memasang file workflow (.yml) ke repo kamu via API.\n"
+                                    + "2. Workflow menjalankan Gradle di server GitHub (gratis).\n"
+                                    + "3. Hasil APK diunggah sebagai \"Artefak\" & \"Rilis\".\n"
+                                    + "4. Kamu unduh APK langsung dari menu 7 di halaman repo.\n\n"
+                                    + "Tidak butuh laptop. Semua berjalan di cloud GitHub.\n"
+                                    + "Build biasanya selesai dalam 2-5 menit.")
+                            .setPositiveButton("Mengerti", null).show();
+                    else new AlertDialog.Builder(this)
+                            .setTitle("Tentang GitHub Actions")
+                            .setMessage("GitHub Actions adalah mesin build otomatis GitHub:\n\n"
+                                    + "• Workflow adalah berkas .yml di folder .github/workflows repo.\n"
+                                    + "• Setiap push atau pemicu manual menjalankan build di server GitHub.\n"
+                                    + "• Hasilnya berupa Artefak (berkas unduhan) dan/atau Rilis.\n"
+                                    + "• Di PLA Manajer semua itu bisa dipantau dan diunduh dari menu repo (menu 5, 6, 7, 8) tanpa membuka situs.")
+                            .setPositiveButton("Tutup", null).show();
+                }).show();
+    }
+
+    void pasangWorkflowPilihRepo() {
+        Ui.toast(this, "Mengambil daftar repo...");
+        latar(() -> {
+            GitHubApi.Hasil h = GitHubApi.get(this, "/user/repos?per_page=100");
+            if (!h.ok()) return null;
+            List<String> nama = new ArrayList<>();
+            for (String o : GitHubApi.objekArray(h.isi))
+                nama.add(GitHubApi.ambilString(o, "name"));
+            return nama;
+        }, daftar -> {
+            if (daftar == null || daftar.isEmpty()) {
+                Ui.toast(this, "Gagal mengambil repo");
+                return;
+            }
+            new AlertDialog.Builder(this)
+                    .setTitle("Pilih Repo untuk Dipasangi Workflow")
+                    .setItems(daftar.toArray(new String[0]), (d, w) -> {
+                        String repo = daftar.get(w);
+                        latar(() -> GitHubApi.loginSaya(this), pemilik -> {
+                            if (pemilik == null || pemilik.isEmpty()) {
+                                Ui.toast(this, "Gagal deteksi pemilik");
+                                return;
+                            }
+                            Ui.toast(this, "Memasang workflow di " + repo + "...");
+                            latar(() -> GitHubApi.pasangWorkflow(this, pemilik, repo,
+                                    MesinProyek.workflowBangun(), "Setup APK Builder Workflow"),
+                                    ok -> Toast.makeText(this, Boolean.TRUE.equals(ok)
+                                            ? "✅ Workflow terpasang di " + repo
+                                            : "❌ Gagal memasang",
+                                            Toast.LENGTH_LONG).show());
+                        });
+                    })
+                    .setNegativeButton("Batal", null).show();
+        });
+    }
+
+    // ---------- menu 11: Pemakaian, Limit & Langganan ----------
+    void tampilPemakaian() {
+        Ui.toast(this, "Memeriksa pemakaian & limit...");
+        latar(() -> GitHubApi.pemakaianBilling(this), teks -> {
+            TextView tv = new TextView(this);
+            tv.setText(teks);
+            tv.setPadding(dp(24), dp(16), dp(24), dp(6));
+            tv.setContentDescription(teks.replace("\n", ". "));
+            new AlertDialog.Builder(this)
+                    .setTitle("Pemakaian, Limit & Langganan")
+                    .setView(tv)
+                    .setPositiveButton("Lihat Paket & Upgrade", (d, w) -> dialogPaket())
+                    .setNegativeButton("Tutup", null).show();
+        });
+    }
+
+    void dialogPaket() {
+        String teks = "PILIHAN PAKET GITHUB (ringkasan; harga pasti & pembayaran ada di halaman penagihan GitHub):\n\n"
+                + "• Free — $0. Untuk pribadi: repo publik tanpa batas, 2.000 menit Actions/bulan, penyimpanan artefak 500 MB.\n"
+                + "• Pro — sekitar $4/bulan. 3.000 menit Actions/bulan, penyimpanan 1 GB, alat repo pribadi lebih lengkap.\n"
+                + "• Team — sekitar $4/pengguna/bulan. Untuk tim: 3.000 menit Actions, aturan cabang & peninjau kode.\n"
+                + "• Enterprise — mulai sekitar $21/pengguna/bulan. Keamanan & dukungan tingkat perusahaan, 50.000 menit Actions.\n\n"
+                + "Catatan jujur: GitHub TIDAK menyediakan pembelian/upgrade langganan lewat API — tidak ada endpoint untuk membayar. Jadi tombol Upgrade di bawah membuka halaman penagihan resmi GitHub untuk langkah PEMBAYARAN saja (sama seperti membuat token: satu-satunya langkah yang memang wajib di luar aplikasi). Semua pengecekan pemakaian, limit, dan sisa kuota berjalan penuh di dalam aplikasi.";
+        new AlertDialog.Builder(this)
+                .setTitle("Paket Langganan GitHub")
+                .setMessage(teks)
+                .setPositiveButton("Upgrade di Halaman Penagihan GitHub", (d, w) ->
+                        startActivity(new Intent(Intent.ACTION_VIEW,
+                                Uri.parse("https://github.com/settings/billing"))))
+                .setNegativeButton("Tutup", null).show();
+    }
+
+    protected void onActivityResult(int kode, int hasil, Intent data) {
+        super.onActivityResult(kode, hasil, data);
+        AsistenAi.hasilSuara(this, kode, hasil, data, KODE_SUARA_AI);
     }
 }

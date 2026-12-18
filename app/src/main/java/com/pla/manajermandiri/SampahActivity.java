@@ -3,29 +3,34 @@ package com.pla.manajermandiri;
 import android.app.Activity;
 import android.os.Bundle;
 import android.os.Environment;
+import android.view.Gravity;
+import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.util.Arrays;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 /**
  * Sampah persis pla-Manager lama: tanpa judul, tanpa teks kosong,
- * hanya daftar + Kembali. Berkas sampah tinggal di folder
- * .pla-sampah di akar memori internal; jalur asalnya dicatat di
- * prefs "sampah_jalur" (nama berkas sampah -> jalur asal) supaya
- * Pulihkan mengembalikan ke tempat semula. Butir: nama + jalur
- * asal + Pulihkan + Hapus. Toast lama: Dipulihkan / Dihapus
- * permanen.
+ * hanya daftar (nama + jalur asal + Pulihkan + Hapus), terbaru
+ * dulu, Kembali menempel bawah. Berkas sampah di .pla-sampah akar
+ * internal (catatan lama) dan filesDir/.trash (persis lama);
+ * jalur asal dicatat di prefs "sampah_jalur" (nama -> jalur asal,
+ * pemisah tab/baris) dan "sampah_waktu" (nama -> waktu hapus).
+ * Toast lama: Dipulihkan / Dihapus permanen, keduanya berbunyi.
  */
 public class SampahActivity extends Activity {
     LinearLayout isi;
@@ -34,10 +39,33 @@ public class SampahActivity extends Activity {
         return new File(Environment.getExternalStorageDirectory(), ".pla-sampah");
     }
 
+    File folderSampahDalam() {
+        return new File(getFilesDir(), ".trash");
+    }
+
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         isi = new LinearLayout(this);
-        setContentView(Ui.layar(this, isi));
+        isi.setOrientation(LinearLayout.VERTICAL);
+        isi.setPadding(24, 24, 24, 24);
+        ScrollView gulir = new ScrollView(this);
+        gulir.addView(isi);
+        FrameLayout akar = new FrameLayout(this);
+        akar.addView(gulir, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        Button kembali = new Button(this);
+        kembali.setText("Kembali");
+        kembali.setContentDescription("Kembali");
+        WarnaAksen.terapkan(this, kembali);
+        kembali.setOnClickListener(v -> finish());
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.gravity = Gravity.BOTTOM | Gravity.END;
+        lp.setMargins(16, 16, 16, 16);
+        akar.addView(kembali, lp);
+        setContentView(akar);
         tampil();
     }
 
@@ -53,57 +81,104 @@ public class SampahActivity extends Activity {
         return peta;
     }
 
+    Map<String, Long> petaWaktu() {
+        Set<String> mentah = Ui.prefs(this)
+                .getStringSet("sampah_waktu", new HashSet<>());
+        Map<String, Long> peta = new HashMap<>();
+        for (String baris : mentah) {
+            int pisah = baris.indexOf('\t');
+            if (pisah > 0) {
+                try {
+                    peta.put(baris.substring(0, pisah),
+                            Long.parseLong(baris.substring(pisah + 1)));
+                } catch (Exception ignored) {}
+            }
+        }
+        return peta;
+    }
+
     void simpanPeta(Map<String, String> peta) {
         Set<String> mentah = new HashSet<>();
         for (Map.Entry<String, String> e : peta.entrySet())
-            mentah.add(e.getKey() + "\n" + e.getValue());
+            mentah.add(e.getKey() + "\t" + e.getValue());
         Ui.prefs(this).edit().putStringSet("sampah_jalur", mentah).apply();
+    }
+
+    void hapusCatatan(String namaSampah) {
+        Map<String, String> p = petaJalur();
+        p.remove(namaSampah);
+        simpanPeta(p);
+        Set<String> w = new HashSet<>(Ui.prefs(this)
+                .getStringSet("sampah_waktu", new HashSet<>()));
+        w.removeIf(baris -> baris.startsWith(namaSampah + "\t"));
+        Ui.prefs(this).edit().putStringSet("sampah_waktu", w).apply();
+    }
+
+    /** Nama tampil: buang awalan "<waktu>_" catatan lama bila ada. */
+    static String namaTampil(String namaSampah, String jalurAsal) {
+        if (jalurAsal != null) {
+            String namaAsal = new File(jalurAsal).getName();
+            if (!namaAsal.isEmpty()) return namaAsal;
+        }
+        int garis = namaSampah.indexOf('_');
+        if (garis > 0) {
+            try {
+                Long.parseLong(namaSampah.substring(0, garis));
+                return namaSampah.substring(garis + 1);
+            } catch (Exception ignored) {}
+        }
+        return namaSampah;
     }
 
     void tampil() {
         isi.removeAllViews();
         Map<String, String> peta = petaJalur();
-        File[] anak = folderSampah().listFiles();
-        if (anak != null) {
-            Arrays.sort(anak, Comparator.comparing(File::getName,
-                    String.CASE_INSENSITIVE_ORDER));
-            for (File f : anak) {
-                String jalurAsal = peta.getOrDefault(f.getName(),
-                        new File(Environment.getExternalStorageDirectory(),
-                                f.getName()).getAbsolutePath());
-                Ui.teks(this, isi, f.getName());
-                Ui.teks(this, isi, jalurAsal);
-                Button pulih = Ui.tombol(this, isi, "Pulihkan", v -> pulihkan(f));
-                pulih.setContentDescription("Pulihkan " + f.getName());
-                Button hapus = Ui.tombol(this, isi, "Hapus", v -> {
-                    hapusRekursif(f);
-                    Map<String, String> p = petaJalur();
-                    p.remove(f.getName());
-                    simpanPeta(p);
-                    Ui.toast(this, "Dihapus permanen");
-                    Ui.nadaSelesai(this);
-                    tampil();
-                });
-                hapus.setContentDescription("Hapus " + f.getName());
-            }
+        Map<String, Long> waktu = petaWaktu();
+        List<File> semua = new ArrayList<>();
+        for (File folder : new File[]{folderSampah(), folderSampahDalam()}) {
+            File[] anak = folder.listFiles();
+            if (anak != null)
+                for (File f : anak) semua.add(f);
         }
-        Ui.tombol(this, isi, "Kembali", v -> finish());
+        // Terbaru dulu: waktu hapus tercatat, cadangan waktu berkas.
+        semua.sort(Comparator.comparingLong((File f) ->
+                waktu.getOrDefault(f.getName(), f.lastModified())).reversed());
+        for (File f : semua) {
+            String jalurAsal = peta.getOrDefault(f.getName(),
+                    new File(Environment.getExternalStorageDirectory(),
+                            namaTampil(f.getName(), null)).getAbsolutePath());
+            String nama = namaTampil(f.getName(), jalurAsal);
+            Ui.teks(this, isi, nama);
+            Ui.teks(this, isi, jalurAsal);
+            Button pulih = Ui.tombol(this, isi, "Pulihkan", v -> pulihkan(f));
+            pulih.setContentDescription("Pulihkan");
+            Button hapus = Ui.tombol(this, isi, "Hapus", v -> {
+                new Thread(() -> {
+                    hapusRekursif(f);
+                    runOnUiThread(() -> {
+                        hapusCatatan(f.getName());
+                        Ui.toast(this, "Dihapus permanen");
+                        Ui.nadaSelesai(this);
+                        tampil();
+                    });
+                }).start();
+            });
+            hapus.setContentDescription("Hapus");
+        }
     }
 
     void pulihkan(File f) {
         Map<String, String> peta = petaJalur();
         String jalurAsal = peta.getOrDefault(f.getName(),
                 new File(Environment.getExternalStorageDirectory(),
-                        f.getName()).getAbsolutePath());
+                        namaTampil(f.getName(), null)).getAbsolutePath());
         File tujuan = new File(jalurAsal);
         new Thread(() -> {
             try {
                 if (tujuan.getParentFile() != null) tujuan.getParentFile().mkdirs();
-                pindah(f, tujuan);
+                if (f.exists()) pindah(f, tujuan);
                 runOnUiThread(() -> {
-                    Map<String, String> p = petaJalur();
-                    p.remove(f.getName());
-                    simpanPeta(p);
+                    hapusCatatan(f.getName());
                     Ui.toast(this, "Dipulihkan");
                     Ui.nadaSelesai(this);
                     tampil();
@@ -116,6 +191,7 @@ public class SampahActivity extends Activity {
 
     /** Pindah berkas/folder, salin-lalu-hapus bila beda volume. */
     void pindah(File dari, File ke) throws Exception {
+        if (ke.getParentFile() != null) ke.getParentFile().mkdirs();
         if (dari.renameTo(ke)) return;
         if (dari.isDirectory()) {
             ke.mkdirs();

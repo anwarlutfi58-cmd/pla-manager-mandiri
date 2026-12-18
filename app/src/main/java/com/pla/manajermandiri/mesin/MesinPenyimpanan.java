@@ -126,4 +126,34 @@ public final class MesinPenyimpanan {
         }
         return false;
     }
+
+    /**
+     * Ukuran berkas di daftar (FileUtils.humanSize lama): basis 1024,
+     * satu desimal, hanya B/KB/MB/GB. Berbeda dari formatUkuran
+     * desimal untuk angka penyimpanan/kategori Beranda.
+     */
+    public static String formatUkuran1024(long bytes) {
+        double kb = 1024.0;
+        if (bytes < kb) return bytes + " B";
+        if (bytes < kb * kb) return String.format("%.1f KB", bytes / kb);
+        if (bytes < kb * kb * kb) return String.format("%.1f MB", bytes / kb / kb);
+        return String.format("%.1f GB", bytes / kb / kb / kb);
+    }
+
+    /** Label sederhana jalur: "Memori Internal/…" / "Kartu SD/…" / apa adanya. */
+    public static String labelPenyimpanan(String path, String akarInternal,
+                                          String akarSd) {
+        if (path == null) return "";
+        if (akarInternal != null) {
+            if (path.equals(akarInternal)) return "Memori Internal";
+            if (path.startsWith(akarInternal + "/"))
+                return "Memori Internal" + path.substring(akarInternal.length());
+        }
+        if (akarSd != null) {
+            if (path.equals(akarSd)) return "Kartu SD";
+            if (path.startsWith(akarSd + "/"))
+                return "Kartu SD" + path.substring(akarSd.length());
+        }
+        return path;
+    }
 }

@@ -1,7 +1,10 @@
 package com.pla.manajermandiri;
 
 import android.app.Activity;
+import android.content.Context;
 import android.content.SharedPreferences;
+import android.media.AudioManager;
+import android.media.AudioPlaybackConfiguration;
 import android.media.audiofx.BassBoost;
 import android.media.audiofx.DynamicsProcessing;
 import android.media.audiofx.Equalizer;
@@ -25,7 +28,8 @@ import android.widget.Toast;
  * kolom "Frekuensi 1W Subwoofer" persen dengan bacaan Hz + kolom
  * "Volume 1W Subwoofer" persen, pemisah "─── 32 Band Frekuensi
  * ───", 32 pita frekuensi kolom dB. Keadaan tersimpan di prefs
- * (saklar memakai kunci "eq_enabled" yang sama dengan Pengaturan);
+ * (saklar efek "eq_enabled" HANYA di sini; saklar Pengaturan
+ * "show_equalizer_on_home" hanya tampil/sembunyi tombol Beranda);
  * Segarkan menolkan semua tanpa mengubah saklar. Tanpa centang
  * terpisah Bass/Crossover.
  *
@@ -39,6 +43,13 @@ public class EqualizerActivity extends Activity {
     static DynamicsProcessing dp;
     static Equalizer eqCadangan;
     static BassBoost bass;
+    // Mesin global pada sesi pemutar aplikasi ini sendiri, dipakai
+    // hanya bila sesi campuran global 0 tidak menempel (persis
+    // PlaAudioFx.attach lama: satu lagu satu rantai).
+    static DynamicsProcessing dpPemutar;
+    static Equalizer eqPemutarGlobal;
+    static BassBoost bassPemutarGlobal;
+    static int sesiGlobalPemutar = -1;
 
     // 32 frekuensi pita persis pla-Manager lama.
     static final int[] FREK = {
@@ -65,8 +76,130 @@ public class EqualizerActivity extends Activity {
     int[] volWay = new int[4];
     int[] pitaDb = new int[32];
 
-    SharedPreferences prefs() { return Ui.prefs(this); }
+    Context konteksCadangan; // untuk terapkanDariPrefs tanpa layar
+    SharedPreferences prefs() {
+        return Ui.prefs(konteksCadangan != null ? konteksCadangan : this);
+    }
+
+    /**
+     * Terapkan setelan equalizer global dari prefs saat itu juga,
+     * tanpa membuka layar Equalizer. Dipakai dialog Efek Suara
+     * Pemutar: penggeser globalnya menulis prefs lalu memanggil ini
+     * supaya bunyi langsung berubah. Mengembalikan true bila efek
+     * menempel di sesi global.
+     */
+    public static boolean terapkanDariPrefs(Context c) {
+        EqualizerActivity e = new EqualizerActivity();
+        e.konteksCadangan = c.getApplicationContext();
+        e.muatKeadaan();
+        return e.terapkan();
+    }
     boolean menyala() { return prefs().getBoolean("eq_enabled", false); }
+
+    /**
+     * Pemutar mengikuti Equalizer Global (persis PlaAudioFx.attach
+     * lama): saklar efek mati = tempelan global dilepas; menyala =
+     * sesi campuran global 0 ditempel, dan bila itu tidak menempel
+     * mesin global ditempel ke sesi pemutar ini sendiri supaya
+     * bunyinya tetap diproses global, bukan efek bawaan pemutar.
+     */
+    public static boolean pastikanGlobalUntukPemutar(Context c, int sesi) {
+        if (!Ui.prefs(c).getBoolean("eq_enabled", false)) {
+            lepasGlobalDariPemutar();
+            return false;
+        }
+        EqualizerActivity e = new EqualizerActivity();
+        e.konteksCadangan = c.getApplicationContext();
+        e.muatKeadaan();
+        if (e.terapkan()) return true; // sesi 0 menempel, cukup satu rantai
+        if (sesi <= 0) return false;
+        return e.tempelSesiPemutar(sesi);
+    }
+
+    public static void lepasGlobalDariPemutar() {
+        try { if (dpPemutar != null) dpPemutar.release(); } catch (Exception ignored) {}
+        try { if (eqPemutarGlobal != null) eqPemutarGlobal.release(); }
+        catch (Exception ignored) {}
+        try { if (bassPemutarGlobal != null) bassPemutarGlobal.release(); }
+        catch (Exception ignored) {}
+        dpPemutar = null;
+        eqPemutarGlobal = null;
+        bassPemutarGlobal = null;
+        sesiGlobalPemutar = -1;
+    }
+
+    /** Tempel/segarkan mesin global pada sesi pemutar itu. */
+    boolean tempelSesiPemutar(int sesi) {
+        if (sesi <= 0 || !menyala()) return false;
+        if (sesiGlobalPemutar != sesi) {
+            lepasGlobalDariPemutar();
+            sesiGlobalPemutar = sesi;
+        }
+        boolean menempel = false;
+        if (Build.VERSION.SDK_INT >= 28) {
+            try {
+                if (dpPemutar == null) {
+                    DynamicsProcessing.Config.Builder cfg =
+                            new DynamicsProcessing.Config.Builder(
+                                    DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
+                                    2, true, 32, false, 0, false, 0, true);
+                    dpPemutar = new DynamicsProcessing(0, sesi, cfg.build());
+                }
+                DynamicsProcessing.Eq eq = dpPemutar.getPreEqByChannelIndex(0);
+                int jumlah = Math.min(32, eq.getBandCount());
+                for (int i = 0; i < jumlah; i++) {
+                    DynamicsProcessing.EqBand band = eq.getBand(i);
+                    band.setCutoffFrequency(FREK[i]);
+                    band.setGain((float) gainPita(i));
+                    eq.setBand(i, band);
+                }
+                eq.setEnabled(true);
+                dpPemutar.setPreEqAllChannelsTo(eq);
+                dpPemutar.setEnabled(true);
+                menempel = dpPemutar.getEnabled();
+            } catch (Exception e) {
+                dpPemutar = null;
+            }
+        }
+        if (!menempel) {
+            try {
+                if (eqPemutarGlobal == null)
+                    eqPemutarGlobal = new Equalizer(0, sesi);
+                short[] rentang = eqPemutarGlobal.getBandLevelRange();
+                for (short i = 0; i < eqPemutarGlobal.getNumberOfBands(); i++) {
+                    int frek = eqPemutarGlobal.getCenterFreq(i) / 1000;
+                    short mb = (short) Math.round(gainDiFrek(frek) * 100);
+                    eqPemutarGlobal.setBandLevel(i,
+                            (short) Math.max(rentang[0], Math.min(rentang[1], mb)));
+                }
+                eqPemutarGlobal.setEnabled(true);
+                menempel = eqPemutarGlobal.getEnabled();
+            } catch (Exception e) {
+                eqPemutarGlobal = null;
+            }
+        }
+        try {
+            if (bassPemutarGlobal == null) bassPemutarGlobal = new BassBoost(0, sesi);
+            bassPemutarGlobal.setStrength((short) (bassPersen * 10));
+            bassPemutarGlobal.setEnabled(bassPersen > 0);
+        } catch (Exception e) {
+            bassPemutarGlobal = null;
+        }
+        return menempel;
+    }
+
+    /** Sesi pemutar kini (0 bila tidak ada lagu terpasang). */
+    int sesiPemutarKini() {
+        try {
+            return PemutarService.player != null
+                    ? PemutarService.player.getAudioSessionId() : 0;
+        } catch (Exception e) { return 0; }
+    }
+
+    void tempelPemutarKini() {
+        int sesi = sesiPemutarKini();
+        if (sesi > 0) pastikanGlobalUntukPemutar(this, sesi);
+    }
 
     protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -87,20 +220,17 @@ public class EqualizerActivity extends Activity {
         saklar.setChecked(menyala());
         saklar.setOnCheckedChangeListener((v, on) -> {
             prefs().edit().putBoolean("eq_enabled", on).apply();
-            boolean ok = terapkan();
-            // Layanan latar + notifikasi persis lama.
-            android.content.Intent layanan =
-                    new android.content.Intent(this, EqualizerService.class);
+            terapkan();
+            if (on) tempelPemutarKini();
             if (on) {
-                if (Build.VERSION.SDK_INT >= 26) startForegroundService(layanan);
-                else startService(layanan);
-            } else stopService(layanan);
-            if (on) {
-                Toast.makeText(this, ok
+                String galat = hidupkanLayanan();
+                Toast.makeText(this, galat == null
                         ? "Equalizer global AKTIF untuk semua aplikasi"
-                        : "Equalizer belum menempel di sesi global",
+                        : "Layanan equalizer gagal dimulai: " + galat,
                         Toast.LENGTH_SHORT).show();
             } else {
+                stopService(new android.content.Intent(this,
+                        EqualizerService.class));
                 Toast.makeText(this, "Equalizer MATI.", Toast.LENGTH_SHORT).show();
             }
         });
@@ -116,7 +246,8 @@ public class EqualizerActivity extends Activity {
         labelBass = Ui.teks(this, isi, "");
         kolomBass = kolom(isi, bassPersen, "Kolom Bass Boost persen", nilai -> {
             bassPersen = jepit(nilai, 0, 100);
-            prefs().edit().putInt("eq_bass_persen", bassPersen).apply();
+            prefs().edit().putInt("eq_bass_boost", bassPersen * 10)
+                    .putInt("eq_bass_persen", bassPersen).apply();
             gambarLabelBass();
             terapkan();
         });
@@ -134,6 +265,7 @@ public class EqualizerActivity extends Activity {
             kolomFrekWay[way] = kolom(isi, frekWay[way],
                     "Kolom Frekuensi " + (way + 1) + "W " + NAMA_WAY[way] + " persen",
                     nilai -> {
+                        nyalakanInduk();
                         frekWay[way] = jepit(nilai, 0, 100);
                         prefs().edit().putInt("eq_xo_frek_" + way, frekWay[way]).apply();
                         gambarLabelWay(way);
@@ -143,6 +275,7 @@ public class EqualizerActivity extends Activity {
             kolomVolWay[way] = kolom(isi, volWay[way],
                     "Kolom Volume " + (way + 1) + "W " + NAMA_WAY[way] + " persen",
                     nilai -> {
+                        nyalakanInduk();
                         volWay[way] = jepit(nilai, 0, 200);
                         prefs().edit().putInt("eq_xo_vol_" + way, volWay[way]).apply();
                         gambarLabelWay(way);
@@ -169,9 +302,62 @@ public class EqualizerActivity extends Activity {
         terapkan();
     }
 
+    protected void onResume() {
+        super.onResume();
+        // Membuka layar memastikan layanan hidup bila saklar menyala.
+        if (menyala()) {
+            hidupkanLayanan();
+            terapkan();
+            tempelPemutarKini();
+        }
+    }
+
+    /** Mengembalikan pesan galat, atau null bila layanan jalan. */
+    String hidupkanLayanan() {
+        try {
+            android.content.Intent layanan =
+                    new android.content.Intent(this, EqualizerService.class);
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(layanan);
+            else startService(layanan);
+            return null;
+        } catch (Exception e) {
+            return e.getMessage() != null ? e.getMessage() : e.toString();
+        }
+    }
+
+    /** Jumlah aplikasi lain yang sedang memutar suara (sesi lain),
+     *  sejauh bisa dibaca dari konfigurasi pemutaran aktif. */
+    int jumlahAplikasiLain() {
+        if (Build.VERSION.SDK_INT < 26) return 0;
+        try {
+            AudioManager am = (AudioManager) (konteksCadangan != null
+                    ? konteksCadangan : this).getSystemService(AUDIO_SERVICE);
+            java.util.Set<Integer> uid = new java.util.HashSet<>();
+            for (AudioPlaybackConfiguration cfg
+                    : am.getActivePlaybackConfigurations()) {
+                int u = -1;
+                try {
+                    u = (Integer) cfg.getClass().getMethod("getClientUid")
+                            .invoke(cfg);
+                } catch (Exception ignored) {}
+                if (u > 0 && u != android.os.Process.myUid()) uid.add(u);
+            }
+            return uid.size();
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    void nyalakanInduk() {
+        if (!menyala() && saklar != null) saklar.setChecked(true);
+    }
+
     void muatKeadaan() {
         SharedPreferences p = prefs();
-        bassPersen = jepit(p.getInt("eq_bass_persen", 0), 0, 100);
+        // Kunci lama eq_bass_boost 0-1000; eq_bass_persen migrasi mandiri.
+        bassPersen = p.contains("eq_bass_boost")
+                ? jepit(p.getInt("eq_bass_boost", 0), 0, 1000) / 10
+                : jepit(p.getInt("eq_bass_persen", 0), 0, 100);
         for (int w = 0; w < 4; w++) {
             frekWay[w] = jepit(p.getInt("eq_xo_frek_" + w, 0), 0, 100);
             volWay[w] = jepit(p.getInt("eq_xo_vol_" + w, 0), 0, 200);
@@ -233,16 +419,21 @@ public class EqualizerActivity extends Activity {
     }
 
     void gambarLabelPita(int pita) {
-        String t = FREK[pita] + " Hz : " + pitaDb[pita] + " dB";
+        // Label persis lama: >=1000 Hz ditulis kHz pembagian integer.
+        String nama = FREK[pita] >= 1000
+                ? (FREK[pita] / 1000) + " kHz" : FREK[pita] + " Hz";
+        String t = nama + ": " + pitaDb[pita] + " dB";
         labelPita[pita].setText(t);
-        labelPita[pita].setContentDescription(t);
+        labelPita[pita].setContentDescription(
+                "Pita " + nama + ", " + pitaDb[pita] + " desibel");
     }
 
     void segarkanSemua() {
         bassPersen = 0;
         for (int w = 0; w < 4; w++) { frekWay[w] = 0; volWay[w] = 0; }
         for (int i = 0; i < 32; i++) pitaDb[i] = 0;
-        SharedPreferences.Editor e = prefs().edit().putInt("eq_bass_persen", 0);
+        SharedPreferences.Editor e = prefs().edit()
+                .putInt("eq_bass_boost", 0).putInt("eq_bass_persen", 0);
         for (int w = 0; w < 4; w++)
             e.putInt("eq_xo_frek_" + w, 0).putInt("eq_xo_vol_" + w, 0);
         for (int i = 0; i < 32; i++) e.putInt("eq_band_" + FREK[i], 0);
@@ -260,8 +451,12 @@ public class EqualizerActivity extends Activity {
         }
         gambarLabelBass();
         abaikan = false;
-        terapkan();
-        Toast.makeText(this, menyala() ? "Semua kembali nol."
+        if (menyala()) hidupkanLayanan();
+        boolean menempel = terapkan();
+        if (menyala() && !menempel) tempelPemutarKini();
+        int sesi = jumlahAplikasiLain() + (menempel ? 1 : 0);
+        Toast.makeText(this, menyala()
+                ? "Semua kembali nol, menempel di " + sesi + " sesi."
                 : "Semua kembali nol. Equalizer sedang mati.",
                 Toast.LENGTH_LONG).show();
     }
@@ -316,6 +511,7 @@ public class EqualizerActivity extends Activity {
 
     /** Matikan semua efek (dari notifikasi layanan). */
     static void matikanEfek() {
+        lepasGlobalDariPemutar();
         try { if (dp != null) dp.setEnabled(false); } catch (Exception ignored) {}
         try { if (eqCadangan != null) eqCadangan.setEnabled(false); }
         catch (Exception ignored) {}
@@ -330,6 +526,7 @@ public class EqualizerActivity extends Activity {
             try { if (eqCadangan != null) eqCadangan.setEnabled(false); }
             catch (Exception ignored) {}
             try { if (bass != null) bass.setEnabled(false); } catch (Exception ignored) {}
+            lepasGlobalDariPemutar();
             aturStatus("Status: mati");
             return false;
         }
@@ -386,10 +583,15 @@ public class EqualizerActivity extends Activity {
             if (galat == null) galat = e.getMessage();
             bass = null;
         }
-        aturStatus(menempel
-                ? "Status: menyala, sesi global menempel"
-                : "Status: menyala, sesi global belum menempel"
-                        + (galat != null ? ": " + galat : ""));
+        // Satu lagu satu rantai: sesi 0 menempel = tempelan sesi
+        // pemutar dilepas; sesi 0 gagal = gain terbaru diteruskan
+        // ke tempelan sesi pemutar yang sudah ada.
+        if (menempel) lepasGlobalDariPemutar();
+        else if (sesiGlobalPemutar > 0) tempelSesiPemutar(sesiGlobalPemutar);
+        aturStatus("Status: menyala, sesi global "
+                + (menempel ? "menempel" : "belum menempel")
+                + ", aplikasi lain " + jumlahAplikasiLain()
+                + (!menempel && galat != null ? " (" + galat + ")" : ""));
         return menempel;
     }
 }

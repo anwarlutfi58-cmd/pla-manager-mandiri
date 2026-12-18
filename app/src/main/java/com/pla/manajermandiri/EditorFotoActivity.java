@@ -3,18 +3,24 @@ package com.pla.manajermandiri;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ClipData;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Matrix;
+import android.graphics.BlurMaskFilter;
 import android.graphics.Paint;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffXfermode;
 import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.media.ExifInterface;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.provider.MediaStore;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -22,7 +28,11 @@ import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.ImageView;
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Spinner;
 import android.widget.TextView;
 import com.pla.manajermandiri.mesin.MesinBerkas;
 import java.io.ByteArrayInputStream;
@@ -55,8 +65,8 @@ public class EditorFotoActivity extends Activity {
     static final String[] NAMA_WARNA = {"Merah", "Biru", "Hijau", "Kuning", "Hitam",
             "Putih", "Ungu", "Oranye", "Pink", "Coklat", "Abu-abu", "Cyan", "Magenta",
             "Lime", "Navy", "Teal", "Gold", "Silver", "Maroon", "Olive"};
-    static final int[] NILAI_WARNA = {0xFFFF0000, 0xFF0000FF, 0xFF008000, 0xFFFFFF00,
-            0xFF000000, 0xFFFFFFFF, 0xFF800080, 0xFFFFA500, 0xFFFFC0CB, 0xFFA52A2A,
+    static final int[] NILAI_WARNA = {0xFFFF0000, 0xFF0000FF, 0xFF00FF00, 0xFFFFFF00,
+            0xFF000000, 0xFFFFFFFF, 0xFF800080, 0xFFFFA500, 0xFFFFC0CB, 0xFF8B4513,
             0xFF808080, 0xFF00FFFF, 0xFFFF00FF, 0xFF00FF00, 0xFF000080, 0xFF008080,
             0xFFFFD700, 0xFFC0C0C0, 0xFF800000, 0xFF808000};
     static final String[] FILTER = {"Normal", "Hitam Putih", "Sepia", "Invert", "Vintage",
@@ -73,49 +83,81 @@ public class EditorFotoActivity extends Activity {
     LinearLayout[] panel = new LinearLayout[TAB.length];
     int panelTerbuka = -1;
 
-    EditText kLebar, kTinggi, kKecerahan, kKontras, kSaturasi, kTeks;
-    Button tombolPreset, tombolFormat, tombolGosok;
+    static final int[] NILAI_UKURAN = {14, 100, 500, 720, 1080, 1400, 2000, 4000, 6000};
+    EditText kKecerahan, kKontras, kSaturasi, kTeks;
+    Button tombolGosok;
     CheckBox centangKompres, centangMetadata;
-    Button[] tombolFilter = new Button[FILTER.length];
-    Button[] tombolEfek = new Button[EFEK.length];
+    Spinner spinLebar, spinTinggi, spinPreset, spinFormat, spinFilter, spinEfek;
 
     int presetIdx = 0, formatIdx = 0, filterIdx = 0, efekIdx = 0;
-    boolean ukuranDiubah = false, modeGosok = false;
+    int lebarIdx = 5, tinggiIdx = 5; // bawaan 1400 persis lama
+    boolean modeGosok = false;
+    float gosokX = -1, gosokY = -1;
     int formatMassalIdx = 0;
 
     protected void onCreate(Bundle b) {
         super.onCreate(b);
-        LinearLayout isi = new LinearLayout(this);
-        Ui.judul(this, isi, "Editor Foto");
-        info = Ui.teks(this, isi, "Belum ada foto dipilih");
+        // Kepala persis lama: pratinjau memenuhi area atas, tanpa judul.
+        LinearLayout akar = new LinearLayout(this);
+        akar.setOrientation(LinearLayout.VERTICAL);
         String path = Ui.pathDariIntent(this, "foto-masuk.jpg");
         if (path == null || path.isEmpty()) {
-            Ui.tombol(this, isi, "Pilih Foto", v -> pilihGambar(20, false));
+            Ui.tombol(this, akar, "Pilih Foto", v -> pilihGambar(20, false));
         }
         pratinjau = new ImageView(this);
         pratinjau.setAdjustViewBounds(true);
         pratinjau.setScaleType(ImageView.ScaleType.FIT_CENTER);
         pratinjau.setContentDescription("Pratinjau foto, belum ada foto");
-        isi.addView(pratinjau, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 720));
+        akar.addView(pratinjau, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         pratinjau.setOnTouchListener((v, e) -> sentuhPratinjau(e));
 
         areaTab = new LinearLayout(this);
         areaTab.setOrientation(LinearLayout.VERTICAL);
-        isi.addView(areaTab);
+        ScrollView gulir = new ScrollView(this);
+        gulir.addView(areaTab);
+        akar.addView(gulir, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         buatDaftarTab();
         for (int i = 0; i < TAB.length; i++) panel[i] = buatPanel(i);
         tampilDaftarTab();
 
-        Ui.tombol(this, isi, "Terapkan Efek", v -> terapkanEfek());
-        Ui.tombol(this, isi, "Simpan Gambar", v -> simpanGambar());
-        android.widget.Button btnTambahan = Ui.tombol(this, isi,
+        // Footer menempel di bawah, persis lama.
+        LinearLayout footer = new LinearLayout(this);
+        footer.setOrientation(LinearLayout.VERTICAL);
+        Ui.tombol(this, footer, "Terapkan Efek", v -> terapkanEfek());
+        Ui.tombol(this, footer, "Simpan Gambar", v -> simpanGambar());
+        Button btnTambahan = Ui.tombol(this, footer,
                 "Kolase, Massal, Dokumen", v -> dialogAlatTambahan());
         btnTambahan.setContentDescription(
                 "Alat foto tambahan: kolase foto, kompres dan ubah format massal, perjelas dokumen");
-        setContentView(Ui.layar(this, isi));
+        akar.addView(footer);
+        setContentView(akar);
 
         if (path != null && !path.isEmpty()) muatDariBerkas(new File(path));
+    }
+
+    Spinner spinnerPilihan(LinearLayout p, String label, String[] pilihan,
+            int terpilih, java.util.function.IntConsumer saatPilih) {
+        Ui.teks(this, p, label);
+        Spinner sp = new Spinner(this);
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_item, pilihan);
+        adapter.setDropDownViewResource(
+                android.R.layout.simple_spinner_dropdown_item);
+        sp.setAdapter(adapter);
+        sp.setSelection(terpilih);
+        sp.setContentDescription(label + ", kini " + pilihan[terpilih]);
+        sp.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            public void onItemSelected(AdapterView<?> parent, View view,
+                    int posisi, long id) {
+                sp.setContentDescription(label + ", kini " + pilihan[posisi]);
+                saatPilih.accept(posisi);
+            }
+            public void onNothingSelected(AdapterView<?> parent) {}
+        });
+        p.addView(sp);
+        return sp;
     }
 
     public void onBackPressed() {
@@ -152,39 +194,19 @@ public class EditorFotoActivity extends Activity {
 
     LinearLayout buatPanel(int idx) {
         switch (idx) {
-            case 0: { // Ukuran
+            case 0: { // Ukuran: spinner nilai persis lama
                 LinearLayout p = panelBaru("Ukuran");
-                kLebar = Ui.kolom(this, p, "Lebar", "1400", "piksel", v -> {
-                    ukuranDiubah = true;
-                    if (presetIdx > 0 && kTinggi != null) {
-                        int tinggi = (int) Math.round(Math.max(16, v)
-                                * PRESET_RASIO[presetIdx][1]
-                                / PRESET_RASIO[presetIdx][0]);
-                        kTinggi.setText(String.valueOf(Math.max(16, tinggi)));
-                    }
-                });
-                kTinggi = Ui.kolom(this, p, "Tinggi", "1400", "piksel",
-                        v -> ukuranDiubah = true);
-                tombolPreset = Ui.tombol(this, p, "Preset Rasio: " + PRESET[presetIdx],
-                        v -> {
-                            presetIdx = (presetIdx + 1) % PRESET.length;
-                            tombolPreset.setText("Preset Rasio: " + PRESET[presetIdx]);
-                            tombolPreset.setContentDescription(
-                                    "Preset Rasio: " + PRESET[presetIdx]);
-                            if (presetIdx > 0) {
-                                int lebar = Math.max(16, (int) Ui.nilai(kLebar, 1400));
-                                int tinggi = (int) Math.round(lebar
-                                        * PRESET_RASIO[presetIdx][1]
-                                        / PRESET_RASIO[presetIdx][0]);
-                                kTinggi.setText(String.valueOf(Math.max(16, tinggi)));
-                            }
-                            ukuranDiubah = true;
-                        });
-                tombolFormat = Ui.tombol(this, p, "Format: " + FORMAT[formatIdx], v -> {
-                    formatIdx = (formatIdx + 1) % FORMAT.length;
-                    tombolFormat.setText("Format: " + FORMAT[formatIdx]);
-                    tombolFormat.setContentDescription("Format: " + FORMAT[formatIdx]);
-                });
+                String[] nilai = new String[NILAI_UKURAN.length];
+                for (int i = 0; i < nilai.length; i++)
+                    nilai[i] = String.valueOf(NILAI_UKURAN[i]);
+                spinLebar = spinnerPilihan(p, "Lebar (piksel)", nilai, lebarIdx,
+                        v -> lebarIdx = v);
+                spinTinggi = spinnerPilihan(p, "Tinggi (piksel)", nilai, tinggiIdx,
+                        v -> tinggiIdx = v);
+                spinPreset = spinnerPilihan(p, "Preset Rasio", PRESET, presetIdx,
+                        v -> presetIdx = v);
+                spinFormat = spinnerPilihan(p, "Format", FORMAT, formatIdx,
+                        v -> formatIdx = v);
                 centangKompres = Ui.centang(this, p, "Kompres Ukuran File (Hemat Memori)");
                 return p;
             }
@@ -197,10 +219,12 @@ public class EditorFotoActivity extends Activity {
             }
             case 2: { // Warna
                 LinearLayout p = panelBaru("Warna");
-                kKecerahan = Ui.kolom(this, p, "Kecerahan", "100", "persen", null);
-                kKontras = Ui.kolom(this, p, "Kontras", "100", "persen", null);
+                kKecerahan = Ui.kolom(this, p, "Kecerahan", "100",
+                        "persen 0 sampai 200, 100 normal", null);
+                kKontras = Ui.kolom(this, p, "Kontras", "100",
+                        "persen 0 sampai 200, 100 normal", null);
                 kSaturasi = Ui.kolom(this, p, "Saturasi (Ketebalan Warna)", "100",
-                        "persen", null);
+                        "persen 0 sampai 200, 100 normal", null);
                 Ui.teks(this, p, "Nilai 0 sampai 200, 100 berarti normal. "
                         + "Berlaku saat Terapkan Efek diketuk.");
                 return p;
@@ -218,55 +242,27 @@ public class EditorFotoActivity extends Activity {
                 tombolGosok = Ui.tombol(this, p, "Gosok Hapus Watermark", v -> {
                     modeGosok = !modeGosok;
                     String label = modeGosok
-                            ? "Gosok Hapus Watermark (Aktif)"
-                            : "Gosok Hapus Watermark";
+                            ? "MODE HAPUS AKTIF" : "Gosok Hapus Watermark";
                     tombolGosok.setText(label);
                     tombolGosok.setContentDescription(label);
-                    Ui.toast(this, modeGosok
-                            ? "Mode gosok aktif, ketuk pratinjau pada watermark "
-                                    + "untuk mengaburkannya"
-                            : "Mode gosok dimatikan");
+                    Ui.toast(this, modeGosok ? "Mode Hapus Aktif" : "Mode Normal");
                 });
                 return p;
             }
-            case 4: { // Filter
+            case 4: { // Filter: pilihan tunggal spinner, terpilih terbaca
                 LinearLayout p = panelBaru("Filter");
-                Ui.teks(this, p, "Pilih Filter Warna:");
-                for (int i = 0; i < FILTER.length; i++) {
-                    final int fi = i;
-                    tombolFilter[i] = Ui.tombol(this, p, labelPilihan(FILTER[i], i == 0),
-                            v -> { filterIdx = fi; segarkanPilihan(); });
-                }
+                spinFilter = spinnerPilihan(p, "Pilih Filter Warna:", FILTER,
+                        filterIdx, v -> filterIdx = v);
                 return p;
             }
             default: { // Efek
                 LinearLayout p = panelBaru("Efek");
-                Ui.teks(this, p, "Pilih Efek Foto:");
-                for (int i = 0; i < EFEK.length; i++) {
-                    final int ei = i;
-                    tombolEfek[i] = Ui.tombol(this, p, labelPilihan(EFEK[i], i == 0),
-                            v -> { efekIdx = ei; segarkanPilihan(); });
-                }
+                spinEfek = spinnerPilihan(p, "Pilih Efek Foto:", EFEK,
+                        efekIdx, v -> efekIdx = v);
                 return p;
             }
         }
     }
-    String labelPilihan(String nama, boolean terpilih) {
-        return terpilih ? "✓ " + nama : nama;
-    }
-    void segarkanPilihan() {
-        for (int i = 0; i < FILTER.length; i++) {
-            tombolFilter[i].setText(labelPilihan(FILTER[i], i == filterIdx));
-            tombolFilter[i].setContentDescription(FILTER[i]
-                    + (i == filterIdx ? ", terpilih" : ""));
-        }
-        for (int i = 0; i < EFEK.length; i++) {
-            tombolEfek[i].setText(labelPilihan(EFEK[i], i == efekIdx));
-            tombolEfek[i].setContentDescription(EFEK[i]
-                    + (i == efekIdx ? ", terpilih" : ""));
-        }
-    }
-
     // ---------- muat foto ----------
     void pilihGambar(int kode, boolean banyak) {
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -348,7 +344,6 @@ public class EditorFotoActivity extends Activity {
         pratinjau.setImageBitmap(bmp);
         String ket = "Foto " + nama + ", " + bmp.getWidth() + " kali "
                 + bmp.getHeight() + " piksel";
-        info.setText(ket);
         pratinjau.setContentDescription("Pratinjau " + ket);
     }
     boolean adaFoto() {
@@ -382,8 +377,17 @@ public class EditorFotoActivity extends Activity {
                 }
             }).start();
         } else if (req == 21) {
-            Uri uri = data.getData();
-            if (uri != null) buatKolase(uri);
+            List<Uri> daftar = new ArrayList<>();
+            ClipData clip = data.getClipData();
+            if (clip != null) {
+                for (int i = 0; i < clip.getItemCount(); i++)
+                    daftar.add(clip.getItemAt(i).getUri());
+            } else if (data.getData() != null) daftar.add(data.getData());
+            if (daftar.size() < 2) {
+                Ui.toast(this, "Pilih minimal 2 foto untuk kolase.");
+            } else {
+                buatKolase(daftar.subList(0, Math.min(4, daftar.size())));
+            }
         } else if (req == 22 || req == 23) {
             List<Uri> daftar = new ArrayList<>();
             ClipData clip = data.getClipData();
@@ -406,7 +410,7 @@ public class EditorFotoActivity extends Activity {
             hasil = MesinBerkas.putar90(hasil, h, w);
             hasil = MesinBerkas.putar90(hasil, w, h);
         }
-        gantiGambar(hasil, h, w, kanan ? "Diputar ke kanan" : "Diputar ke kiri");
+        gantiGambar(hasil, h, w, null);
     }
     void balik() {
         if (!adaFoto()) return;
@@ -415,17 +419,27 @@ public class EditorFotoActivity extends Activity {
         int[] hasil = new int[px.length];
         for (int y = 0; y < h; y++)
             for (int x = 0; x < w; x++) hasil[y * w + (w - 1 - x)] = px[y * w + x];
-        gantiGambar(hasil, w, h, "Foto dibalik");
+        gantiGambar(hasil, w, h, null);
     }
 
     // ---------- teks di tengah foto ----------
     void tambahTeks() {
         if (!adaFoto()) return;
-        String teks = kTeks.getText().toString().trim();
-        if (teks.isEmpty()) { Ui.toast(this, "Tulis teksnya dulu"); return; }
-        new AlertDialog.Builder(this).setTitle("Pilih Warna Teks")
-                .setItems(NAMA_WARNA, (d, w) -> gambarTeks(teks, NILAI_WARNA[w],
-                        NAMA_WARNA[w]))
+        // Kolom teks di tab memang mati di lama; Tambah membuka dialog ini.
+        EditText kolom = new EditText(this);
+        kolom.setHint("Ketik teks di sini...");
+        kolom.setContentDescription("Kolom teks");
+        new AlertDialog.Builder(this)
+                .setTitle("Tulis Teks & Pilih Warna")
+                .setView(kolom)
+                .setPositiveButton("Lanjut Pilih Warna", (d, w) -> {
+                    String teks = kolom.getText().toString();
+                    new AlertDialog.Builder(this).setTitle("Pilih Warna Teks")
+                            .setItems(NAMA_WARNA, (d2, w2) -> gambarTeks(teks,
+                                    NILAI_WARNA[w2], NAMA_WARNA[w2]))
+                            .show();
+                })
+                .setNegativeButton("Batal", null)
                 .show();
     }
     void gambarTeks(String teks, int warna, String namaWarna) {
@@ -433,47 +447,39 @@ public class EditorFotoActivity extends Activity {
         Canvas c = new Canvas(hasil);
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         p.setColor(warna);
-        p.setTypeface(Typeface.DEFAULT_BOLD);
-        p.setTextAlign(Paint.Align.CENTER);
-        float ukuran = Math.max(24f, hasil.getWidth() / 12f);
-        p.setTextSize(ukuran);
-        while (p.measureText(teks) > hasil.getWidth() * 0.9f && ukuran > 12f) {
-            ukuran *= 0.9f;
-            p.setTextSize(ukuran);
-        }
-        int bayangan = warna == 0xFF000000 ? 0xFFFFFFFF : 0xFF000000;
-        p.setShadowLayer(ukuran / 12f, 0, 0, bayangan);
-        Paint.FontMetrics fm = p.getFontMetrics();
-        float y = hasil.getHeight() / 2f - (fm.ascent + fm.descent) / 2f;
-        c.drawText(teks, hasil.getWidth() / 2f, y, p);
+        p.setTextSize(hasil.getWidth() / 15f);
+        p.setShadowLayer(5, 5, 5, 0xFF000000);
+        c.drawText(teks, 50, hasil.getHeight() / 2f, p);
         tampilkan(hasil, "hasil edit");
-        Ui.toast(this, "Teks warna " + namaWarna + " ditambahkan di tengah foto");
+        Ui.toast(this, "Teks warna " + namaWarna + " ditambahkan");
     }
 
     // ---------- gosok hapus watermark ----------
     boolean sentuhPratinjau(MotionEvent e) {
         if (!modeGosok || gambar == null) return false;
-        if (e.getAction() != MotionEvent.ACTION_DOWN) return true;
-        float[] titik = {e.getX(), e.getY()};
-        Matrix invers = new Matrix();
-        if (pratinjau.getImageMatrix().invert(invers)) invers.mapPoints(titik);
-        int w = gambar.getWidth(), h = gambar.getHeight();
-        int cx = (int) titik[0], cy = (int) titik[1];
-        if (cx < 0 || cx >= w || cy < 0 || cy >= h) { cx = w / 2; cy = h / 2; }
-        int r = Math.max(40, Math.min(w, h) / 6);
-        Rect wilayah = new Rect(Math.max(0, cx - r), Math.max(0, cy - r),
-                Math.min(w, cx + r), Math.min(h, cy + r));
-        Bitmap hasil = gambar.copy(Bitmap.Config.ARGB_8888, true);
-        Bitmap potong = Bitmap.createBitmap(hasil, wilayah.left, wilayah.top,
-                wilayah.width(), wilayah.height());
-        int kecilW = Math.max(1, wilayah.width() / 12);
-        int kecilH = Math.max(1, wilayah.height() / 12);
-        Bitmap kabur = Bitmap.createScaledBitmap(
-                Bitmap.createScaledBitmap(potong, kecilW, kecilH, true),
-                wilayah.width(), wilayah.height(), true);
-        new Canvas(hasil).drawBitmap(kabur, wilayah.left, wilayah.top, null);
-        tampilkan(hasil, "hasil edit");
-        Ui.toast(this, "Wilayah watermark dikaburkan");
+        int aksi = e.getActionMasked();
+        if (aksi != MotionEvent.ACTION_DOWN && aksi != MotionEvent.ACTION_MOVE
+                && aksi != MotionEvent.ACTION_UP) return true;
+        // Pemetaan sederhana persis lama.
+        float bmpX = e.getX() * gambar.getWidth()
+                / Math.max(1, pratinjau.getWidth());
+        float bmpY = e.getY() * gambar.getHeight()
+                / Math.max(1, pratinjau.getHeight());
+        if (aksi == MotionEvent.ACTION_DOWN || gosokX < 0) {
+            gosokX = bmpX; gosokY = bmpY;
+        }
+        if (!gambar.isMutable())
+            gambar = gambar.copy(Bitmap.Config.ARGB_8888, true);
+        Paint p = new Paint();
+        p.setColor(0x00000000);
+        p.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.CLEAR));
+        p.setStrokeWidth(80);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setMaskFilter(new BlurMaskFilter(40, BlurMaskFilter.Blur.NORMAL));
+        new Canvas(gambar).drawLine(gosokX, gosokY, bmpX, bmpY, p);
+        gosokX = bmpX; gosokY = bmpY;
+        pratinjau.setImageBitmap(gambar);
+        if (aksi == MotionEvent.ACTION_UP) { gosokX = -1; gosokY = -1; }
         return true;
     }
 
@@ -485,38 +491,32 @@ public class EditorFotoActivity extends Activity {
         final double kontras = jepit(Ui.nilai(kKontras, 100), 0, 200);
         final double saturasi = jepit(Ui.nilai(kSaturasi, 100), 0, 200);
         final int fIdx = filterIdx, eIdx = efekIdx;
-        final boolean ubahUkuran = ukuranDiubah;
-        final int lebarBaru = (int) jepit(Ui.nilai(kLebar, 1400), 16, 4000);
-        final int tinggiBaru = (int) jepit(Ui.nilai(kTinggi, 1400), 16, 4000);
-        Ui.toast(this, "Menerapkan efek...");
+        // Terapkan SELALU mengubah ukuran ke spinner/preset, persis lama.
+        final int lebarBaru = NILAI_UKURAN[lebarIdx];
+        final int tinggiBaru;
+        switch (presetIdx) {
+            case 1: tinggiBaru = lebarBaru; break;
+            case 2: tinggiBaru = lebarBaru * 4 / 3; break;
+            case 3: tinggiBaru = lebarBaru * 6 / 4; break;
+            case 4: tinggiBaru = lebarBaru * 9 / 16; break;
+            default: tinggiBaru = NILAI_UKURAN[tinggiIdx]; break;
+        }
         new Thread(() -> {
             try {
                 int w = sumber.getWidth(), h = sumber.getHeight();
                 int[] px = pikselDari(sumber);
-                // Warna: kecerahan 100 = normal, digeser -127..+127.
-                px = MesinBerkas.terangKontras(px, (kecerahan - 100) * 1.27,
-                        kontras / 100.0);
-                if (saturasi != 100) px = saturasiPiksel(px, saturasi / 100.0);
+                px = warnaLama(px, kecerahan, kontras, saturasi);
                 px = terapkanFilter(px, w, h, fIdx);
                 px = terapkanEfekFoto(px, w, h, eIdx);
-                if (ubahUkuran && (lebarBaru != w || tinggiBaru != h)) {
+                if (lebarBaru != w || tinggiBaru != h) {
                     px = MesinBerkas.ubahUkuran(px, w, h, lebarBaru, tinggiBaru);
                     w = lebarBaru; h = tinggiBaru;
                 }
                 final int[] hasilPx = px;
                 final int hasilW = w, hasilH = h;
-                runOnUiThread(() -> {
-                    gantiGambar(hasilPx, hasilW, hasilH,
-                            "Efek diterapkan: filter " + FILTER[fIdx]
-                                    + ", efek " + EFEK[eIdx]);
-                    // Setelan dikembalikan normal agar Terapkan berikutnya
-                    // tidak menumpuk perubahan yang sama dua kali.
-                    kKecerahan.setText("100");
-                    kKontras.setText("100");
-                    kSaturasi.setText("100");
-                    filterIdx = 0; efekIdx = 0; segarkanPilihan();
-                    ukuranDiubah = false;
-                });
+                // Pilihan warna/filter/efek/ukuran DIPERTAHANKAN, persis lama.
+                runOnUiThread(() -> gantiGambar(hasilPx, hasilW, hasilH,
+                        "Filter dan Efek Diterapkan!"));
             } catch (OutOfMemoryError e) {
                 runOnUiThread(() -> Ui.toast(this,
                         "Memori tidak cukup, perkecil ukuran foto dulu"));
@@ -524,6 +524,22 @@ public class EditorFotoActivity extends Activity {
                 runOnUiThread(() -> Ui.toast(this, "Gagal: " + e.getMessage()));
             }
         }).start();
+    }
+    /** Rumus warna lama: saturasi matrix dulu, lalu
+     *  scale = brightness * contrast, translate = (-0.5*scale + 0.5)*255. */
+    static int[] warnaLama(int[] px, double kecerahan, double kontras,
+            double saturasi) {
+        double sat = saturasi / 100.0;
+        double scale = (kecerahan / 100.0) * (kontras / 100.0);
+        double translate = (-0.5 * scale + 0.5) * 255;
+        double inv = 1 - sat;
+        double rR = 0.213 * inv + sat, rG = 0.715 * inv, rB = 0.072 * inv;
+        double gR = 0.213 * inv, gG = 0.715 * inv + sat, gB = 0.072 * inv;
+        double bR = 0.213 * inv, bG = 0.715 * inv, bB = 0.072 * inv + sat;
+        return petakan(px, px.length, 1, (r, g, b, x, y) -> rgb(
+                (rR * r + rG * g + rB * b) * scale + translate,
+                (gR * r + gG * g + gB * b) * scale + translate,
+                (bR * r + bG * g + bB * b) * scale + translate));
     }
     static double jepit(double v, double min, double maks) {
         return Math.max(min, Math.min(maks, v));
@@ -814,8 +830,25 @@ public class EditorFotoActivity extends Activity {
     }
     static Bitmap.CompressFormat formatKompres(int idx) {
         if (idx == 1) return Bitmap.CompressFormat.PNG;
-        if (idx == 2) return Bitmap.CompressFormat.WEBP;
+        if (idx == 2) return Build.VERSION.SDK_INT >= 30
+                ? Bitmap.CompressFormat.WEBP_LOSSLESS
+                : Bitmap.CompressFormat.WEBP;
         return Bitmap.CompressFormat.JPEG;
+    }
+    /** Daftarkan hasil ke MediaStore, persis lama. */
+    void daftarMediaStore(File berkas, String mime, String jalurRelatif) {
+        try {
+            ContentValues nilai = new ContentValues();
+            nilai.put(MediaStore.Images.Media.DISPLAY_NAME, berkas.getName());
+            nilai.put(MediaStore.Images.Media.MIME_TYPE, mime);
+            if (Build.VERSION.SDK_INT >= 29) {
+                nilai.put(MediaStore.Images.Media.RELATIVE_PATH, jalurRelatif);
+            } else {
+                nilai.put(MediaStore.Images.Media.DATA, berkas.getAbsolutePath());
+            }
+            getContentResolver().insert(
+                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI, nilai);
+        } catch (Exception ignored) {}
     }
     static String ekstensiFormat(int idx) {
         return idx == 1 ? "png" : idx == 2 ? "webp" : "jpg";
@@ -834,20 +867,16 @@ public class EditorFotoActivity extends Activity {
         final Bitmap sumber = gambar;
         final int fIdx = formatIdx;
         final int mutu = centangKompres.isChecked() ? 50 : 100;
-        final boolean hapusMetadata = centangMetadata.isChecked();
         new Thread(() -> {
             try {
-                File tujuan = berkasUnik(folderHasil("Edit_Gambar"), "EDIT_",
-                        ekstensiFormat(fIdx));
-                // Bitmap digambar ulang dari piksel, jadi berkas hasil tidak
-                // membawa EXIF (GPS/kamera) sama sekali; centang metadata
-                // menegaskan penghapusan itu ke pengguna.
+                String nama = "EDIT_" + System.currentTimeMillis()
+                        + "." + ekstensiFormat(fIdx);
+                File tujuan = new File(folderHasil("Edit_Gambar"), nama);
                 tulisGambar(sumber, tujuan, fIdx, mutu);
+                daftarMediaStore(tujuan, "image/" + ekstensiFormat(fIdx),
+                        "PlaProjects/Edit_Gambar");
                 runOnUiThread(() -> {
-                    Ui.toast(this, "Gambar tersimpan di PlaProjects/Edit_Gambar/"
-                            + tujuan.getName()
-                            + (hapusMetadata ? ". Metadata privasi dihapus." : ""));
-                    Ui.nadaSelesai(this);
+                    Ui.toast(this, "Gambar disimpan di PlaProjects/Edit_Gambar");
                     finish();
                 });
             } catch (Exception e) {
@@ -865,17 +894,15 @@ public class EditorFotoActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("Alat Foto Tambahan")
                 .setItems(alat, (d, w) -> {
                     if (w == 0) {
-                        if (adaFoto()) {
-                            Ui.toast(this, "Pilih foto kedua untuk kolase");
-                            pilihGambar(21, false);
-                        }
+                        pilihGambar(21, true);
                     } else if (w == 1) {
                         Ui.toast(this, "Pilih banyak foto untuk dikompres massal");
                         pilihGambar(22, true);
                     } else if (w == 2) {
                         new AlertDialog.Builder(this)
-                                .setTitle("Ubah Format Massal (JPG/PNG/WebP)")
-                                .setItems(FORMAT, (d2, w2) -> {
+                                .setTitle("Ubah Format Massal ke")
+                                .setItems(new String[]{"JPG", "PNG", "WebP"},
+                                        (d2, w2) -> {
                                     formatMassalIdx = w2;
                                     Ui.toast(this, "Pilih banyak foto, diubah ke "
                                             + FORMAT[w2]);
@@ -889,79 +916,83 @@ public class EditorFotoActivity extends Activity {
         final Bitmap sumber = gambar;
         new Thread(() -> {
             int w = sumber.getWidth(), h = sumber.getHeight();
-            int[] px = MesinBerkas.terangKontras(pikselDari(sumber), 25, 1.45);
+            // Matrix abu kontras lama: tiap kanal 0,6+0,6+0,6, geser -40.
+            int[] px = petakan(pikselDari(sumber), w, h, (r, g, b, x, y) -> {
+                int v = jepit255(0.6 * r + 0.6 * g + 0.6 * b - 40);
+                return rgb(v, v, v);
+            });
             runOnUiThread(() -> gantiGambar(px, w, h,
-                    "Dokumen diperjelas, ketuk Simpan Gambar untuk menyimpan"));
+                    "Dokumen diperjelas (abu-abu kontras tinggi). "
+                            + "Tinggal Simpan Gambar."));
         }).start();
     }
-    void buatKolase(Uri kedua) {
-        final Bitmap pertama = gambar;
-        if (pertama == null) { Ui.toast(this, "Pilih foto dulu"); return; }
+    void buatKolase(List<Uri> daftar) {
         new Thread(() -> {
-            try (InputStream in = getContentResolver().openInputStream(kedua)) {
-                Bitmap foto2 = dekodeFoto(bacaSemua(in), 1600);
-                if (foto2 == null) throw new Exception("foto kedua tidak terbaca");
-                int lebar = Math.min(1400,
-                        Math.max(pertama.getWidth(), foto2.getWidth()));
-                Bitmap atas = skalaLebar(pertama, lebar);
-                Bitmap bawah = skalaLebar(foto2, lebar);
-                Bitmap kolase = Bitmap.createBitmap(lebar,
-                        atas.getHeight() + bawah.getHeight(),
+            try {
+                List<Bitmap> foto = new ArrayList<>();
+                for (Uri uri : daftar) {
+                    try (InputStream in = getContentResolver().openInputStream(uri)) {
+                        Bitmap bmp = dekodeFoto(bacaSemua(in), 1024);
+                        if (bmp == null) throw new Exception("tidak terbaca");
+                        foto.add(bmp);
+                    }
+                }
+                int sel = 512;
+                int kolom = 2;
+                int baris = (foto.size() + kolom - 1) / kolom;
+                Bitmap kolase = Bitmap.createBitmap(kolom * sel, baris * sel,
                         Bitmap.Config.ARGB_8888);
                 Canvas c = new Canvas(kolase);
-                c.drawBitmap(atas, 0, 0, null);
-                c.drawBitmap(bawah, 0, atas.getHeight(), null);
-                File tujuan = berkasUnik(folderHasil("Edit_Gambar"), "KOLASE_", "jpg");
-                tulisGambar(kolase, tujuan, 0, 92);
+                c.drawColor(0xFFFFFFFF);
+                for (int i = 0; i < foto.size(); i++) {
+                    Bitmap skala = Bitmap.createScaledBitmap(foto.get(i),
+                            sel, sel, true);
+                    c.drawBitmap(skala, (i % kolom) * sel, (i / kolom) * sel, null);
+                }
+                final int n = foto.size();
+                // Hasil jadi gambar editor, BELUM tersimpan sampai Simpan.
                 runOnUiThread(() -> {
                     tampilkan(kolase, "kolase");
-                    Ui.toast(this, "Kolase tersimpan di PlaProjects/Edit_Gambar/"
-                            + tujuan.getName());
-                    Ui.nadaSelesai(this);
+                    Ui.toast(this, "Kolase " + n
+                            + " foto dibuat. Tinggal Simpan Gambar.");
                 });
             } catch (Exception e) {
-                runOnUiThread(() -> Ui.toast(this, "Kolase gagal: " + e.getMessage()));
+                runOnUiThread(() -> Ui.toast(this, "Foto tidak terbaca."));
             }
         }).start();
     }
-    static Bitmap skalaLebar(Bitmap bmp, int lebar) {
-        if (bmp.getWidth() == lebar) return bmp;
-        int tinggi = Math.max(1, bmp.getHeight() * lebar / bmp.getWidth());
-        return Bitmap.createScaledBitmap(bmp, lebar, tinggi, true);
-    }
-    /** Massal: kompres+perkecil ke kotak 1400 mutu 50, atau ubah format saja. */
+    /** Massal persis lama: kompres sisi terpanjang maks 1280 mutu 80;
+     *  ubah format ukuran asli mutu 80. Nama MASSAL_<millis>_<ok>. */
     void prosesMassal(List<Uri> daftar, boolean kompres) {
         final int fIdx = kompres ? formatIdx : formatMassalIdx;
-        Ui.toast(this, "Memproses " + daftar.size() + " foto...");
+        Ui.toast(this, "Memproses " + daftar.size() + " foto secara massal...");
         new Thread(() -> {
-            int berhasil = 0;
-            String cap = capWaktu();
-            for (int i = 0; i < daftar.size(); i++) {
-                try (InputStream in = getContentResolver()
-                        .openInputStream(daftar.get(i))) {
-                    Bitmap bmp = dekodeFoto(bacaSemua(in), kompres ? 1400 : 2400);
+            int ok = 0;
+            for (Uri uri : daftar) {
+                try (InputStream in = getContentResolver().openInputStream(uri)) {
+                    Bitmap bmp = dekodeFoto(bacaSemua(in), kompres ? 1280 : 6000);
                     if (bmp == null) continue;
                     if (kompres) {
                         int w = bmp.getWidth(), h = bmp.getHeight();
                         int maks = Math.max(w, h);
-                        if (maks > 1400) {
-                            int nw = Math.max(1, w * 1400 / maks);
-                            int nh = Math.max(1, h * 1400 / maks);
-                            bmp = Bitmap.createBitmap(MesinBerkas.ubahUkuran(
-                                    pikselDari(bmp), w, h, nw, nh), nw, nh,
-                                    Bitmap.Config.ARGB_8888);
+                        if (maks > 1280) {
+                            int nw = Math.max(1, w * 1280 / maks);
+                            int nh = Math.max(1, h * 1280 / maks);
+                            bmp = Bitmap.createScaledBitmap(bmp, nw, nh, true);
                         }
                     }
-                    File tujuan = new File(folderHasil("Massal"),
-                            "EDIT_" + cap + "_" + (i + 1) + "."
-                                    + ekstensiFormat(fIdx));
-                    tulisGambar(bmp, tujuan, fIdx, kompres ? 50 : 100);
-                    berhasil++;
+                    String nama = "MASSAL_" + System.currentTimeMillis() + "_" + ok
+                            + "." + ekstensiFormat(fIdx);
+                    File tujuan = new File(folderHasil("Massal"), nama);
+                    tulisGambar(bmp, tujuan, fIdx, 80);
+                    daftarMediaStore(tujuan, "image/" + ekstensiFormat(fIdx),
+                            "PlaProjects/Massal");
+                    ok++;
                 } catch (Exception ignored) {}
             }
-            final int jumlah = berhasil;
+            final int jumlah = ok;
             runOnUiThread(() -> {
-                Ui.toast(this, jumlah + " dari " + daftar.size()
+                Ui.toast(this, "Selesai: " + jumlah + " dari " + daftar.size()
                         + " foto tersimpan di PlaProjects/Massal");
                 if (jumlah > 0) Ui.nadaSelesai(this);
             });

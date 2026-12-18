@@ -39,6 +39,7 @@ public final class UjiMesin {
     }
     public static void main(String[] args) throws Exception {
         System.setProperty("java.net.preferIPv4Stack", "true");
+        Locale.setDefault(Locale.US); // format desimal titik di uji ukuran
         int fs = 44100;
         float[] bass = nada(fs, 60, 1, 0.5);
         float[] tinggi = nada(fs, 8000, 1, 0.5);
@@ -72,6 +73,56 @@ public final class UjiMesin {
                 && Math.abs(MesinAudio.xoFrekuensi(0, 100) - 120) < 0.01
                 && Math.abs(MesinAudio.xoFrekuensi(3, 100) - 20000) < 1,
                 "rentang crossover 1W 20-120 4W s.d. 20000");
+        // EQ 16 pita: nol datar persis, pita 60 Hz naik sendiri
+        cek(MesinAudio.EQ16_FREK.length == 16
+                && MesinAudio.EQ16_FREK[0] == 31
+                && MesinAudio.EQ16_FREK[15] == 12000,
+                "EQ16 16 pita 31 sampai 12000 Hz");
+        cek(Arrays.equals(MesinAudio.equalizer16(bass, fs, new double[16]), bass),
+                "EQ16 semua nol datar persis");
+        double[] eq16 = new double[16];
+        eq16[2] = 15; // pita 60 Hz
+        double naik16 = MesinAudio.energiFrek(
+                MesinAudio.equalizer16(bass, fs, eq16), fs, 60)
+                / MesinAudio.energiFrek(bass, fs, 60);
+        double ikut16 = MesinAudio.energiFrek(
+                MesinAudio.equalizer16(tinggi, fs, eq16), fs, 8000)
+                / MesinAudio.energiFrek(tinggi, fs, 8000);
+        cek(naik16 > 2, "EQ16 pita 60Hz +15 naik terukur " + naik16);
+        cek(ikut16 < 1.3, "EQ16 pita rendah tidak mengangkat tinggi " + ikut16);
+        // Crossover EDITOR: 4W 1000-16000, nol datar, 1W hanya bass
+        cek(MesinAudio.xoHzEditor(0, 0) == 20
+                && MesinAudio.xoHzEditor(0, 100) == 120
+                && MesinAudio.xoHzEditor(3, 0) == 1000
+                && MesinAudio.xoHzEditor(3, 100) == 16000,
+                "rentang crossover editor 1W 20-120 4W 1000-16000");
+        cek(Arrays.equals(MesinAudio.crossoverEditor(bass, fs, f0, v0), bass),
+                "crossover editor semua nol datar persis");
+        double xoEdBass = MesinAudio.energiFrek(
+                MesinAudio.crossoverEditor(bass, fs, f1, v1), fs, 60)
+                / MesinAudio.energiFrek(bass, fs, 60);
+        double xoEdTinggi = MesinAudio.energiFrek(
+                MesinAudio.crossoverEditor(tinggi, fs, f1, v1), fs, 8000)
+                / MesinAudio.energiFrek(tinggi, fs, 8000);
+        cek(xoEdBass > 1.6, "crossover editor 1W mengangkat bass " + xoEdBass);
+        cek(xoEdTinggi < 1.2,
+                "crossover editor 1W tidak mengangkat tinggi " + xoEdTinggi);
+        // Loudness BS.1770: LUFS, LRA, true peak; senyap -70
+        double[] loud = MesinAudio.ukurLoudness(bass, fs);
+        cek(loud[0] > -25 && loud[0] < -5,
+                "loudness nada 60Hz amp 0,5 LUFS wajar " + loud[0]);
+        cek(loud[1] >= 0 && loud[1] < 3, "LRA nada tetap kecil " + loud[1]);
+        cek(Math.abs(loud[2] + 6.02) < 1,
+                "true peak amp 0,5 dekat -6 dBFS " + loud[2]);
+        double[] senyap = MesinAudio.ukurLoudness(new float[fs * 2], fs);
+        cek(senyap[0] == -70 && senyap[2] == -70,
+                "loudness senyap -70 LUFS dan -70 dBTP");
+        float[] normLufs = MesinAudio.normalisasiLufs(bass, fs, -14, -1);
+        double lufsSesudah = MesinAudio.ukurLoudness(normLufs, fs)[0];
+        cek(Math.abs(lufsSesudah + 14) < 1.5,
+                "normalisasi LUFS mendekati -14: " + lufsSesudah);
+        cek(MesinAudio.puncak(normLufs) <= Math.pow(10, -1 / 20.0) + 0.02,
+                "normalisasi LUFS langit -1 dBTP");
         // Gema: ada ekor sesudah bunyi berhenti
         float[] pendek = nada(fs, 440, 0.1, 0.5);
         float[] panjang = Arrays.copyOf(pendek, fs * 2);
@@ -143,6 +194,16 @@ public final class UjiMesin {
             cek(fl.length > 1000 && fl[0] == 'f' && fl[1] == 'L' && fl[2] == 'a' && fl[3] == 'C',
                     "FLAC " + bit + "bit tertulis " + fl.length + " byte");
         }
+        // FLAC tingkat kompresi 0-12 (Mutu Keluaran x 12 / 100):
+        // tingkat tinggi tidak lebih besar, di luar rentang dijepit.
+        byte[] flac0 = MesinFlac.enkodeFlac(a440, fs, 16, 0);
+        byte[] flac12 = MesinFlac.enkodeFlac(a440, fs, 16, 12);
+        cek(flac0[0] == 'f' && flac12[0] == 'f' && flac12.length <= flac0.length,
+                "FLAC tingkat 12 tidak lebih besar dari tingkat 0: "
+                        + flac12.length + " <= " + flac0.length);
+        cek(Arrays.equals(MesinFlac.enkodeFlac(a440, fs, 16, -5), flac0)
+                && Arrays.equals(MesinFlac.enkodeFlac(a440, fs, 16, 99), flac12),
+                "FLAC tingkat di luar 0-12 dijepit");
         // AIFF mandiri 8/16/24/32/float: FORM/AIFF(AIFC), ukuran berisi
         for (int bit : new int[]{8, 16, 24, 32, -32, -64}) {
             byte[] ai = MesinFlac.enkodeAiff(a440, fs, bit);
@@ -181,6 +242,76 @@ public final class UjiMesin {
         String mentahSandi = new String(pdfSandi, StandardCharsets.ISO_8859_1);
         cek(mentahSandi.contains("/Encrypt") && !mentahSandi.contains("Isi rahasia"),
                 "PDF kata sandi terenkripsi, isi tidak terbaca mentah");
+        cek(mentahSandi.contains("/V 4 /R 4 /Length 128")
+                && mentahSandi.contains("/CFM /AESV2"),
+                "PDF kata sandi Standard V4 R4 AES-128 AESV2");
+        // Legal/F4 persis lama 612x936; A4 595,28x841,89
+        MesinPdf.Opsi opsiLegal = new MesinPdf.Opsi();
+        opsiLegal.ukuranKertas = "Legal";
+        String mentahLegal = new String(
+                MesinPdf.buatPdfSatu("Legal", "Isi legal.", opsiLegal),
+                StandardCharsets.ISO_8859_1);
+        cek(mentahLegal.contains("/MediaBox [0 0 612 936]"),
+                "kertas Legal MediaBox 612x936");
+        cek(new String(pdfWm, StandardCharsets.ISO_8859_1)
+                .contains("/MediaBox [0 0 595.28 841.89]"),
+                "kertas A4 MediaBox 595.28x841.89");
+        // Kepala gabungan: judul dokumen + kepala tiap bagian,
+        // tiap bagian halaman baru, ekstrak per halaman terpisah.
+        MesinPdf.Opsi opsiGabung = new MesinPdf.Opsi();
+        opsiGabung.judulKepala = true;
+        opsiGabung.kepalaBagian = true;
+        opsiGabung.judulDokumen = "Gabungan Uji";
+        java.util.List<MesinPdf.Dokumen> bagian = java.util.Arrays.asList(
+                new MesinPdf.Dokumen("Bagian Satu", "Isi bagian pertama."),
+                new MesinPdf.Dokumen("Bagian Dua", "Isi bagian kedua."));
+        byte[] pdfGabung = MesinPdf.buatPdf(bagian, opsiGabung);
+        cek(MesinPdf.hitungHalaman(bagian, opsiGabung) == 2
+                && MesinBerkas.jumlahHalamanPdf(pdfGabung) == 2,
+                "gabungan kepala bagian dua halaman");
+        java.util.List<String> perHalaman =
+                MesinBerkas.ekstrakTeksPdfPerHalaman(pdfGabung);
+        cek(perHalaman.size() == 2
+                && perHalaman.get(0).contains("Gabungan Uji")
+                && perHalaman.get(0).contains("Bagian Satu")
+                && perHalaman.get(0).contains("Isi bagian pertama")
+                && !perHalaman.get(0).contains("Bagian Dua")
+                && perHalaman.get(1).contains("Bagian Dua")
+                && perHalaman.get(1).contains("Isi bagian kedua")
+                && !perHalaman.get(1).contains("Bagian Satu"),
+                "ekstrak per halaman gabungan terpisah: " + perHalaman);
+        // Tanpa kepala: judul tidak dicetak sebagai isi.
+        String tanpaKepala = MesinBerkas.ekstrakTeksPdf(
+                MesinPdf.buatPdfSatu("Judul Sembunyi", "Isi saja.",
+                        new MesinPdf.Opsi()));
+        cek(tanpaKepala.contains("Isi saja")
+                && !tanpaKepala.contains("Judul Sembunyi"),
+                "tanpa judulKepala judul tidak dicetak");
+        // Dekripsi AES-128 MesinBerkas: sandi benar membuka, salah ditolak.
+        cek(MesinBerkas.pdfTerkunci(pdfSandi), "PDF sandi terdeteksi terkunci");
+        byte[] pdfTerbuka = MesinBerkas.dekripsiPdf(pdfSandi, "rahasia123");
+        cek(!MesinBerkas.pdfTerkunci(pdfTerbuka)
+                && MesinBerkas.ekstrakTeksPdf(pdfTerbuka).contains("Isi rahasia"),
+                "dekripsi sandi benar membuka isi");
+        cek(MesinBerkas.ekstrakTeksPdf(pdfSandi, "rahasia123")
+                .contains("Isi rahasia")
+                && MesinBerkas.jumlahHalamanPdf(pdfSandi, "rahasia123") == 1,
+                "ekstrak langsung dengan sandi benar");
+        java.util.List<String> halamanSandi =
+                MesinBerkas.ekstrakTeksPdfPerHalaman(pdfSandi, "rahasia123");
+        cek(halamanSandi.size() == 1
+                && halamanSandi.get(0).contains("Isi rahasia"),
+                "ekstrak per halaman dengan sandi benar");
+        boolean sandiSalahDitolak = false;
+        try {
+            MesinBerkas.dekripsiPdf(pdfSandi, "salah123");
+        } catch (MesinBerkas.SandiSalahException e) {
+            sandiSalahDitolak = true;
+        }
+        cek(sandiSalahDitolak, "dekripsi sandi salah SandiSalahException");
+        cek(MesinBerkas.jumlahHalamanPdf(pdfSandi, "salah123") == 0
+                && MesinBerkas.ekstrakTeksPdf(pdfSandi).isEmpty(),
+                "sandi salah/kosong tidak membocorkan isi");
         // Pemisah suara: peta rute satu aplikasi satu kelompok, bt+wired sekaligus
         MesinRute rute = new MesinRute();
         rute.tetapkan(10001, MesinRute.SPEAKER);
@@ -193,18 +324,44 @@ public final class UjiMesin {
         MesinRute ruteBaca = MesinRute.parsePeta(teksPeta);
         cek(ruteBaca.jumlah() == 2 && MesinRute.HEADSET.equals(ruteBaca.kelompok(10002)),
                 "peta rute bolak-balik");
-        // Pembuat aplikasi: template proyek, workflow, PIN
-        java.util.Map<String, String> templateAndroid =
-                MesinProyek.strukturTemplate("Android", "Aplikasi Uji");
-        cek(templateAndroid.containsKey("app/build.gradle.kts")
-                && templateAndroid.toString().contains("assembleRelease"),
-                "template Android berisi gradle dan workflow bangun APK");
-        cek(MesinProyek.workflowYaml("Aplikasi Uji").contains("assembleRelease"),
-                "workflow YAML berisi assembleRelease");
-        String hashPin = MesinProyek.hashPin("123456", "garam-uji");
-        cek(MesinProyek.pinCocok("123456", "garam-uji", hashPin)
-                && !MesinProyek.pinCocok("654321", "garam-uji", hashPin),
-                "PIN proyek cocok dan salah ditolak");
+        // Pembuat aplikasi: template proyek, workflow, PIN (API baru)
+        cek(MesinProyek.TEMPLATE_ANDROID.contains("app/build.gradle.kts")
+                && MesinProyek.TEMPLATE_ANDROID.contains("AndroidManifest.xml")
+                && MesinProyek.TEMPLATE_WEB.contains("index.html")
+                && MesinProyek.TEMPLATE_PYTHON.contains("src/main.py")
+                && !MesinProyek.TEMPLATE_ANDROID.equals(MesinProyek.TEMPLATE_WEB),
+                "template Android/Web/Python persis lama");
+        cek(MesinProyek.workflowBangun().contains("assembleRelease")
+                && MesinProyek.workflowBangun().contains("secrets.KEYSTORE_BASE64"),
+                "workflow bangun assembleRelease + secrets tanda tangan");
+        cek(MesinProyek.workflowBertahap().contains("needs: periksa")
+                && MesinProyek.workflowBertahap().contains("assembleRelease"),
+                "workflow bertahap periksa lalu bangun");
+        cek(MesinProyek.workflowVarian().contains("variant: [Debug, Release]")
+                && MesinProyek.workflowVarian().contains("assemble${{ matrix.variant }}"),
+                "workflow varian matrix Debug Release");
+        cek(MesinProyek.workflowCache().contains("actions/cache")
+                && MesinProyek.workflowCache().contains("assembleRelease"),
+                "workflow cache Gradle");
+        cek(MesinProyek.workflowLingkungan().contains("inputs.lingkungan")
+                && MesinProyek.workflowLingkungan()
+                        .contains("options: [pengembangan, pengujian, produksi]"),
+                "workflow lingkungan pilihan produksi");
+        cek(MesinProyek.workflowHemat().contains("cancel-in-progress: true")
+                && !MesinProyek.workflowHemat().contains("push:"),
+                "workflow hemat manual saja batalkan antrean lama");
+        String hashPin = MesinProyek.hashPin("123456");
+        cek(hashPin.length() == 64 && hashPin.matches("[0-9a-f]{64}")
+                && hashPin.equals(MesinProyek.hashPin("123456"))
+                && !hashPin.equals(MesinProyek.hashPin("654321"))
+                && MesinProyek.hashPin(null).equals(MesinProyek.hashPin("")),
+                "hash PIN satu argumen SHA-256 stabil dan beda per PIN");
+        cek(MesinProyek.jelaskanLog("Compilation error e: file: Main.kt")
+                .contains("KESALAHAN DI KODE")
+                && MesinProyek.jelaskanLog("BUILD SUCCESS").contains("BERHASIL")
+                && MesinProyek.jelaskanLog("log asing").isEmpty()
+                && MesinProyek.teksBantuan().contains("PUSAT BANTUAN"),
+                "penjelasan log dan teks bantuan persis lama");
 
         // X25519 vektor RFC 7748
         byte[] xSkalar = hexKeByte("a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4");
@@ -384,6 +541,142 @@ public final class UjiMesin {
                 && !MesinPenyimpanan.barisTersembunyi("lagu.mp3", "Musik/", "/storage/emulated/0/Musik/lagu.mp3"),
                 "saringan berkas titik dua lapis");
 
+        cek(MesinPenyimpanan.formatUkuran1024(512).equals("512 B")
+                && MesinPenyimpanan.formatUkuran1024(1024).equals("1.0 KB")
+                && MesinPenyimpanan.formatUkuran1024(1536).equals("1.5 KB")
+                && MesinPenyimpanan.formatUkuran1024(1048576).equals("1.0 MB")
+                && MesinPenyimpanan.formatUkuran1024(1073741824L).equals("1.0 GB"),
+                "format ukuran daftar basis 1024 persis lama");
+        cek(MesinPenyimpanan.labelPenyimpanan(
+                        "/storage/emulated/0", "/storage/emulated/0",
+                        "/storage/1234-ABCD").equals("Memori Internal")
+                && MesinPenyimpanan.labelPenyimpanan(
+                        "/storage/emulated/0/Musik", "/storage/emulated/0",
+                        "/storage/1234-ABCD").equals("Memori Internal/Musik")
+                && MesinPenyimpanan.labelPenyimpanan(
+                        "/storage/1234-ABCD/Musik", "/storage/emulated/0",
+                        "/storage/1234-ABCD").equals("Kartu SD/Musik")
+                && MesinPenyimpanan.labelPenyimpanan(
+                        "/lain/Musik", "/storage/emulated/0", null)
+                        .equals("/lain/Musik")
+                && MesinPenyimpanan.labelPenyimpanan(null, "/x", "/y").isEmpty(),
+                "label penyimpanan internal SD dan jalur lain");
+
+        // --- Daftar: urutan folder asal, rotasi antrean, tandai semua ---
+        java.util.List<String> folderAsal = new java.util.ArrayList<>(
+                java.util.Arrays.asList("/x/Beta", "/x/alpha", "/x/Gamma"));
+        java.util.Map<String, Long> terbaru = new java.util.HashMap<>();
+        terbaru.put("/x/Beta", 300L);
+        terbaru.put("/x/alpha", 100L);
+        terbaru.put("/x/Gamma", 200L);
+        java.util.Map<String, Long> totalUkuran = new java.util.HashMap<>();
+        totalUkuran.put("/x/Beta", 10L);
+        totalUkuran.put("/x/alpha", 30L);
+        totalUkuran.put("/x/Gamma", 20L);
+        MesinDaftar.urutkanFolderAsal(folderAsal, terbaru, totalUkuran, 2);
+        cek(folderAsal.equals(java.util.Arrays.asList(
+                        "/x/Beta", "/x/Gamma", "/x/alpha")),
+                "folder asal tanggal berkas terbaru di dalam " + folderAsal);
+        MesinDaftar.urutkanFolderAsal(folderAsal, terbaru, totalUkuran, 3);
+        cek(folderAsal.equals(java.util.Arrays.asList(
+                        "/x/alpha", "/x/Gamma", "/x/Beta")),
+                "folder asal tanggal terlama");
+        MesinDaftar.urutkanFolderAsal(folderAsal, terbaru, totalUkuran, 4);
+        cek(folderAsal.equals(java.util.Arrays.asList(
+                        "/x/alpha", "/x/Gamma", "/x/Beta")),
+                "folder asal total ukuran terbesar");
+        MesinDaftar.urutkanFolderAsal(folderAsal, terbaru, totalUkuran, 5);
+        cek(folderAsal.equals(java.util.Arrays.asList(
+                        "/x/Beta", "/x/Gamma", "/x/alpha")),
+                "folder asal total ukuran terkecil");
+        MesinDaftar.urutkanFolderAsal(folderAsal, terbaru, totalUkuran, 0);
+        cek(folderAsal.equals(java.util.Arrays.asList(
+                        "/x/alpha", "/x/Beta", "/x/Gamma")),
+                "folder asal nama A-Z");
+        MesinDaftar.urutkanFolderAsal(folderAsal, terbaru, totalUkuran, 1);
+        cek(folderAsal.equals(java.util.Arrays.asList(
+                        "/x/Gamma", "/x/Beta", "/x/alpha")),
+                "folder asal nama Z-A");
+        java.util.List<String> antreanUji =
+                java.util.Arrays.asList("a.mp3", "b.mp3", "c.mp3", "d.mp3");
+        cek(MesinDaftar.rotasiAntrean(antreanUji, "c.mp3").equals(
+                        java.util.Arrays.asList("c.mp3", "d.mp3", "a.mp3", "b.mp3"))
+                && MesinDaftar.rotasiAntrean(antreanUji, "a.mp3")
+                        .equals(antreanUji)
+                && MesinDaftar.rotasiAntrean(antreanUji, "tidak-ada.mp3")
+                        .equals(antreanUji)
+                && MesinDaftar.rotasiAntrean(
+                        java.util.Collections.emptyList(), "a.mp3").isEmpty(),
+                "rotasi antrean mulai lagu pilihan");
+        cek(MesinDaftar.indeksBerikutnya(4, 3, false, null) == 0
+                && MesinDaftar.indeksBerikutnya(4, 1, false, null) == 2
+                && MesinDaftar.indeksSebelumnya(4, 0, false, null) == 3
+                && MesinDaftar.indeksSebelumnya(4, 2, false, null) == 1,
+                "indeks berikut sebelum melingkar");
+        // Saklar Tandai Semua: sebagian -> semua, semua -> kosong.
+        java.util.Set<String> sebagian = new java.util.HashSet<>(
+                java.util.Collections.singletonList("a.mp3"));
+        cek(MesinDaftar.saklarTandaiSemua(antreanUji, sebagian)
+                        .equals(new java.util.HashSet<>(antreanUji))
+                && MesinDaftar.saklarTandaiSemua(antreanUji,
+                        new java.util.HashSet<>(antreanUji)).isEmpty()
+                && MesinDaftar.saklarTandaiSemua(antreanUji, null)
+                        .equals(new java.util.HashSet<>(antreanUji))
+                && MesinDaftar.saklarTandaiSemua(
+                        java.util.Collections.emptyList(), sebagian).isEmpty(),
+                "saklar tandai semua dua arah");
+        cek(MesinDaftar.ekstensiNama("Lagu.MP3").equals("mp3")
+                && MesinDaftar.ekstensiNama("tanpa-ekstensi").isEmpty()
+                && MesinDaftar.dokumenDari("a.pdf", null)
+                && MesinDaftar.dokumenDari("a.bin", "application/pdf")
+                && !MesinDaftar.dokumenDari("a.mp3", "audio/mpeg")
+                && MesinDaftar.diFolderUnduhanAkar(
+                        "/storage/emulated/0/Download/a.pdf")
+                && MesinDaftar.diFolderUnduhanAkar(
+                        "/storage/1234-ABCD/Downloads/a.pdf")
+                && !MesinDaftar.diFolderUnduhanAkar(
+                        "/storage/emulated/0/Musik/Download/a.pdf")
+                && MesinDaftar.tersembunyiOlehPengguna("/x/rahasia/a.txt",
+                        new java.util.HashSet<>(
+                                java.util.Collections.singletonList("/x/rahasia")))
+                && !MesinDaftar.tersembunyiOlehPengguna("/x/rahasia2/a.txt",
+                        new java.util.HashSet<>(
+                                java.util.Collections.singletonList("/x/rahasia"))),
+                "dokumen unduhan akar dan tersembunyi pengguna");
+
+        // --- Ekstrak gagal jujur: ZIP kosong, RAR, 7z asli ---
+        Path zipKosong = tmp.resolve("kosong.zip");
+        try (java.util.zip.ZipOutputStream z = new java.util.zip.ZipOutputStream(
+                Files.newOutputStream(zipKosong))) { }
+        boolean zipKosongGagal = false;
+        try {
+            MesinBerkas.ekstrakZip(zipKosong.toFile(),
+                    tmp.resolve("keluar-kosong").toFile());
+        } catch (IOException e) {
+            zipKosongGagal = true;
+        }
+        cek(zipKosongGagal, "ZIP kosong ekstrak gagal bukan sukses");
+        Path rar = tmp.resolve("uji.rar");
+        Files.write(rar, new byte[]{0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01, 0x00});
+        String galatRar = "";
+        try {
+            MesinArsip.ekstrak(rar.toFile(), tmp.resolve("keluar-rar").toFile());
+        } catch (IOException e) {
+            galatRar = e.getMessage();
+        }
+        cek(galatRar.contains("RAR"), "RAR asli gagal jujur: " + galatRar);
+        Path tujuhZ = tmp.resolve("uji.7z");
+        Files.write(tujuhZ, new byte[]{0x37, 0x7A, (byte) 0xBC, (byte) 0xAF,
+                0x27, 0x1C, 0x00, 0x04});
+        String galat7z = "";
+        try {
+            MesinArsip.ekstrak(tujuhZ.toFile(),
+                    tmp.resolve("keluar-7z").toFile());
+        } catch (IOException e) {
+            galat7z = e.getMessage();
+        }
+        cek(galat7z.contains("7z"), "7z asli gagal jujur: " + galat7z);
+
         // --- Daftar lagu besar bertahap: 20000 lagu, halaman 200 ---
         java.util.List<String> lagu = new java.util.ArrayList<>();
         for (int i = 0; i < 20000; i++) lagu.add("lagu-" + i + ".mp3");
@@ -433,6 +726,286 @@ public final class UjiMesin {
                 "eko berbunyi");
         cek(Math.abs(MesinAudio.loudnessDb(MesinAudio.normalisasi(stereo, -14)) + 14) < 3,
                 "normalisasi loudness mendekati target");
+
+        // --- Gain staging editor: nilai awal normal & tidak pecah ---
+        // Sinyal mirip musik: tiga nada bertumpuk, puncak terukur sekitar 0,67.
+        {
+            float[] asliGain = new float[fs * 2];
+            for (int i = 0; i < fs; i++) {
+                double v = 0.50 * Math.sin(2 * Math.PI * 220 * i / (double) fs)
+                        + 0.30 * Math.sin(2 * Math.PI * 440 * i / (double) fs)
+                        + 0.15 * Math.sin(2 * Math.PI * 880 * i / (double) fs);
+                asliGain[i * 2] = (float) v;
+                asliGain[i * 2 + 1] = (float) (v * 0.9);
+            }
+            double puncakAsli = MesinAudio.puncak(asliGain);
+            double rmsAsli = MesinAudio.rms(asliGain);
+            // Tanpa alat: penahan & jaga level tidak menyentuh sampel,
+            // puncak dan RMS identik persis (proses() editor pun
+            // mengembalikan sumber apa adanya bila tiada alat mengolah).
+            float[] tanpaAlat = MesinAudio.penahanPuncak(
+                    MesinAudio.jagaLevel(asliGain, puncakAsli, rmsAsli),
+                    MesinAudio.LANGIT_AMAN);
+            cek(Arrays.equals(tanpaAlat, asliGain)
+                            && MesinAudio.puncak(tanpaAlat) == puncakAsli
+                            && MesinAudio.rms(tanpaAlat) == rmsAsli,
+                    "tanpa alat puncak/RMS identik persis puncak=" + puncakAsli
+                            + " rms=" + rmsAsli);
+            // Nada +2 semitone saja: puncak tidak melewati asli+0,5 dB,
+            // RMS tidak naik, nol sampel jenuh.
+            float[] nadaNaik = MesinAudio.jagaLevel(
+                    MesinAudio.pitch(asliGain, fs, 2), puncakAsli, rmsAsli);
+            cek(MesinAudio.puncak(nadaNaik)
+                            <= puncakAsli * Math.pow(10, 0.5 / 20)
+                            && MesinAudio.rms(nadaNaik) <= rmsAsli * 1.0001
+                            && MesinAudio.hitungJenuh(nadaNaik) == 0,
+                    "nada +2 puncak terjaga " + MesinAudio.puncak(nadaNaik)
+                            + " dari asli " + puncakAsli
+                            + " rms " + MesinAudio.rms(nadaNaik)
+                            + " dari " + rmsAsli + " jenuh 0");
+            // Kecepatan 1,5x saja: sama terjaganya.
+            float[] tempoNaik = MesinAudio.jagaLevel(
+                    MesinAudio.tempo(asliGain, fs, 150), puncakAsli, rmsAsli);
+            cek(MesinAudio.puncak(tempoNaik)
+                            <= puncakAsli * Math.pow(10, 0.5 / 20)
+                            && MesinAudio.rms(tempoNaik) <= rmsAsli * 1.0001
+                            && MesinAudio.hitungJenuh(tempoNaik) == 0,
+                    "kecepatan 1,5x puncak terjaga "
+                            + MesinAudio.puncak(tempoNaik)
+                            + " dari asli " + puncakAsli
+                            + " rms " + MesinAudio.rms(tempoNaik)
+                            + " dari " + rmsAsli + " jenuh 0");
+            // Limiter langit menahan ledakan mendadak sejak sampel
+            // pertama (limiter lama meloloskan 2,47 pada kasus ini).
+            float[] ledakan = new float[fs * 2];
+            ledakan[2000] = 4.0f; ledakan[2001] = -4.0f;
+            cek(MesinAudio.puncak(MesinAudio.limiterLangit(ledakan, 0.95, 5, 80))
+                            <= 0.95
+                            && MesinAudio.hitungJenuh(
+                                    MesinAudio.limiterLangit(ledakan, 0.95, 5, 80)) == 0,
+                    "limiter menahan ledakan 4,0 di langit 0,95 puncak="
+                            + MesinAudio.puncak(
+                                    MesinAudio.limiterLangit(ledakan, 0.95, 5, 80)));
+            // Semua alat pendorong gain menyala sekaligus: volume 200
+            // persen, mastering 100, EQ 16 pita +15 dB semua, crossover
+            // volume 200 semua way, eko feedback 85, gema basah 0,5,
+            // pelebaran stereo 200. Sebelum penahan memang pecah;
+            // sesudah penahan akhir -1 dBTP tidak ada sampel jenuh.
+            double[] eqPenuh = new double[16];
+            Arrays.fill(eqPenuh, 15);
+            float[] tumpuk = MesinAudio.volume(asliGain,
+                    20 * Math.log10(2.0));
+            tumpuk = MesinAudio.masteringPersen(tumpuk, fs, 100);
+            tumpuk = MesinAudio.equalizer16(tumpuk, fs, eqPenuh);
+            tumpuk = MesinAudio.crossoverEditor(tumpuk, fs,
+                    new double[]{100, 100, 100, 100},
+                    new double[]{200, 200, 200, 200});
+            tumpuk = MesinAudio.ekoStudio(tumpuk, fs, 1000, 85);
+            tumpuk = MesinAudio.gemaRuangan(tumpuk, fs, 3.0, 43, 3500, 0.5);
+            tumpuk = MesinAudio.pelebaranStereo(tumpuk, 200);
+            double puncakTumpuk = MesinAudio.puncak(tumpuk);
+            float[] aman = MesinAudio.penahanPuncak(tumpuk,
+                    MesinAudio.LANGIT_AMAN);
+            cek(puncakTumpuk > 1.0
+                            && MesinAudio.puncak(aman)
+                                    <= MesinAudio.LANGIT_AMAN + 1e-6
+                            && MesinAudio.hitungJenuh(aman) == 0,
+                    "semua alat menyala: sebelum penahan puncak="
+                            + puncakTumpuk + " sesudah="
+                            + MesinAudio.puncak(aman) + " jenuh 0");
+            // Penahan tidak pernah menaikkan sinyal pelan.
+            float[] pelan = MesinAudio.volume(asliGain, -20);
+            cek(Arrays.equals(MesinAudio.penahanPuncak(pelan,
+                            MesinAudio.LANGIT_AMAN), pelan),
+                    "penahan tidak menaikkan sinyal pelan");
+        }
+        // --- Nada/tempo phase vocoder: bukti terukur ---
+        // ukur: {frekuensi dominan Hz, artefak terkuat di luar harmonik
+        // nada harapan dalam dB terhadap nada harapan} kanal kiri,
+        // segmen tengah sinyal (Goertzel pindai).
+        java.util.function.BiFunction<float[], Double, double[]> ntUkur =
+                (sinyal, fHarap) -> {
+                    int ntMulai = sinyal.length / 4;
+                    float[] ntSeg = Arrays.copyOfRange(sinyal, ntMulai,
+                            ntMulai + sinyal.length / 2);
+                    double ntDom = 0, ntDomE = -1;
+                    for (double ntF = 30; ntF <= 2000; ntF += 2) {
+                        double ntE = MesinAudio.energiFrek(ntSeg, fs, ntF);
+                        if (ntE > ntDomE) { ntDomE = ntE; ntDom = ntF; }
+                    }
+                    for (double ntF = ntDom - 2; ntF <= ntDom + 2; ntF += 0.25) {
+                        double ntE = MesinAudio.energiFrek(ntSeg, fs, ntF);
+                        if (ntE > ntDomE) { ntDomE = ntE; ntDom = ntF; }
+                    }
+                    double ntAcuan = MesinAudio.energiFrek(ntSeg, fs, fHarap);
+                    double ntArt = 0;
+                    for (double ntF = 30; ntF <= 4000; ntF += 4) {
+                        boolean ntHarmonik = false;
+                        for (int ntH = 1; ntH * fHarap < 4200; ntH++)
+                            if (Math.abs(ntF - ntH * fHarap) <= 35)
+                                ntHarmonik = true;
+                        if (!ntHarmonik)
+                            ntArt = Math.max(ntArt,
+                                    MesinAudio.energiFrek(ntSeg, fs, ntF));
+                    }
+                    return new double[]{ntDom,
+                            20 * Math.log10(ntArt / Math.max(1e-12, ntAcuan))};
+                };
+        float[] nt440 = nada(fs, 440, 1, 0.5);
+        // +2 semitone: 440 -> 493,88 Hz, durasi tetap, bersih, level utuh
+        float[] ntNaik2 = MesinAudio.pitch(nt440, fs, 2);
+        double[] ntU2 = ntUkur.apply(ntNaik2, 493.88);
+        cek(Math.abs(ntU2[0] - 493.88) <= 3 && ntNaik2.length == nt440.length,
+                "nada +2 semitone 440 ke " + ntU2[0] + " Hz (target 493,88) durasi tetap");
+        cek(ntU2[1] < -50,
+                "nada +2 artefak di luar harmonik " + ntU2[1] + " dB");
+        cek(MesinAudio.puncak(ntNaik2) <= MesinAudio.puncak(nt440) + 1e-6
+                        && Math.abs(MesinAudio.rms(ntNaik2)
+                                / MesinAudio.rms(nt440) - 1) < 0.1,
+                "nada +2 puncak tidak naik " + MesinAudio.puncak(ntNaik2)
+                        + " RMS terjaga " + MesinAudio.rms(ntNaik2));
+        // Posisi penggeser 60 = (60-50)/10 = +1 semitone -> 466,16 Hz
+        double[] ntU1 = ntUkur.apply(
+                MesinAudio.pitch(nt440, fs, (60 - 50) / 10.0), 466.16);
+        cek(Math.abs(ntU1[0] - 466.16) <= 3 && ntU1[1] < -50,
+                "posisi 60 = +1 semitone ke " + ntU1[0]
+                        + " Hz (target 466,16) artefak " + ntU1[1] + " dB");
+        // Ujung rentang editor -5/+5 semitone
+        double[] ntUm5 = ntUkur.apply(MesinAudio.pitch(nt440, fs, -5), 329.63);
+        double[] ntUp5 = ntUkur.apply(MesinAudio.pitch(nt440, fs, 5), 587.33);
+        cek(Math.abs(ntUm5[0] - 329.63) <= 3 && ntUm5[1] < -50,
+                "nada -5 semitone ke " + ntUm5[0] + " Hz artefak " + ntUm5[1] + " dB");
+        cek(Math.abs(ntUp5[0] - 587.33) <= 3 && ntUp5[1] < -50,
+                "nada +5 semitone ke " + ntUp5[0] + " Hz artefak " + ntUp5[1] + " dB");
+        // Nilai normal 50/50: tidak diolah sama sekali
+        cek(Arrays.equals(MesinAudio.pitch(nt440, fs, (50 - 50) / 10.0), nt440)
+                        && Arrays.equals(MesinAudio.nadaTempo(nt440, fs, 0, 1.0), nt440)
+                        && Arrays.equals(MesinAudio.tempo(nt440, fs, 100), nt440),
+                "nada/kecepatan normal 50/50 suara asli persis");
+        // Tempo 0,5x: durasi 2x, nada tetap 440; 1,5x: durasi 0,67x
+        float[] ntTempo50 = MesinAudio.tempo(nt440, fs, 50);
+        double[] ntUT50 = ntUkur.apply(ntTempo50, 440);
+        cek(Math.abs(ntTempo50.length - nt440.length * 2) <= 4
+                        && Math.abs(ntUT50[0] - 440) <= 3 && ntUT50[1] < -50,
+                "tempo 0,5x durasi 2x nada tetap " + ntUT50[0]
+                        + " Hz artefak " + ntUT50[1] + " dB");
+        float[] ntTempo150 = MesinAudio.tempo(nt440, fs, 150);
+        double[] ntUT150 = ntUkur.apply(ntTempo150, 440);
+        cek(Math.abs(ntTempo150.length / (double) nt440.length - 0.667) < 0.01
+                        && Math.abs(ntUT150[0] - 440) <= 3 && ntUT150[1] < -50,
+                "tempo 1,5x durasi 0,67x nada tetap " + ntUT150[0]
+                        + " Hz artefak " + ntUT150[1] + " dB");
+        // Nada + tempo bersamaan satu lintasan: +2 semitone, 1,25x
+        float[] ntGabung = MesinAudio.nadaTempo(nt440, fs, 2, 1.25);
+        double[] ntUG = ntUkur.apply(ntGabung, 493.88);
+        cek(Math.abs(ntGabung.length / (double) nt440.length - 0.8) < 0.01
+                        && Math.abs(ntUG[0] - 493.88) <= 3 && ntUG[1] < -50,
+                "nada+tempo +2 semitone 1,25x: " + ntUG[0]
+                        + " Hz durasi 0,8x artefak " + ntUG[1] + " dB");
+        // Multi-nada harmonik 220 Hz (8 harmonik) +2 semitone tetap bersih
+        float[] ntHarm = new float[fs * 2];
+        for (int ntI = 0; ntI < fs; ntI++) {
+            double ntV = 0;
+            for (int ntH = 1; ntH <= 8; ntH++)
+                ntV += 0.4 / ntH * Math.sin(2 * Math.PI * 220 * ntH * ntI / fs);
+            ntHarm[ntI * 2] = (float) ntV;
+            ntHarm[ntI * 2 + 1] = (float) ntV;
+        }
+        double[] ntUH = ntUkur.apply(MesinAudio.pitch(ntHarm, fs, 2), 246.94);
+        cek(Math.abs(ntUH[0] - 246.94) <= 3 && ntUH[1] < -50,
+                "multi-nada harmonik +2 semitone dominan " + ntUH[0]
+                        + " Hz artefak non-harmonik " + ntUH[1] + " dB");
+        // Akor 3 nada sama kuat: keseimbangan nada tidak dirusak formant
+        float[] ntAkor = new float[fs * 2];
+        double[] ntAkorF = {261.63, 329.63, 392.0};
+        for (int ntI = 0; ntI < fs; ntI++) {
+            double ntV = 0;
+            for (double ntF : ntAkorF)
+                ntV += 0.3 * Math.sin(2 * Math.PI * ntF * ntI / fs);
+            ntAkor[ntI * 2] = (float) ntV;
+            ntAkor[ntI * 2 + 1] = (float) ntV;
+        }
+        float[] ntAkorNaik = MesinAudio.pitch(ntAkor, fs, 2);
+        double ntAkorMaks = 0;
+        double[] ntAkorE = new double[3];
+        for (int ntI = 0; ntI < 3; ntI++) {
+            ntAkorE[ntI] = MesinAudio.energiFrek(ntAkorNaik, fs,
+                    ntAkorF[ntI] * Math.pow(2, 2 / 12.0));
+            ntAkorMaks = Math.max(ntAkorMaks, ntAkorE[ntI]);
+        }
+        cek(ntAkorE[0] / ntAkorMaks > 0.6 && ntAkorE[1] / ntAkorMaks > 0.6
+                        && ntAkorE[2] / ntAkorMaks > 0.6,
+                "akor +2 semitone keseimbangan terjaga "
+                        + (ntAkorE[0] / ntAkorMaks) + "/"
+                        + (ntAkorE[1] / ntAkorMaks) + "/"
+                        + (ntAkorE[2] / ntAkorMaks));
+        // Stereo beda isi: kiri 440 kanan 660, +2 semitone, tanpa bocor
+        float[] ntStereo = new float[fs * 2];
+        for (int ntI = 0; ntI < fs; ntI++) {
+            ntStereo[ntI * 2] = (float) (0.5 * Math.sin(2 * Math.PI * 440 * ntI / fs));
+            ntStereo[ntI * 2 + 1] = (float) (0.5 * Math.sin(2 * Math.PI * 660 * ntI / fs));
+        }
+        float[] ntStereoNaik = MesinAudio.pitch(ntStereo, fs, 2);
+        double[] ntUL = ntUkur.apply(ntStereoNaik, 493.88);
+        double[] ntUR = ntUkur.apply(MesinAudio.tukarKanal(ntStereoNaik), 740.83);
+        cek(Math.abs(ntUL[0] - 493.88) <= 3 && Math.abs(ntUR[0] - 740.83) <= 3
+                        && ntUL[1] < -50 && ntUR[1] < -50,
+                "stereo kiri " + ntUL[0] + " Hz kanan " + ntUR[0]
+                        + " Hz artefak " + ntUL[1] + "/" + ntUR[1] + " dB");
+        // Transient crisp: letupan 20 ms di 0,5 detik, tidak bocor
+        // sebelum serangan (pre-echo) pada nada maupun tempo.
+        float[] ntLetup = new float[fs * 2];
+        int ntPanjangLetup = (int) (0.02 * fs);
+        for (int ntI = 0; ntI < ntPanjangLetup; ntI++) {
+            double ntV = 0.8 * Math.sin(2 * Math.PI * 1000 * ntI / fs)
+                    * (0.5 - 0.5 * Math.cos(2 * Math.PI * ntI / ntPanjangLetup));
+            ntLetup[(fs / 2 + ntI) * 2] = (float) ntV;
+            ntLetup[(fs / 2 + ntI) * 2 + 1] = (float) ntV;
+        }
+        float[] ntLetupNada = MesinAudio.pitch(ntLetup, fs, 2);
+        double ntPraNada = 0;
+        for (int ntI = (int) (0.40 * fs); ntI < (int) (0.47 * fs); ntI++)
+            ntPraNada = Math.max(ntPraNada, Math.abs(ntLetupNada[ntI * 2]));
+        double ntPraNadaDb = 20 * Math.log10(
+                ntPraNada / Math.max(1e-12, MesinAudio.puncak(ntLetupNada)));
+        float[] ntLetupTempo = MesinAudio.tempo(ntLetup, fs, 50);
+        double ntPraTempo = 0;
+        for (int ntI = (int) (0.80 * fs); ntI < (int) (0.94 * fs); ntI++)
+            ntPraTempo = Math.max(ntPraTempo, Math.abs(ntLetupTempo[ntI * 2]));
+        double ntPraTempoDb = 20 * Math.log10(
+                ntPraTempo / Math.max(1e-12, MesinAudio.puncak(ntLetupTempo)));
+        cek(ntPraNadaDb < -40 && ntPraTempoDb < -40,
+                "transient crisp pre-echo nada " + ntPraNadaDb
+                        + " dB tempo 0,5x " + ntPraTempoDb + " dB");
+        // Multiband subtraktif: sinyal pelan di bawah ambang = asli persis
+        float[] ntPelan = nada(fs, 440, 1, 0.01);
+        float[] ntMb = MesinAudio.multibandIntensitas(ntPelan, fs, 50);
+        double ntMbBeda = 0;
+        for (int ntI = 0; ntI < ntPelan.length; ntI++)
+            ntMbBeda = Math.max(ntMbBeda, Math.abs(ntMb[ntI] - ntPelan[ntI]));
+        cek(ntMbBeda < 0.001,
+                "multiband tanpa kompresi rata persis beda maks " + ntMbBeda);
+        // De-esser: sibilan 6 kHz diturunkan, badan 440 Hz utuh
+        float[] ntSibilan = new float[fs * 2];
+        for (int ntI = 0; ntI < fs; ntI++) {
+            double ntV = 0.3 * Math.sin(2 * Math.PI * 440 * ntI / fs)
+                    + 0.5 * Math.sin(2 * Math.PI * 6000 * ntI / fs);
+            ntSibilan[ntI * 2] = (float) ntV;
+            ntSibilan[ntI * 2 + 1] = (float) ntV;
+        }
+        float[] ntDeEss = MesinAudio.deEsser(ntSibilan, fs);
+        double ntRasioSib = MesinAudio.energiFrek(ntDeEss, fs, 6000)
+                / MesinAudio.energiFrek(ntSibilan, fs, 6000);
+        double ntRasioBadan = MesinAudio.energiFrek(ntDeEss, fs, 440)
+                / MesinAudio.energiFrek(ntSibilan, fs, 440);
+        cek(ntRasioSib < 0.85 && ntRasioBadan > 0.7,
+                "de-esser sibilan turun ke " + ntRasioSib
+                        + " badan terjaga " + ntRasioBadan);
+        // Mastering tanpa tanh: langit-langit tidak pernah terlampaui
+        float[] ntMast = MesinAudio.mastering(nt440, -6, -1);
+        cek(MesinAudio.puncak(ntMast) <= Math.pow(10, -1 / 20.0) + 1e-6,
+                "mastering langit -1 dB persis puncak "
+                        + MesinAudio.puncak(ntMast));
         System.out.println("SEMUA UJI MESIN LULUS: " + lulus);
     }
 }

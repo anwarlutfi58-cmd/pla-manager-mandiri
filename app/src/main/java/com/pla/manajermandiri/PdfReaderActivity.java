@@ -2,7 +2,7 @@ package com.pla.manajermandiri;
 
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.content.ContentValues;
+import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
 import android.database.Cursor;
@@ -10,17 +10,19 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Matrix;
+import android.graphics.Typeface;
 import android.graphics.pdf.PdfRenderer;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
-import android.provider.MediaStore;
 import android.provider.OpenableColumns;
-import android.speech.tts.TextToSpeech;
 import android.text.InputType;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -33,19 +35,20 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
 /**
- * PLA PDF — pembaca PDF bawaan, persis pla-Manager lama, tetapi nol
- * pustaka: halaman digambar android.graphics.pdf.PdfRenderer bawaan
- * Android, teks diambil MesinBerkas.ekstrakTeksPdf buatan sendiri.
+ * PLA PDF — pembaca PDF bawaan, persis pla-Manager lama, nol pustaka:
+ * halaman digambar PdfRenderer bawaan Android, teks diambil mesin
+ * sendiri (MesinBerkas) dan dibuka di PLA Teks.
  *
- * Batasan jujur: PdfRenderer tidak mendukung PDF berkatasandi. PDF
- * terkunci menampilkan dialog "PDF Terkunci Kata Sandi" seperti lama,
- * tetapi kata sandi yang dimasukkan tidak bisa dipakai di pembaca
- * bawaan ini — pengguna ditawari membuka lewat aplikasi lain.
+ * PDF terkunci kata sandi BENAR-BENAR dibuka di sini: deteksi dari
+ * /Encrypt di trailer sungguhan, kata sandi dipakai mendekripsi
+ * (RC4/AES Standard Security di MesinBerkas), hasil dekripsi ditulis
+ * ke cache lalu digambar. Kata sandi kosong dicoba dulu diam-diam
+ * (PDF berenkripsi tanpa kata sandi pengguna terbuka langsung,
+ * persis lama). Batal pada dialog kata sandi menutup layar.
  */
 public class PdfReaderActivity extends Activity {
     private TextView tvJudul, tvInfo, tvStatus;
@@ -53,80 +56,120 @@ public class PdfReaderActivity extends Activity {
     private Button btnSebelumnya, btnBerikutnya;
 
     private File berkas;
-    private String namaBerkas = "PLA PDF";
+    private String namaBerkas = "dokumen.pdf";
     private PdfRenderer renderer;
     private ParcelFileDescriptor deskriptor;
     private int jumlahHalaman = 0;
     private int halamanKini = 0;
     private float perbesaran = 1.0f;
     private int putaran = 0;
-    private boolean terkunci = false;
+    private boolean kataSandiDitanyakan = false;
     private boolean hancur = false;
+    /** Byte PDF yang sudah terbuka (hasil dekripsi bila terkunci). */
+    private byte[] byteTerbuka;
 
     private final Object kunciRender = new Object();
     private volatile int tokenRender = 0;
     private Bitmap bitmapTampil;
 
-    private TextToSpeech tts;
-    private boolean ttsSiap = false;
-    private String teksMenungguBacakan;
-
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         LinearLayout isi = new LinearLayout(this);
+        isi.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(12);
+        isi.setPadding(pad, pad, pad, pad);
 
-        tvJudul = Ui.judul(this, isi, "PLA PDF");
-        tvInfo = Ui.teks(this, isi, "");
-        tvStatus = Ui.teks(this, isi, "");
+        tvJudul = new TextView(this);
+        tvJudul.setText("PLA PDF");
+        tvJudul.setTextSize(18);
+        tvJudul.setTypeface(Typeface.DEFAULT_BOLD);
+        isi.addView(tvJudul);
+
+        tvInfo = new TextView(this);
+        tvInfo.setText("");
+        tvInfo.setTextSize(15);
+        isi.addView(tvInfo);
+
+        tvStatus = new TextView(this);
+        tvStatus.setText("");
+        tvStatus.setTextSize(13);
+        isi.addView(tvStatus);
 
         ivHalaman = new ImageView(this);
         ivHalaman.setContentDescription("Halaman PDF");
         ivHalaman.setAdjustViewBounds(true);
-        isi.addView(ivHalaman);
+        HorizontalScrollView gulirMendatar = new HorizontalScrollView(this);
+        gulirMendatar.addView(ivHalaman);
+        ScrollView gulir = new ScrollView(this);
+        gulir.addView(gulirMendatar);
+        isi.addView(gulir, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        btnSebelumnya = Ui.tombol(this, isi, "Sebelumnya",
+        LinearLayout baris1 = barisTombol(isi);
+        btnSebelumnya = tombolBaris(baris1, "Sebelumnya", "Halaman sebelumnya",
                 v -> keHalaman(halamanKini - 1));
-        btnSebelumnya.setContentDescription("Halaman sebelumnya");
-        btnBerikutnya = Ui.tombol(this, isi, "Berikutnya",
+        btnBerikutnya = tombolBaris(baris1, "Berikutnya", "Halaman berikutnya",
                 v -> keHalaman(halamanKini + 1));
-        btnBerikutnya.setContentDescription("Halaman berikutnya");
-        Button btnPerbesar = Ui.tombol(this, isi, "Perbesar", v -> {
+
+        LinearLayout baris2 = barisTombol(isi);
+        tombolBaris(baris2, "Perbesar", "Perbesar tampilan halaman", v -> {
             perbesaran = Math.min(3.5f, perbesaran * 1.5f);
             umumkan("Perbesaran " + formatPerbesaran() + " kali");
             gambarHalaman();
         });
-        btnPerbesar.setContentDescription("Perbesar tampilan halaman");
-        Button btnPerkecil = Ui.tombol(this, isi, "Perkecil", v -> {
+        tombolBaris(baris2, "Perkecil", "Perkecil tampilan halaman", v -> {
             perbesaran = Math.max(0.7f, perbesaran / 1.5f);
             umumkan("Perbesaran " + formatPerbesaran() + " kali");
             gambarHalaman();
         });
-        btnPerkecil.setContentDescription("Perkecil tampilan halaman");
-        Button btnPutar = Ui.tombol(this, isi, "Putar", v -> {
+        tombolBaris(baris2, "Putar", "Putar halaman 90 derajat", v -> {
             putaran = (putaran + 90) % 360;
             umumkan("Halaman diputar, arah sekarang " + putaran + " derajat");
             gambarHalaman();
         });
-        btnPutar.setContentDescription("Putar halaman 90 derajat");
-        Button btnLompat = Ui.tombol(this, isi, "Lompat", v -> dialogLompat());
-        btnLompat.setContentDescription("Lompat ke halaman tertentu");
-        Button btnBacaHalaman = Ui.tombol(this, isi, "Baca teks halaman ini di PLA Teks",
-                v -> bacaTeks(true));
-        btnBacaHalaman.setContentDescription("Baca teks halaman ini");
-        Button btnBacaSemua = Ui.tombol(this, isi, "Baca teks seluruh dokumen di PLA Teks",
-                v -> bacaTeks(false));
-        btnBacaSemua.setContentDescription("Baca teks seluruh dokumen");
-        Button btnBagikan = Ui.tombol(this, isi, "Bagikan", v -> bagikan());
-        btnBagikan.setContentDescription("Bagikan berkas PDF ini");
-        Button btnLain = Ui.tombol(this, isi, "Buka di Aplikasi Lain",
-                v -> bukaDiAplikasiLain());
-        btnLain.setContentDescription("Buka PDF ini dengan aplikasi lain");
-        Button btnKembali = Ui.tombol(this, isi, "Kembali", v -> finish());
-        btnKembali.setContentDescription("Kembali, tutup pembaca PDF");
+        tombolBaris(baris2, "Lompat", "Lompat ke halaman tertentu",
+                v -> dialogLompat());
 
-        setContentView(Ui.layar(this, isi));
-        siapkanTts();
+        LinearLayout baris3 = barisTombol(isi);
+        tombolBaris(baris3, "Baca Teks Halaman Ini",
+                "Baca teks halaman ini di PLA Teks", v -> bacaTeks(true));
+        tombolBaris(baris3, "Baca Semua Teks",
+                "Baca teks seluruh dokumen di PLA Teks", v -> bacaTeks(false));
+
+        LinearLayout baris4 = barisTombol(isi);
+        tombolBaris(baris4, "Bagikan", "Bagikan berkas PDF ini", v -> bagikan());
+        tombolBaris(baris4, "Buka di Aplikasi Lain",
+                "Buka PDF ini dengan aplikasi lain", v -> bukaDiAplikasiLain());
+        tombolBaris(baris4, "Kembali", "Kembali, tutup pembaca PDF",
+                v -> finish());
+
+        setContentView(isi);
         tentukanSumber();
+    }
+
+    private int dp(int nilai) {
+        return Math.round(nilai * getResources().getDisplayMetrics().density);
+    }
+
+    private LinearLayout barisTombol(LinearLayout induk) {
+        LinearLayout baris = new LinearLayout(this);
+        baris.setOrientation(LinearLayout.HORIZONTAL);
+        induk.addView(baris, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        return baris;
+    }
+
+    private Button tombolBaris(LinearLayout baris, String label, String deskripsi,
+                               View.OnClickListener klik) {
+        Button tombol = new Button(this);
+        tombol.setText(label);
+        tombol.setContentDescription(deskripsi);
+        WarnaAksen.terapkan(this, tombol);
+        tombol.setOnClickListener(klik);
+        baris.addView(tombol, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        return tombol;
     }
 
     protected void onDestroy() {
@@ -139,11 +182,10 @@ public class PdfReaderActivity extends Activity {
             deskriptor = null;
         }
         if (bitmapTampil != null) { bitmapTampil.recycle(); bitmapTampil = null; }
-        if (tts != null) { try { tts.stop(); tts.shutdown(); } catch (Exception ignored) {} }
         super.onDestroy();
     }
 
-    // ===== Sumber berkas: extra "path" atau intent.data dari aplikasi lain =====
+    // ===== Sumber berkas: extra "path"/"file_path" atau intent.data =====
     private void tentukanSumber() {
         String path = getIntent().getStringExtra("path");
         if (path == null) path = getIntent().getStringExtra("file_path");
@@ -151,8 +193,7 @@ public class PdfReaderActivity extends Activity {
             berkas = new File(path);
             namaBerkas = berkas.getName();
             tvJudul.setText(namaBerkas);
-            tvJudul.setContentDescription(namaBerkas);
-            bukaPdf();
+            muat("");
             return;
         }
         Uri uri = getIntent().getData();
@@ -174,14 +215,12 @@ public class PdfReaderActivity extends Activity {
                     berkas = salinan;
                     namaBerkas = salinan.getName().replaceFirst("^pla_pdf_", "");
                     tvJudul.setText(namaBerkas);
-                    tvJudul.setContentDescription(namaBerkas);
-                    bukaPdf();
+                    muat("");
                 });
             }).start();
             return;
         }
-        status("Tidak ada berkas PDF yang diberikan untuk dibuka.");
-        perbaruiInfo(false);
+        gagalDanTutup("Tidak ada berkas PDF yang diberikan untuk dibuka.");
     }
 
     private File salinUriKeCache(Uri uri) {
@@ -211,16 +250,58 @@ public class PdfReaderActivity extends Activity {
         return null;
     }
 
-    // ===== Buka dokumen =====
-    private void bukaPdf() {
+    // ===== Buka dokumen (dengan jalur kata sandi sungguhan) =====
+    private void muat(String kataSandi) {
         if (berkas == null) return;
         status("Membuka " + namaBerkas + "...");
+        new Thread(() -> {
+            byte[] terbuka = null;
+            boolean terkunci = false;
+            String galat = null;
+            try {
+                byte[] mentah = Files.readAllBytes(berkas.toPath());
+                terkunci = MesinBerkas.pdfTerkunci(mentah);
+                terbuka = terkunci
+                        ? MesinBerkas.dekripsiPdf(mentah, kataSandi) : mentah;
+            } catch (MesinBerkas.SandiSalahException e) {
+                galat = "sandi";
+            } catch (Throwable t) {
+                galat = "gagal";
+            }
+            final byte[] terbukaAkhir = terbuka;
+            final boolean terkunciAkhir = terkunci;
+            final String galatAkhir = galat;
+            runOnUiThread(() -> {
+                if (hancur) return;
+                if ("sandi".equals(galatAkhir)) {
+                    status("");
+                    dialogKataSandi(kataSandiDitanyakan
+                            ? "Kata sandi salah — PDF ini belum bisa dibuka. Coba lagi, atau batalkan."
+                            : null);
+                } else if (terbukaAkhir == null) {
+                    gagalDanTutup("PDF tidak bisa dibuka — berkasnya mungkin rusak atau bukan PDF yang sah.");
+                } else {
+                    byteTerbuka = terbukaAkhir;
+                    bukaRenderer(terbukaAkhir, terkunciAkhir);
+                }
+            });
+        }).start();
+    }
+
+    private void bukaRenderer(byte[] terbuka, boolean hasilDekripsi) {
         new Thread(() -> {
             PdfRenderer hasil = null;
             ParcelFileDescriptor pfd = null;
             String galat = null;
             try {
-                pfd = ParcelFileDescriptor.open(berkas,
+                File untukRenderer = berkas;
+                if (hasilDekripsi && terbuka != null) {
+                    // Hasil dekripsi: gambar dari salinan cache terbuka.
+                    untukRenderer = new File(getCacheDir(),
+                            "pla_pdf_terbuka_" + berkas.getName());
+                    Files.write(untukRenderer.toPath(), terbuka);
+                }
+                pfd = ParcelFileDescriptor.open(untukRenderer,
                         ParcelFileDescriptor.MODE_READ_ONLY);
                 hasil = new PdfRenderer(pfd);
                 if (hasil.getPageCount() <= 0) {
@@ -238,9 +319,6 @@ public class PdfReaderActivity extends Activity {
             final PdfRenderer rendererBaru = hasil;
             final ParcelFileDescriptor pfdBaru = pfd;
             final String galatAkhir = galat;
-            // PdfRenderer gagal membuka PDF berkatasandi; periksa penanda
-            // /Encrypt supaya pesannya jujur, bukan "berkas rusak".
-            final boolean adaSandi = galatAkhir != null && berkasTerkunci(berkas);
             runOnUiThread(() -> {
                 if (hancur) {
                     try { if (rendererBaru != null) rendererBaru.close(); } catch (Exception ignored) {}
@@ -258,11 +336,6 @@ public class PdfReaderActivity extends Activity {
                     gambarHalaman();
                 } else if ("kosong".equals(galatAkhir)) {
                     gagalDanTutup("PDF ini tidak mempunyai halaman.");
-                } else if (adaSandi) {
-                    terkunci = true;
-                    status("PDF ini terkunci kata sandi.");
-                    perbaruiInfo(false);
-                    dialogTerkunci();
                 } else {
                     gagalDanTutup("PDF tidak bisa dibuka — berkasnya mungkin rusak atau bukan PDF yang sah.");
                 }
@@ -270,56 +343,24 @@ public class PdfReaderActivity extends Activity {
         }).start();
     }
 
-    /** Cari penanda /Encrypt di berkas tanpa memuat seluruhnya ke memori. */
-    private static boolean berkasTerkunci(File f) {
-        byte[] penanda = "/Encrypt".getBytes(StandardCharsets.US_ASCII);
-        try (InputStream masuk = Files.newInputStream(f.toPath())) {
-            byte[] buf = new byte[65536];
-            int cocok = 0;
-            int n;
-            while ((n = masuk.read(buf)) > 0) {
-                for (int i = 0; i < n; i++) {
-                    if (buf[i] == penanda[cocok]) {
-                        cocok++;
-                        if (cocok == penanda.length) return true;
-                    } else {
-                        cocok = buf[i] == penanda[0] ? 1 : 0;
-                    }
-                }
-            }
-        } catch (Exception ignored) {}
-        return false;
-    }
-
-    private void dialogTerkunci() {
+    private void dialogKataSandi(String pesanGalat) {
+        kataSandiDitanyakan = true;
         EditText kolom = new EditText(this);
         kolom.setHint("Kata sandi PDF");
         kolom.setContentDescription("Kata sandi untuk membuka PDF ini");
         kolom.setInputType(InputType.TYPE_CLASS_TEXT
                 | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         kolom.setSingleLine(true);
-        new AlertDialog.Builder(this)
+        AlertDialog.Builder pembangun = new AlertDialog.Builder(this)
                 .setTitle("PDF Terkunci Kata Sandi")
-                .setMessage("PDF ini terkunci kata sandi. Pembaca bawaan PLA PDF"
-                        + " belum bisa membuka PDF berkatasandi, jadi kata sandi"
-                        + " yang dimasukkan di sini tidak bisa dipakai untuk"
-                        + " membukanya. PDF ini bisa dibuka lewat aplikasi lain.")
                 .setView(kolom)
-                .setPositiveButton("Buka", (d, w) -> dialogTawarkanAplikasiLain())
-                .setNegativeButton("Batal", null)
-                .show();
-    }
-
-    private void dialogTawarkanAplikasiLain() {
-        new AlertDialog.Builder(this)
-                .setTitle("PDF Terkunci Kata Sandi")
-                .setMessage("Kata sandi tidak bisa dipakai di pembaca bawaan"
-                        + " PLA PDF. Buka PDF ini di aplikasi lain untuk"
-                        + " memasukkan kata sandinya di sana?")
-                .setPositiveButton("Buka di Aplikasi Lain",
-                        (d, w) -> bukaDiAplikasiLain())
-                .setNegativeButton("Tutup", null)
-                .show();
+                .setPositiveButton("Buka",
+                        (d, w) -> muat(kolom.getText().toString()))
+                .setNegativeButton("Batal", (d, w) -> {
+                    if (renderer == null) finish();
+                });
+        if (pesanGalat != null) pembangun.setMessage(pesanGalat);
+        pembangun.show();
     }
 
     // ===== Navigasi & gambar halaman =====
@@ -359,13 +400,14 @@ public class PdfReaderActivity extends Activity {
         String label = jumlahHalaman > 0
                 ? "Halaman " + (halamanKini + 1) + " dari " + jumlahHalaman : "";
         tvInfo.setText(label);
+        ivHalaman.setContentDescription(label.isEmpty() ? "Halaman PDF" : label);
         btnSebelumnya.setEnabled(halamanKini > 0);
         btnBerikutnya.setEnabled(halamanKini < jumlahHalaman - 1);
         if (umumkan && !label.isEmpty()) umumkan(label);
     }
 
     private void gambarHalaman() {
-        if (renderer == null || jumlahHalaman <= 0) { perbaruiInfo(false); return; }
+        if (renderer == null || jumlahHalaman <= 0) return;
         final int token = ++tokenRender;
         final int indeks = halamanKini;
         final float zoom = perbesaran;
@@ -397,29 +439,27 @@ public class PdfReaderActivity extends Activity {
         }).start();
     }
 
-    /** Gambar satu halaman selebar layar kali perbesaran; kegagalan
-     * (termasuk kehabisan memori) diturunkan ketajamannya sekali. */
+    /** Gambar satu halaman selebar layar kali perbesaran (batas lama:
+     * tinggi bitmap maks 4200, ketajaman diturunkan bila kehabisan memori). */
     private Bitmap gambarSatuHalaman(int indeks, float zoom, int rotasi) {
         PdfRenderer.Page halaman = null;
         try {
             halaman = renderer.openPage(indeks);
             int lebarLayar = Math.max(320,
                     getResources().getDisplayMetrics().widthPixels);
-            int lebar = Math.round(lebarLayar * zoom);
-            int tinggi = Math.round(lebar * (float) halaman.getHeight()
-                    / Math.max(1, halaman.getWidth()));
-            if (tinggi > 4200) {
-                lebar = Math.round(lebar * 4200f / tinggi);
-                tinggi = 4200;
-            }
-            lebar = Math.max(64, Math.min(3000, lebar));
-            tinggi = Math.max(64, Math.min(4200, tinggi));
+            // dpi lama: lebarLayar*zoom / (lebarHalamanPt/72), dibatasi 36..300.
+            double dpi = (lebarLayar * zoom) / (halaman.getWidth() / 72.0);
+            double tinggiPx = halaman.getHeight() / 72.0 * dpi;
+            if (tinggiPx > 4200) dpi *= 4200 / tinggiPx;
+            dpi = Math.max(36, Math.min(300, dpi));
+            int lebar = Math.max(64, (int) Math.round(halaman.getWidth() / 72.0 * dpi));
+            int tinggi = Math.max(64, (int) Math.round(halaman.getHeight() / 72.0 * dpi));
             Bitmap bmp;
             try {
                 bmp = Bitmap.createBitmap(lebar, tinggi, Bitmap.Config.ARGB_8888);
             } catch (OutOfMemoryError oom) {
-                bmp = Bitmap.createBitmap(Math.max(64, lebar / 2),
-                        Math.max(64, tinggi / 2), Bitmap.Config.ARGB_8888);
+                bmp = Bitmap.createBitmap(Math.max(64, (int) (lebar * 0.55f)),
+                        Math.max(64, (int) (tinggi * 0.55f)), Bitmap.Config.ARGB_8888);
             }
             new Canvas(bmp).drawColor(Color.WHITE);
             halaman.render(bmp, null, null,
@@ -440,47 +480,46 @@ public class PdfReaderActivity extends Activity {
         }
     }
 
-    // ===== Baca teks: tampilkan dan bacakan =====
+    // ===== Baca teks: ekstrak per halaman, buka di PLA Teks =====
     private void bacaTeks(boolean halamanIniSaja) {
-        if (berkas == null || !berkas.isFile()) {
-            toast("Tidak ada berkas PDF yang dibuka.");
-            return;
-        }
-        if (terkunci) {
-            dialogTawarkanAplikasiLain();
-            return;
-        }
+        if (renderer == null || byteTerbuka == null) return;
         final int indeks = halamanKini;
         status(halamanIniSaja
                 ? "Mengambil teks halaman " + (indeks + 1) + "..."
                 : "Mengambil teks seluruh dokumen...");
         new Thread(() -> {
             String teks = null;
-            boolean terpisahPerHalaman = true;
+            boolean gagal = false;
             try {
-                byte[] pdf = Files.readAllBytes(berkas.toPath());
-                if (halamanIniSaja) {
-                    List<String> perStream = teksPerStream(pdf);
-                    if (perStream.size() == jumlahHalaman && jumlahHalaman > 0) {
-                        teks = perStream.get(indeks);
+                synchronized (kunciRender) {
+                    List<String> perHalaman =
+                            MesinBerkas.ekstrakTeksPdfPerHalaman(byteTerbuka);
+                    if (halamanIniSaja) {
+                        teks = indeks < perHalaman.size()
+                                ? perHalaman.get(indeks) : "";
                     } else {
-                        // Isi per halaman tidak bisa dipisahkan dengan pasti
-                        // dari PDF ini; tampilkan seluruh teks, jangan menebak.
-                        terpisahPerHalaman = false;
-                        teks = MesinBerkas.ekstrakTeksPdf(pdf);
+                        StringBuilder sb = new StringBuilder();
+                        for (String halaman : perHalaman) {
+                            if (halaman.isEmpty()) continue;
+                            if (sb.length() > 0) sb.append('\n');
+                            sb.append(halaman);
+                        }
+                        teks = sb.toString();
                     }
-                } else {
-                    teks = MesinBerkas.ekstrakTeksPdf(pdf);
                 }
             } catch (Throwable t) {
-                teks = null;
+                gagal = true;
             }
-            final String hasil = teks == null ? "" : teks.trim();
-            final boolean terpisah = terpisahPerHalaman;
+            final String hasil = teks == null ? "" : teks;
+            final boolean gagalAkhir = gagal;
             runOnUiThread(() -> {
                 if (hancur) return;
                 status("");
-                if (hasil.isEmpty()) {
+                if (gagalAkhir) {
+                    toast("Teks PDF ini tidak bisa diambil.");
+                    return;
+                }
+                if (hasil.trim().isEmpty()) {
                     new AlertDialog.Builder(this)
                             .setTitle("Tidak Ada Teks")
                             .setMessage(halamanIniSaja
@@ -490,219 +529,75 @@ public class PdfReaderActivity extends Activity {
                             .show();
                     return;
                 }
-                String judul = halamanIniSaja && terpisah
-                        ? "Teks Halaman " + (indeks + 1)
-                        : "Teks Seluruh Dokumen";
-                String tampil = hasil;
-                if (halamanIniSaja && !terpisah)
-                    tampil = "Teks per halaman tidak bisa dipisahkan dari PDF"
-                            + " ini, yang ditampilkan teks seluruh dokumen.\n\n"
-                            + hasil;
-                tampilkanDanBacakan(judul, tampil, hasil);
+                try {
+                    String dasar = namaBerkas;
+                    if (dasar.endsWith(".pdf")) dasar = dasar.substring(0, dasar.length() - 4);
+                    else if (dasar.endsWith(".PDF")) dasar = dasar.substring(0, dasar.length() - 4);
+                    if (dasar.isEmpty()) dasar = "dokumen";
+                    String akhiran = halamanIniSaja
+                            ? "_halaman_" + (indeks + 1) : "_teks";
+                    File berkasKerja = new File(getCacheDir(),
+                            "pla_pdf_" + dasar + akhiran + ".txt");
+                    Files.write(berkasKerja.toPath(),
+                            hasil.getBytes(StandardCharsets.UTF_8));
+                    umumkan("Teks dibuka di PLA Teks.");
+                    Intent i = new Intent(this, TeksActivity.class);
+                    i.putExtra("path", berkasKerja.getAbsolutePath());
+                    startActivity(i);
+                } catch (Throwable t) {
+                    toast("Teks tidak bisa dibuka di PLA Teks.");
+                }
             });
         }).start();
     }
+
+    // ===== Bagikan / buka di aplikasi lain (provider persis lama) =====
 
     /**
-     * Teks tiap stream isi PDF, memakai MesinBerkas.ekstrakTeksPdf per
-     * potongan stream. Pada PDF buatan MesinPdf (dan umumnya PDF teks)
-     * satu stream isi = satu halaman, urut halaman.
+     * Uri FileProvider buatan sendiri: authority ${applicationId}.provider
+     * dengan akar root_semua (root-path ".", persis file_paths lama yang
+     * ditambah kelompok lain), jadi jalurnya adalah jalur mutlak berkas.
      */
-    private static List<String> teksPerStream(byte[] pdf) {
-        List<String> hasil = new ArrayList<>();
-        String mentah = new String(pdf, StandardCharsets.ISO_8859_1);
-        int idx = 0;
-        while (true) {
-            int s = mentah.indexOf("stream", idx);
-            if (s < 0) break;
-            // Lewati kata "endstream" yang ikut tertangkap pencarian.
-            if (s >= 3 && mentah.regionMatches(s - 3, "end", 0, 3)) {
-                idx = s + 6;
-                continue;
-            }
-            int e = mentah.indexOf("endstream", s);
-            if (e < 0) break;
-            byte[] potongan = new byte[e + 9 - s];
-            System.arraycopy(pdf, s, potongan, 0, potongan.length);
-            String teks = MesinBerkas.ekstrakTeksPdf(potongan).trim();
-            if (!teks.isEmpty()) hasil.add(teks);
-            idx = e + 9;
-        }
-        return hasil;
+    static Uri uriPenyedia(Context konteks, File berkas) {
+        // Penyedia ${applicationId}.provider (Ui.PenyediaBerkas)
+        // membaca jalur mutlak langsung dari Uri.
+        return Ui.uriBerkas(konteks, berkas);
     }
 
-    private void tampilkanDanBacakan(String judul, String tampil, String dibacakan) {
-        TextView tv = new TextView(this);
-        tv.setText(tampil);
-        tv.setTextSize(16);
-        tv.setTextIsSelectable(true);
-        tv.setContentDescription(judul);
-        tv.setPadding(48, 32, 48, 32);
-        ScrollView gulir = new ScrollView(this);
-        gulir.addView(tv);
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle(judul)
-                .setView(gulir)
-                .setPositiveButton("Tutup", (d, w) -> berhentiMembaca())
-                .setNeutralButton("Bacakan", null)
-                .setNegativeButton("Berhenti", null)
-                .setOnCancelListener(d -> berhentiMembaca())
-                .create();
-        dialog.show();
-        // Bacakan/ Berhenti tidak menutup dialog.
-        dialog.getButton(AlertDialog.BUTTON_NEUTRAL)
-                .setOnClickListener(v -> bacakan(dibacakan));
-        dialog.getButton(AlertDialog.BUTTON_NEGATIVE)
-                .setOnClickListener(v -> berhentiMembaca());
-        bacakan(dibacakan);
-    }
-
-    private void siapkanTts() {
+    /** Bagikan berkas persis ShareHelper lama. */
+    static void bagikanBerkas(Activity aktivitas, File berkas, String mime) {
         try {
-            tts = new TextToSpeech(this, status -> {
-                if (status == TextToSpeech.SUCCESS && tts != null) {
-                    int hasil = tts.setLanguage(new Locale("id", "ID"));
-                    if (hasil == TextToSpeech.LANG_MISSING_DATA
-                            || hasil == TextToSpeech.LANG_NOT_SUPPORTED)
-                        tts.setLanguage(Locale.getDefault());
-                    ttsSiap = true;
-                    if (teksMenungguBacakan != null) {
-                        String menunggu = teksMenungguBacakan;
-                        teksMenungguBacakan = null;
-                        bacakan(menunggu);
-                    }
-                }
-            });
-        } catch (Exception ignored) {
-            tts = null;
-        }
-    }
-
-    private void bacakan(String teks) {
-        if (teks == null || teks.trim().isEmpty()) return;
-        if (tts == null) {
-            toast("Pembaca suara tidak tersedia di HP ini, teks tetap ditampilkan.");
-            return;
-        }
-        if (!ttsSiap) {
-            teksMenungguBacakan = teks;
-            return;
-        }
-        try {
-            tts.stop();
-            // TTS membatasi panjang satu ucapan; kirim per potongan.
-            int maks = Math.max(500, TextToSpeech.getMaxSpeechInputLength() - 100);
-            int awal = 0;
-            int nomor = 0;
-            while (awal < teks.length()) {
-                int akhir = Math.min(teks.length(), awal + maks);
-                if (akhir < teks.length()) {
-                    int potong = teks.lastIndexOf('\n', akhir);
-                    if (potong <= awal) potong = teks.lastIndexOf(' ', akhir);
-                    if (potong > awal) akhir = potong;
-                }
-                String potongan = teks.substring(awal, akhir).trim();
-                if (!potongan.isEmpty())
-                    tts.speak(potongan,
-                            nomor == 0 ? TextToSpeech.QUEUE_FLUSH
-                                    : TextToSpeech.QUEUE_ADD,
-                            null, "pla_pdf_" + nomor);
-                nomor++;
-                awal = akhir;
-            }
+            Uri uri = uriPenyedia(aktivitas, berkas);
+            Intent kirim = new Intent(Intent.ACTION_SEND);
+            kirim.setType(mime);
+            kirim.putExtra(Intent.EXTRA_STREAM, uri);
+            kirim.setClipData(ClipData.newUri(
+                    aktivitas.getContentResolver(), "File", uri));
+            kirim.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            aktivitas.startActivity(Intent.createChooser(kirim, "Bagikan File via"));
+            Ui.nadaSelesai(aktivitas);
         } catch (Exception e) {
-            toast("Teks tidak bisa dibacakan, teks tetap ditampilkan.");
+            Toast.makeText(aktivitas, "Gagal membagikan: " + e.getMessage(),
+                    Toast.LENGTH_LONG).show();
         }
     }
 
-    private void berhentiMembaca() {
-        teksMenungguBacakan = null;
-        try { if (tts != null) tts.stop(); } catch (Exception ignored) {}
-    }
-
-    // ===== Bagikan / buka di aplikasi lain =====
     private void bagikan() {
-        if (berkas == null || !berkas.isFile()) {
-            toast("Tidak ada berkas PDF yang dibuka.");
-            return;
-        }
-        new Thread(() -> {
-            Uri uri = uriKonten(this, berkas);
-            runOnUiThread(() -> {
-                if (hancur) return;
-                try {
-                    Intent kirim = new Intent(Intent.ACTION_SEND);
-                    kirim.setType("application/pdf");
-                    kirim.putExtra(Intent.EXTRA_STREAM, uri);
-                    kirim.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    startActivity(Intent.createChooser(kirim, "Bagikan"));
-                } catch (Exception e) {
-                    toast("Tidak ada aplikasi untuk membagikan PDF ini.");
-                }
-            });
-        }).start();
+        if (berkas != null) bagikanBerkas(this, berkas, "application/pdf");
     }
 
     private void bukaDiAplikasiLain() {
-        if (berkas == null || !berkas.isFile()) {
-            toast("Tidak ada berkas PDF yang dibuka.");
-            return;
-        }
-        new Thread(() -> {
-            Uri uri = uriKonten(this, berkas);
-            runOnUiThread(() -> {
-                if (hancur) return;
-                try {
-                    Intent buka = new Intent(Intent.ACTION_VIEW);
-                    buka.setDataAndType(uri, "application/pdf");
-                    buka.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    startActivity(Intent.createChooser(buka, "Buka PDF dengan"));
-                } catch (Exception e) {
-                    toast("Tidak ada aplikasi lain untuk membuka PDF ini.");
-                }
-            });
-        }).start();
-    }
-
-    /**
-     * Uri content:// untuk berkas lokal tanpa FileProvider/pustaka:
-     * cari dulu di MediaStore, bila belum terdaftar salin ke folder
-     * Download lewat MediaStore (Android 10+). Terakhir Uri berkas.
-     */
-    static Uri uriKonten(Context konteks, File berkas) {
+        if (berkas == null) return;
         try {
-            Uri koleksi = MediaStore.Files.getContentUri("external");
-            try (Cursor c = konteks.getContentResolver().query(koleksi,
-                    new String[]{MediaStore.MediaColumns._ID},
-                    MediaStore.MediaColumns.DATA + "=?",
-                    new String[]{berkas.getAbsolutePath()}, null)) {
-                if (c != null && c.moveToFirst())
-                    return Uri.withAppendedPath(koleksi, String.valueOf(c.getLong(0)));
-            }
-        } catch (Exception ignored) {}
-        if (Build.VERSION.SDK_INT >= 29) {
-            try {
-                ContentValues nilai = new ContentValues();
-                nilai.put(MediaStore.MediaColumns.DISPLAY_NAME, berkas.getName());
-                nilai.put(MediaStore.MediaColumns.MIME_TYPE, "application/pdf");
-                nilai.put(MediaStore.MediaColumns.RELATIVE_PATH, "Download");
-                Uri uri = konteks.getContentResolver().insert(
-                        MediaStore.Downloads.EXTERNAL_CONTENT_URI, nilai);
-                if (uri != null) {
-                    try (InputStream masuk = Files.newInputStream(berkas.toPath());
-                         OutputStream keluar = konteks.getContentResolver()
-                                 .openOutputStream(uri)) {
-                        if (keluar != null) {
-                            byte[] buf = new byte[8192];
-                            int n;
-                            while ((n = masuk.read(buf)) > 0) keluar.write(buf, 0, n);
-                            return uri;
-                        }
-                    }
-                }
-            } catch (Exception ignored) {}
+            Uri uri = uriPenyedia(this, berkas);
+            Intent buka = new Intent(Intent.ACTION_VIEW);
+            buka.setDataAndType(uri, "application/pdf");
+            buka.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(buka, "Buka PDF dengan"));
+        } catch (Exception e) {
+            toast("Tidak ada aplikasi lain untuk membuka PDF ini.");
         }
-        return Uri.fromFile(berkas);
     }
 
     // ===== Utilitas =====

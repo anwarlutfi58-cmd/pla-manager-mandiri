@@ -94,4 +94,22 @@ public final class Penyimpanan {
         } catch (Exception ignored) {}
         return null;
     }
+
+    /**
+     * Akar kartu SD cara lama (getExternalFilesDirs entri kedua,
+     * dipotong di "/Android") — dipakai membuka Kartu SD dari
+     * Beranda, nama akar penjelajah, dan tujuan Salin/Pindah,
+     * persis pla-Manager lama. Cadangan: volume removable.
+     */
+    public static File akarSdLama(Context c) {
+        try {
+            File[] dirs = c.getExternalFilesDirs(null);
+            String[] paths = new String[dirs.length];
+            for (int i = 0; i < dirs.length; i++)
+                paths[i] = dirs[i] != null ? dirs[i].getAbsolutePath() : null;
+            String akar = MesinPenyimpanan.akarSdDariFolderEksternal(paths);
+            if (akar != null) return new File(akar);
+        } catch (Exception ignored) {}
+        return akarSd(c);
+    }
 }

@@ -48,6 +48,19 @@ public final class MesinFlac {
      * (diterima sampai batas format 655350).
      */
     public static byte[] enkodeFlac(float[] pcmStereo, int fs, int bit) {
+        return enkodeFlac(pcmStereo, fs, bit, 12);
+    }
+
+    /**
+     * Enkode FLAC dengan tingkat kompresi 0-12 persis
+     * -compression_level lama (Mutu Keluaran persen x 12 / 100).
+     * Tingkat rendah = usaha kecil (orde prediktor dan partisi
+     * residual dibatasi, berkas lebih besar, lebih cepat); tingkat
+     * tinggi = pencarian penuh. Lossless di semua tingkat.
+     */
+    public static byte[] enkodeFlac(float[] pcmStereo, int fs, int bit,
+                                    int tingkat) {
+        int tingkatJepit = Math.max(0, Math.min(12, tingkat));
         if (bit != 16 && bit != 24)
             throw new IllegalArgumentException("FLAC hanya bit 16 atau 24, bukan " + bit);
         if (fs <= 0 || fs > 655350)
@@ -82,7 +95,8 @@ public final class MesinFlac {
         int minFrame = Integer.MAX_VALUE, maxFrame = 0;
         for (int awal = 0; awal < totalFrame; awal += blokTarget) {
             int n = Math.min(blokTarget, totalFrame - awal);
-            byte[] f = enkodeFrameFlac(kiri, kanan, awal, n, fs, bit);
+            byte[] f = enkodeFrameFlac(kiri, kanan, awal, n, fs, bit,
+                    tingkatJepit);
             frameFrame.add(f);
             minBlok = Math.min(minBlok, n);
             maxBlok = Math.max(maxBlok, n);
@@ -113,7 +127,8 @@ public final class MesinFlac {
         return o.toByteArray();
     }
 
-    static byte[] enkodeFrameFlac(int[] kiri, int[] kanan, int awal, int n, int fs, int bit) {
+    static byte[] enkodeFrameFlac(int[] kiri, int[] kanan, int awal, int n,
+                                  int fs, int bit, int tingkat) {
         PenulisBit w = new PenulisBit();
         w.tulis(0x3FFE, 14);      // sync
         w.tulis(0, 1);            // reserved
@@ -137,8 +152,8 @@ public final class MesinFlac {
         byte[] header = w.sampaiKini();
         w.tulis(crc8(header, header.length), 8);
 
-        tulisSubframe(w, kiri, awal, n, bit);
-        tulisSubframe(w, kanan, awal, n, bit);
+        tulisSubframe(w, kiri, awal, n, bit, tingkat);
+        tulisSubframe(w, kanan, awal, n, bit, tingkat);
 
         w.sejajarkan();
         byte[] isi = w.sampaiKini();
@@ -196,8 +211,9 @@ public final class MesinFlac {
         long totalBit;
     }
 
-    static void tulisSubframe(PenulisBit w, int[] kanal, int awal, int n, int bit) {
-        RencanaSub r = rencanakanSubframe(kanal, awal, n, bit);
+    static void tulisSubframe(PenulisBit w, int[] kanal, int awal, int n,
+                              int bit, int tingkat) {
+        RencanaSub r = rencanakanSubframe(kanal, awal, n, bit, tingkat);
         w.tulis(0, 1); // padding
         if (r.jenis == 0) {
             w.tulis(0, 6);
@@ -230,7 +246,8 @@ public final class MesinFlac {
         }
     }
 
-    static RencanaSub rencanakanSubframe(int[] kanal, int awal, int n, int bit) {
+    static RencanaSub rencanakanSubframe(int[] kanal, int awal, int n,
+                                         int bit, int tingkat) {
         RencanaSub terbaik = new RencanaSub();
         // Verbatim sebagai patokan awal.
         terbaik.jenis = 1;
@@ -244,7 +261,10 @@ public final class MesinFlac {
             return terbaik;
         }
         // Fixed predictor orde 0..4, mula-mula satu partisi.
-        int ordeMaks = Math.min(4, n - 1);
+        // Tingkat kompresi membatasi usaha: 0 = orde 0 saja,
+        // 1-3 = sampai orde 2, 4-12 = orde penuh 0..4.
+        int ordeMaks = Math.min(tingkat <= 0 ? 0 : tingkat <= 3 ? 2 : 4,
+                n - 1);
         for (int orde = 0; orde <= ordeMaks; orde++) {
             int[] u = residualZigzag(kanal, awal, n, orde);
             int[] param = new int[1];
@@ -262,7 +282,10 @@ public final class MesinFlac {
         }
         if (terbaik.jenis != 2) return terbaik;
         // Haluskan orde terpilih dengan partisi residual.
-        for (int po = 1; po <= 6; po++) {
+        // Tingkat 0-1 tanpa partisi, 2-5 sampai orde partisi 3,
+        // 6-12 penuh sampai 6.
+        int partisiMaks = tingkat <= 1 ? 0 : tingkat <= 5 ? 3 : 6;
+        for (int po = 1; po <= partisiMaks; po++) {
             if ((n & ((1 << po) - 1)) != 0) break;
             int ukuranPartisi = n >> po;
             if (ukuranPartisi <= terbaik.orde) break;

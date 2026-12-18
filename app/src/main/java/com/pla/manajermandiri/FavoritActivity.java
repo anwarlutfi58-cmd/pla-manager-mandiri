@@ -3,8 +3,12 @@ package com.pla.manajermandiri;
 import android.app.Activity;
 import android.content.Intent;
 import android.os.Bundle;
+import android.view.Gravity;
+import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -15,9 +19,10 @@ import java.util.Set;
 
 /**
  * Favorit persis pla-Manager lama: tanpa judul, tanpa teks kosong,
- * hanya daftar + Kembali. Butir: nama + jalur + Hapus; ketuk butir
- * membuka foldernya (folder favorit dibuka sendiri, berkas favorit
- * membuka folder induknya di penjelajah berkas).
+ * hanya daftar (nama + jalur + Hapus) dan Kembali menempel bawah.
+ * Terbaru dulu. Ketuk folder membuka penjelajah (folder terakhir),
+ * ketuk berkas membuka editor teks/kode — persis lama. Hapus tanpa
+ * toast dan tanpa bunyi.
  */
 public class FavoritActivity extends Activity {
     LinearLayout isi;
@@ -25,33 +30,87 @@ public class FavoritActivity extends Activity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         isi = new LinearLayout(this);
-        setContentView(Ui.layar(this, isi));
+        isi.setOrientation(LinearLayout.VERTICAL);
+        isi.setPadding(24, 24, 24, 24);
+        ScrollView gulir = new ScrollView(this);
+        gulir.addView(isi);
+        FrameLayout akar = new FrameLayout(this);
+        akar.addView(gulir, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        Button kembali = new Button(this);
+        kembali.setText("Kembali");
+        kembali.setContentDescription("Kembali");
+        WarnaAksen.terapkan(this, kembali);
+        kembali.setOnClickListener(v -> finish());
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.gravity = Gravity.BOTTOM | Gravity.END;
+        lp.setMargins(16, 16, 16, 16);
+        akar.addView(kembali, lp);
+        setContentView(akar);
         tampil();
+    }
+
+    /** Daftar favorit terbaru dulu: catatan berwaktu, lalu set lama. */
+    List<String> daftarFavorit() {
+        Set<String> catatan = Ui.prefs(this)
+                .getStringSet("favorit_waktu", new HashSet<>());
+        List<String[]> berwaktu = new ArrayList<>();
+        Set<String> sudah = new HashSet<>();
+        for (String baris : catatan) {
+            int pisah = baris.indexOf('\t');
+            if (pisah <= 0) continue;
+            String jalur = baris.substring(pisah + 1);
+            berwaktu.add(new String[]{baris.substring(0, pisah), jalur});
+            sudah.add(jalur);
+        }
+        berwaktu.sort((a, b) -> Long.compare(
+                parseLong(b[0]), parseLong(a[0])));
+        List<String> hasil = new ArrayList<>();
+        for (String[] e : berwaktu) hasil.add(e[1]);
+        List<String> lama = new ArrayList<>(Ui.prefs(this)
+                .getStringSet("favorit", new HashSet<>()));
+        lama.removeAll(sudah);
+        Collections.sort(lama, String.CASE_INSENSITIVE_ORDER);
+        hasil.addAll(lama);
+        return hasil;
+    }
+
+    static long parseLong(String s) {
+        try { return Long.parseLong(s); } catch (Exception e) { return 0; }
     }
 
     void tampil() {
         isi.removeAllViews();
-        Set<String> favorit = Ui.prefs(this)
-                .getStringSet("favorit", new HashSet<>());
-        List<String> urut = new ArrayList<>(favorit);
-        Collections.sort(urut, String.CASE_INSENSITIVE_ORDER);
-        for (String jalur : urut) {
+        for (String jalur : daftarFavorit()) {
             File f = new File(jalur);
             Button butir = Ui.tombol(this, isi, f.getName() + "\n" + jalur, v -> {
-                Intent i = new Intent(this, BerkasActivity.class);
-                i.putExtra("path", f.isDirectory() ? jalur : f.getParent());
-                startActivity(i);
+                if (f.isDirectory()) {
+                    // Persis lama: penjelajah tanpa extra (folder terakhir).
+                    startActivity(new Intent(this, BerkasActivity.class));
+                } else {
+                    Intent i = new Intent(this, TeksActivity.class);
+                    i.putExtra("path", jalur);
+                    startActivity(i);
+                }
             });
             butir.setContentDescription(f.getName() + ", " + jalur);
             Button hapus = Ui.tombol(this, isi, "Hapus", v -> {
                 Set<String> s = new HashSet<>(Ui.prefs(this)
                         .getStringSet("favorit", new HashSet<>()));
                 s.remove(jalur);
-                Ui.prefs(this).edit().putStringSet("favorit", s).apply();
+                Set<String> w = new HashSet<>(Ui.prefs(this)
+                        .getStringSet("favorit_waktu", new HashSet<>()));
+                w.removeIf(baris -> baris.endsWith("\t" + jalur));
+                Ui.prefs(this).edit()
+                        .putStringSet("favorit", s)
+                        .putStringSet("favorit_waktu", w)
+                        .apply();
                 tampil();
             });
-            hapus.setContentDescription("Hapus " + f.getName() + " dari favorit");
+            hapus.setContentDescription("Hapus");
         }
-        Ui.tombol(this, isi, "Kembali", v -> finish());
     }
 }

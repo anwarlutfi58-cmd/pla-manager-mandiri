@@ -1,97 +1,224 @@
 package com.pla.manajermandiri;
+
+import android.Manifest;
 import android.app.Activity;
-import android.media.*;
+import android.content.pm.PackageManager;
+import android.media.AudioAttributes;
+import android.media.AudioFormat;
+import android.media.AudioRecord;
+import android.media.AudioTrack;
+import android.media.MediaRecorder;
 import android.os.Bundle;
 import android.os.Environment;
-import android.widget.*;
-import com.pla.manajermandiri.mesin.*;
-import java.io.*;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import com.pla.manajermandiri.mesin.MesinAudio;
+import com.pla.manajermandiri.mesin.MesinBerkas;
+import java.io.File;
 import java.nio.file.Files;
-import java.util.*;
-/** Pengubah suara: rekam mikrofon, efek robot/tupai/berat/gema, simpan WAV. */
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * Pengubah suara: rekam mikrofon (izin runtime diminta dulu), efek
+ * Robot/Tupai/Berat/Gema/Asli bisa diputar DAN disimpan semua, nama
+ * berkas unik tidak menimpa. Nol pustaka orang lain.
+ * Menu masuk "Pengubah Suara" ada di Beranda dekat PLA Edit Audio.
+ */
 public class PengubahSuaraActivity extends Activity {
-    float[] pcm; int fs = 44100;
+    static final String[] EFEK = {"Robot", "Tupai pitch naik",
+            "Berat pitch turun", "Gema", "Asli"};
+    static final String[] EFEK_ID = {"robot", "tupai", "berat", "gema", "asli"};
+    static final int REQ_IJIN_MIK = 77;
+
+    float[] pcm;
+    int fs = 44100;
     TextView info;
     volatile boolean merekam = false;
+    String efekTerpilih = "Robot";
+
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         LinearLayout isi = new LinearLayout(this);
         Ui.judul(this, isi, "Pengubah Suara");
-        info = Ui.teks(this, isi, "Belum ada rekaman");
-        Ui.tombol(this, isi, "Mulai rekam", v -> rekam());
-        Ui.tombol(this, isi, "Berhenti rekam", v -> merekam = false);
-        String[] efek = {"Robot", "Tupai pitch naik", "Berat pitch turun", "Gema", "Asli"};
-        for (String e : efek)
+        info = Ui.teks(this, isi, "Belum ada rekaman. Ketuk Mulai rekam, "
+                + "bicara, lalu ketuk Berhenti rekam.");
+        Ui.tombol(this, isi, "Mulai rekam", v -> mulaiRekam());
+        Ui.tombol(this, isi, "Berhenti rekam", v -> berhentiRekam());
+        for (String e : EFEK)
             Ui.tombol(this, isi, "Putar efek " + e, v -> putarEfek(e));
-        Ui.tombol(this, isi, "Simpan efek Robot sebagai WAV", v -> simpan());
+        for (int i = 0; i < EFEK.length; i++) {
+            final int idx = i;
+            Ui.tombol(this, isi, "Simpan efek " + EFEK[i] + " sebagai WAV",
+                    v -> simpan(idx));
+        }
         setContentView(Ui.layar(this, isi));
     }
+
+    void mulaiRekam() {
+        if (merekam) {
+            Ui.toast(this, "Sedang merekam. Ketuk Berhenti rekam bila selesai.");
+            return;
+        }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                != PackageManager.PERMISSION_GRANTED) {
+            info.setText("Izin mikrofon belum diberikan. Izinkan pada "
+                    + "permintaan yang muncul, lalu rekaman dimulai.");
+            requestPermissions(
+                    new String[]{Manifest.permission.RECORD_AUDIO}, REQ_IJIN_MIK);
+            return;
+        }
+        rekam();
+    }
+
+    public void onRequestPermissionsResult(int req, String[] izin, int[] hasil) {
+        super.onRequestPermissionsResult(req, izin, hasil);
+        if (req != REQ_IJIN_MIK) return;
+        if (hasil.length > 0 && hasil[0] == PackageManager.PERMISSION_GRANTED) {
+            rekam();
+        } else {
+            info.setText("Izin mikrofon ditolak, jadi belum bisa merekam. "
+                    + "Ketuk Mulai rekam dan izinkan mikrofon untuk merekam.");
+            Ui.toast(this, "Izin mikrofon ditolak, rekaman tidak dimulai");
+        }
+    }
+
+    void berhentiRekam() {
+        if (!merekam) {
+            Ui.toast(this, "Belum merekam. Ketuk Mulai rekam dulu.");
+            return;
+        }
+        merekam = false;
+        info.setText("Menghentikan rekaman...");
+    }
+
     void rekam() {
         merekam = true;
         info.setText("Merekam, ketuk Berhenti rekam bila selesai");
         new Thread(() -> {
-            int minBuf = AudioRecord.getMinBufferSize(fs, AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT);
-            AudioRecord r = new AudioRecord(MediaRecorder.AudioSource.MIC, fs,
-                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
-                    Math.max(minBuf, 8192));
-            List<Float> sampel = new ArrayList<>();
-            short[] buf = new short[2048];
-            r.startRecording();
-            while (merekam) {
-                int n = r.read(buf, 0, buf.length);
-                for (int i = 0; i < n; i++) sampel.add(buf[i] / 32768f);
+            AudioRecord r = null;
+            try {
+                int minBuf = AudioRecord.getMinBufferSize(fs,
+                        AudioFormat.CHANNEL_IN_MONO,
+                        AudioFormat.ENCODING_PCM_16BIT);
+                if (minBuf <= 0) throw new Exception(
+                        "mikrofon tidak mendukung laju rekam ini");
+                r = new AudioRecord(MediaRecorder.AudioSource.MIC, fs,
+                        AudioFormat.CHANNEL_IN_MONO,
+                        AudioFormat.ENCODING_PCM_16BIT,
+                        Math.max(minBuf, 8192));
+                if (r.getState() != AudioRecord.STATE_INITIALIZED)
+                    throw new Exception("mikrofon tidak siap, mungkin "
+                            + "sedang dipakai aplikasi lain");
+                List<Float> sampel = new ArrayList<>();
+                short[] buf = new short[2048];
+                r.startRecording();
+                while (merekam) {
+                    int n = r.read(buf, 0, buf.length);
+                    if (n < 0) throw new Exception(
+                            "membaca mikrofon gagal (kode " + n + ")");
+                    for (int i = 0; i < n; i++) sampel.add(buf[i] / 32768f);
+                }
+                pcm = new float[sampel.size() * 2];
+                for (int i = 0; i < sampel.size(); i++) {
+                    pcm[i * 2] = sampel.get(i);
+                    pcm[i * 2 + 1] = sampel.get(i);
+                }
+                final double detik = pcm.length / 2.0 / fs;
+                runOnUiThread(() -> {
+                    String teks = "Rekaman selesai, durasi "
+                            + String.format(Locale.US, "%.1f", detik)
+                            + " detik. Ketuk Putar efek untuk mendengar, "
+                            + "atau Simpan efek untuk menyimpan.";
+                    info.setText(teks);
+                    Ui.toast(this, teks);
+                });
+            } catch (Exception e) {
+                merekam = false;
+                runOnUiThread(() -> {
+                    String teks = "Rekam gagal: " + e.getMessage();
+                    info.setText(teks);
+                    Ui.toast(this, teks);
+                });
+            } finally {
+                if (r != null) {
+                    try { r.stop(); } catch (Exception ignored) {}
+                    r.release();
+                }
             }
-            r.stop(); r.release();
-            pcm = new float[sampel.size() * 2];
-            for (int i = 0; i < sampel.size(); i++) {
-                pcm[i * 2] = sampel.get(i); pcm[i * 2 + 1] = sampel.get(i);
-            }
-            runOnUiThread(() -> info.setText("Rekaman " + (pcm.length / 2 / fs) + " detik"));
         }).start();
     }
+
     float[] terapkan(String efek) {
         switch (efek) {
-            case "Robot": return MesinAudio.robot(pcm, fs, 50);
-            case "Tupai pitch naik": return MesinAudio.pitch(pcm, fs, 7);
-            case "Berat pitch turun": return MesinAudio.pitch(pcm, fs, -7);
-            case "Gema": return MesinAudio.gema(pcm, fs, 200, 0.5, 0.6);
+            case "Robot": return MesinAudio.phaser(pcm, fs, 0.4);
+            case "Tupai pitch naik": return MesinAudio.pitchFaktor(pcm, fs, 1.5);
+            case "Berat pitch turun": return MesinAudio.pitchFaktor(pcm, fs, 0.8);
+            case "Gema": return MesinAudio.gemaRuangan(pcm, fs, 1.6, 20, 6500, 0.35);
             default: return pcm;
         }
     }
+
     void putarEfek(String efek) {
-        if (pcm == null) { Ui.toast(this, "Rekam dulu"); return; }
-        new Thread(() -> {
-            float[] hasil = terapkan(efek);
-            AudioTrack t = new AudioTrack.Builder()
-                    .setAudioAttributes(new AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_MEDIA).build())
-                    .setAudioFormat(new AudioFormat.Builder().setSampleRate(fs)
-                            .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
-                            .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).build())
-                    .setBufferSizeInBytes(hasil.length * 4)
-                    .setTransferMode(AudioTrack.MODE_STATIC).build();
-            t.write(hasil, 0, hasil.length, AudioTrack.WRITE_BLOCKING);
-            t.play();
-            try { Thread.sleep(hasil.length / 2 * 1000L / fs + 300); } catch (Exception ignored) {}
-            t.release();
-        }).start();
-    }
-    void simpan() {
-        if (pcm == null) { Ui.toast(this, "Rekam dulu"); return; }
+        if (pcm == null || pcm.length == 0) {
+            Ui.toast(this, "Belum ada rekaman. Rekam dulu, lalu putar efeknya.");
+            return;
+        }
+        efekTerpilih = efek;
+        info.setText("Memutar efek " + efek);
         new Thread(() -> {
             try {
-                File folder = new File(Environment.getExternalStorageDirectory(), "PlaMandiri");
-                folder.mkdirs();
-                File tujuan = new File(folder, "suara-robot.wav");
+                float[] hasil = terapkan(efek);
+                AudioTrack t = new AudioTrack.Builder()
+                        .setAudioAttributes(new AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_MEDIA).build())
+                        .setAudioFormat(new AudioFormat.Builder()
+                                .setSampleRate(fs)
+                                .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
+                                .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
+                                .build())
+                        .setBufferSizeInBytes(Math.max(4096, hasil.length * 4))
+                        .setTransferMode(AudioTrack.MODE_STATIC).build();
+                t.write(hasil, 0, hasil.length, AudioTrack.WRITE_BLOCKING);
+                t.play();
+                try {
+                    Thread.sleep(hasil.length / 2 * 1000L / fs + 300);
+                } catch (Exception ignored) {}
+                t.release();
+            } catch (Exception e) {
+                runOnUiThread(() -> Ui.toast(this,
+                        "Putar efek gagal: " + e.getMessage()));
+            }
+        }).start();
+    }
+
+    void simpan(int idx) {
+        if (pcm == null || pcm.length == 0) {
+            Ui.toast(this, "Belum ada rekaman. Rekam dulu, lalu simpan efeknya.");
+            return;
+        }
+        final String efek = EFEK[idx];
+        new Thread(() -> {
+            try {
+                File folder = new File(
+                        Environment.getExternalStorageDirectory(), "PlaMandiri");
+                if (!folder.exists() && !folder.mkdirs())
+                    throw new Exception("folder PlaMandiri tidak bisa dibuat");
+                File tujuan = new File(folder, "suara-" + EFEK_ID[idx] + "-"
+                        + System.currentTimeMillis() + ".wav");
                 Files.write(tujuan.toPath(),
-                        MesinBerkas.tulisWav(MesinAudio.robot(pcm, fs, 50), fs, 16));
+                        MesinBerkas.tulisWav(terapkan(efek), fs, 16));
                 runOnUiThread(() -> {
-                    Ui.toast(this, "Tersimpan " + tujuan.getAbsolutePath());
+                    String teks = "Efek " + efek + " tersimpan di "
+                            + tujuan.getAbsolutePath();
+                    info.setText(teks);
+                    Ui.toast(this, teks);
                     Ui.nadaSelesai(this);
                 });
             } catch (Exception e) {
-                runOnUiThread(() -> Ui.toast(this, "Gagal: " + e.getMessage()));
+                runOnUiThread(() -> Ui.toast(this,
+                        "Simpan gagal: " + e.getMessage()));
             }
         }).start();
     }

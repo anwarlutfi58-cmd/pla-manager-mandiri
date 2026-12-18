@@ -1,1966 +1,3008 @@
 package com.pla.manajermandiri;
 
 import android.app.Activity;
+import android.app.AlarmManager;
 import android.app.AlertDialog;
-import android.content.*;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.provider.OpenableColumns;
+import android.text.Editable;
 import android.text.InputType;
+import android.text.TextWatcher;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.*;
-import com.pla.manajermandiri.mesin.MesinBerkas;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
 import com.pla.manajermandiri.mesin.MesinProyek;
-import java.io.*;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.security.SecureRandom;
 import java.text.SimpleDateFormat;
-import java.util.*;
-import java.util.regex.*;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Calendar;
+import java.util.Collections;
+import java.util.Date;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+import java.util.zip.ZipInputStream;
 
-/** Detail repo: 40 menu persis pla-Manager lama, urutan sama.
- *  Nyata lewat GitHub REST API + lokal; bila API menolak, sebab ditampilkan. */
+/**
+ * Detail repo persis pla-Manager lama: kepala "Repo: <nama>" +
+ * "Status: Privat/Publik\nNama lengkap: ...", 40 menu dialog persis
+ * lama, tombol Kembali di akhir. Menu 1 membuka layar Berkas repo,
+ * sunting kode Alat Profesional membuka layar editor bernomor baris.
+ * Bunyi selesai hanya di titik lama: ZIP repo diunduh/diekstrak,
+ * unggah folder selesai bersih, aset rilis diunduh.
+ */
 public class RepoDetailActivity extends Activity {
-    String owner = "", repo = "";
-    String cabangBawaan = "main";
-    LinearLayout isi, panel;
-    TextView status, judulView;
-    long rilisTerakhirId = -1;
-    String rilisTerakhirTag = "";
+    String repoName = "";
+    String repoFullName = "";
+    String repoOwner = "";
+    boolean repoPrivate = false;
+    String repoHtmlUrl = "";
+    LinearLayout isi;
+    String layarKini = "utama"; // utama | berkas | kode
+    String pathBerkasKini = "";
 
-    interface PilihBerkas { void terima(String nama, byte[] data); }
-    PilihBerkas aksiPilihBerkas;
-    interface KerjaApi { void jalan() throws Exception; }
+    static final int PILIH_UNGGAH = 3;
+    static final int PILIH_APK_RILIS = 12;
+    static final int PILIH_ZIP_PULIH = 27;
+    static final int PILIH_IKON = 30;
+    static final int PILIH_GANTI_ASET = 31;
+    static final int KODE_SUARA_AI = 78;
 
-    static final String[] MENU = {
-            "1. Buka berkas", "2. Tambah berkas (ketik teks)",
-            "3. Pindah Arah / Unggah berkas dari HP", "4. Bangun APK dari repo ini",
-            "5. Cek status pembangunan APK", "6. Riwayat pembangunan",
-            "7. Unduh APK terbaru", "8. Lihat workflow dan log", "9. Hapus artefak",
-            "10. Lindungi dari tanda tangan ulang", "11. Kunci terikat tanda tangan",
-            "12. Buat rilis & unggah APK", "13. Daftar rilis & hapus rilis",
-            "14. Riwayat commit (lihat & kembalikan)", "15. Secrets dan Variables",
-            "16. Info repositori", "17. Unduh repositori (ZIP)",
-            "18. Ubah status privasi", "19. Ganti nama repositori",
-            "20. Salin tautan repositori", "21. Bagikan tautan repositori",
-            "22. Situs web (GitHub Pages)", "23. Tautan repositori (lihat & salin)",
-            "24. Hapus repositori", "25. Duplikat repositori (fork)",
-            "26. Pratinjau ikon & nama aplikasi", "27. Pulihkan proyek dari ZIP cadangan",
-            "28. Antrean pembuatan", "29. Atur nama paket & versi aplikasi",
-            "30. Unggah & potong ikon aplikasi", "31. Atur izin aplikasi",
-            "32. Daftar cabang (branch)", "33. Tanda tangan aplikasi (status)",
-            "34. Jadwalkan pembuatan", "35. Workflow Profesional (bertahap, varian, cache, lingkungan)",
-            "36. Bandingkan Dua Build", "37. Alat Profesional (laporan, audit, versi, arsip, draf)",
-            "38. Asisten AI Proyek (tanpa kunci API)", "39. Kunci Proyek dengan PIN",
-            "40. Unggah Folder Proyek ke Repo"};
+    String pendingTag = "", pendingNamaRilis = "", pendingCatatan = "";
+    boolean pendingDraft = false, pendingPrarilis = false;
+    Rilis pendingGantiRilis;
+    Aset pendingGantiAset;
+    volatile boolean unggahBerhenti = false;
+    AlertDialog dialogUnggah;
+    TextView teksKemajuanUnggah;
+    ProgressBar bilahKemajuanUnggah;
+
+    static final class Run {
+        long id; String nama, status, hasil, dibuat, diubah, cabang;
+    }
+    static final class Artefak {
+        long id; String nama, urlUnduh; long ukuran; boolean kedaluwarsa;
+    }
+    static final class Aset {
+        long id; String nama, url; long ukuran; long unduhan;
+    }
+    static final class Rilis {
+        long id; String tag, nama, catatan, urlUnggah;
+        List<Aset> aset = new ArrayList<>();
+    }
+    static final class BerkasRepo {
+        String nama, path, jenis, sha; long ukuran;
+    }
 
     protected void onCreate(Bundle b) {
         super.onCreate(b);
-        owner = nilaiExtra("owner");
-        repo = nilaiExtra("repo");
-        if ((owner.isEmpty() || repo.isEmpty())) {
-            String penuh = nilaiExtra("full_name");
-            int garis = penuh.indexOf('/');
-            if (garis > 0) { owner = penuh.substring(0, garis); repo = penuh.substring(garis + 1); }
-        }
+        repoName = getIntent().getStringExtra("repo_name");
+        if (repoName == null) repoName = "";
+        repoFullName = getIntent().getStringExtra("repo_full_name");
+        if (repoFullName == null) repoFullName = "";
+        repoPrivate = getIntent().getBooleanExtra("repo_private", false);
+        repoHtmlUrl = getIntent().getStringExtra("repo_url");
+        if (repoHtmlUrl == null) repoHtmlUrl = "";
+        repoOwner = repoFullName.contains("/")
+                ? repoFullName.substring(0, repoFullName.indexOf('/')) : "";
         isi = new LinearLayout(this);
         setContentView(Ui.layar(this, isi));
-        if (owner.isEmpty() || repo.isEmpty()) {
-            Ui.judul(this, isi, "Repositori");
-            Ui.teks(this, isi, "Repo tidak disebutkan. Buka repo dari menu 1. Repositori saya di PLA GitHub.");
-            return;
-        }
-        String hashPin = Ui.prefs(this).getString(kunciPin(), "");
-        if (!hashPin.isEmpty()) tampilKunciPin();
-        else tampilUtama();
-    }
-    String nilaiExtra(String kunci) {
-        String v = getIntent() == null ? null : getIntent().getStringExtra(kunci);
-        return v == null ? "" : v.trim();
-    }
-    String kunciPin() { return "pin_hash_" + owner + "/" + repo; }
-    String kunciGaramPin() { return "pin_garam_" + owner + "/" + repo; }
-
-    void tampilKunciPin() {
-        isi.removeAllViews();
-        Ui.judul(this, isi, owner + "/" + repo);
-        Ui.teks(this, isi, "Proyek ini dikunci PIN. Masukkan PIN untuk membuka 40 menu repo.");
-        EditText pin = new EditText(this);
-        pin.setContentDescription("Kolom PIN proyek");
-        pin.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
-        isi.addView(pin);
-        Ui.tombol(this, isi, "Buka kunci proyek", v -> {
-            String garam = Ui.prefs(this).getString(kunciGaramPin(), "");
-            String hash = Ui.prefs(this).getString(kunciPin(), "");
-            if (MesinProyek.pinCocok(pin.getText().toString(), garam, hash)) tampilUtama();
-            else Ui.toast(this, "PIN salah");
-        });
+        pasangAksiAi();
+        tampilUtama();
+        periksaPinProyek();
     }
 
-    void tampilUtama() {
-        isi.removeAllViews();
-        judulView = Ui.judul(this, isi, owner + "/" + repo);
-        status = Ui.teks(this, isi, GitHubApi.sudahLogin(this)
-                ? "Ketuk menu di bawah. Hasil tampil di bawah daftar menu."
-                : "Belum masuk GitHub. Menu salin/bagikan/tautan tetap bisa, menu API butuh token di PLA GitHub.");
-        for (int i = 0; i < MENU.length; i++) {
-            final int nomor = i + 1;
-            Ui.tombol(this, isi, MENU[i], v -> bukaMenu(nomor));
-        }
-        panel = new LinearLayout(this);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        isi.addView(panel);
-        // cabang bawaan + pengingat jadwal yang sudah lewat
-        if (GitHubApi.sudahLogin(this)) new Thread(() -> {
-            try {
-                GitHubApi.Hasil h = GitHubApi.get(this, jalurRepo());
-                if (h.ok()) {
-                    String cb = GitHubApi.ambilString(h.isi, "default_branch");
-                    if (!cb.isEmpty()) cabangBawaan = cb;
-                }
-            } catch (Exception ignored) {}
+    public void onBackPressed() {
+        if ("berkas".equals(layarKini) || "kode".equals(layarKini)) tampilUtama();
+        else super.onBackPressed();
+    }
+
+    int dp(int nilai) {
+        return (int) (nilai * getResources().getDisplayMetrics().density + 0.5f);
+    }
+
+    LinearLayout.LayoutParams penuh() {
+        return new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+    }
+
+    void toastPanjang(String pesan) {
+        Toast.makeText(this, pesan, Toast.LENGTH_LONG).show();
+    }
+
+    interface KerjaLatar<T> { T jalan() throws Exception; }
+    interface Selesai<T> { void terima(T hasil); }
+
+    <T> void latar(KerjaLatar<T> kerja, Selesai<T> selesai) {
+        new Thread(() -> {
+            T hasil;
+            try { hasil = kerja.jalan(); } catch (Exception e) { hasil = null; }
+            final T akhir = hasil;
+            runOnUiThread(() -> { if (!isFinishing()) selesai.terima(akhir); });
         }).start();
-        String jadwal = Ui.prefs(this).getString("jadwal_" + owner + "/" + repo, "");
-        if (!jadwal.isEmpty()) {
-            try {
-                Date waktu = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).parse(jadwal);
-                if (waktu != null && waktu.before(new Date()))
-                    status.setText("Jadwal pembuatan " + jadwal + " sudah lewat. "
-                            + "Buka menu 34 untuk menjalankan sekarang.");
-            } catch (Exception ignored) {}
-        }
     }
 
-    // ---------- pembantu umum ----------
-    String jalurRepo() {
-        return "/repos/" + GitHubApi.seg(owner) + "/" + GitHubApi.seg(repo);
-    }
-    String tautanWeb() { return "https://github.com/" + owner + "/" + repo; }
-    File folderPlaProjects() {
-        File f = new File(Environment.getExternalStorageDirectory(), "PlaProjects");
-        f.mkdirs();
-        return f;
-    }
-    void panelBaru(String judul) {
-        panel.removeAllViews();
-        Ui.judul(this, panel, judul);
-        status.setText(judul);
-    }
-    void teksPanel(String teks) {
-        TextView t = Ui.teks(this, panel, teks);
-        t.setContentDescription(teks);
-    }
-    EditText kolomPanel(String label, String petunjuk, String awal, boolean banyakBaris) {
-        Ui.teks(this, panel, label);
+    EditText kolomDialog(LinearLayout wadah, String petunjuk) {
         EditText e = new EditText(this);
         e.setHint(petunjuk);
-        e.setContentDescription("Kolom " + label);
-        if (awal != null) e.setText(awal);
-        if (banyakBaris) { e.setMinLines(6); e.setGravity(android.view.Gravity.TOP); }
-        panel.addView(e, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        WarnaAksen.terapkan(this, e);
+        if (wadah != null) wadah.addView(e, penuh());
         return e;
     }
-    Button tombolPanel(String label, View.OnClickListener klik) {
-        return Ui.tombol(this, panel, label, klik);
+
+    LinearLayout wadahDialog() {
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.VERTICAL);
+        l.setPadding(dp(24), dp(10), dp(24), dp(10));
+        return l;
     }
-    void latar(String pesanSibuk, KerjaApi kerja) {
-        status.setText(pesanSibuk);
-        Ui.toast(this, pesanSibuk);
-        new Thread(() -> {
-            try { kerja.jalan(); }
-            catch (Exception e) {
-                String pesan = "Gagal: " + (e.getMessage() == null
-                        ? "tidak ada sambungan internet" : e.getMessage());
-                runOnUiThread(() -> { status.setText(pesan); teksPanel(pesan); Ui.toast(this, pesan); });
-            }
-        }).start();
+
+    void dialogTeks(String judul, String pesan) {
+        new AlertDialog.Builder(this).setTitle(judul).setMessage(pesan)
+                .setPositiveButton("Tutup", null).show();
     }
-    void tampilError(GitHubApi.Hasil h) {
-        runOnUiThread(() -> {
-            String pesan = h.pesanError();
-            status.setText(pesan); teksPanel(pesan); Ui.toast(this, pesan);
-        });
-    }
-    void tampilPesan(String pesan) {
-        runOnUiThread(() -> { status.setText(pesan); teksPanel(pesan); Ui.toast(this, pesan); });
-    }
-    boolean wajibLogin() {
-        if (GitHubApi.sudahLogin(this)) return true;
-        panelBaru("Belum masuk GitHub");
-        teksPanel("Menu ini butuh token GitHub. Kembali ke PLA GitHub, tempel token, ketuk Simpan & Login.");
-        return false;
-    }
-    void konfirmasi(String pesan, Runnable ya) {
-        new AlertDialog.Builder(this).setMessage(pesan)
-                .setPositiveButton("Ya", (d, w) -> ya.run())
-                .setNegativeButton("Batal", null).show();
-    }
-    void salin(String label, String teks) {
-        ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-        if (cm != null) cm.setPrimaryClip(ClipData.newPlainText(label, teks));
-        Ui.toast(this, label + " tersalin");
-        status.setText(label + " tersalin: " + teks);
-    }
-    void bukaBrowser(String url) {
-        try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
-        catch (Exception e) { Ui.toast(this, "Tidak ada peramban untuk membuka " + url); }
-    }
-    static String ukuran(long b) {
-        if (b < 1024) return b + " byte";
-        if (b < 1024 * 1024) return (b / 1024) + " KB";
-        return String.format(Locale.US, "%.1f MB", b / 1048576.0);
-    }
-    static String tanggalRapi(String iso) {
-        if (iso == null || iso.isEmpty()) return "";
+
+    void notifikasi(String judul, String pesan) {
         try {
-            SimpleDateFormat masuk = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US);
-            masuk.setTimeZone(TimeZone.getTimeZone("UTC"));
-            Date d = masuk.parse(iso);
-            return new SimpleDateFormat("d MMM yyyy HH:mm", new Locale("id", "ID")).format(d);
-        } catch (Exception e) { return iso; }
-    }
-    static long epochIso(String iso) {
-        try {
-            SimpleDateFormat masuk = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US);
-            masuk.setTimeZone(TimeZone.getTimeZone("UTC"));
-            return masuk.parse(iso).getTime();
-        } catch (Exception e) { return 0; }
-    }
-
-    /** Unggah/timpa satu berkas lewat contents API. Null bila berhasil,
-     *  selain itu pesan error Indonesia. Panggil dari utas latar. */
-    String unggahBerkasRepo(String path, byte[] data, String pesanCommit) throws Exception {
-        String jalur = jalurRepo() + "/contents/" + GitHubApi.pathRepo(path);
-        String sha = "";
-        GitHubApi.Hasil cek = GitHubApi.get(this, jalur);
-        if (cek.ok() && cek.isi.trim().startsWith("{"))
-            sha = GitHubApi.ambilString(cek.isi, "sha");
-        String badan = "{\"message\":" + GitHubApi.kutip(pesanCommit)
-                + ",\"content\":" + GitHubApi.kutip(GitHubApi.base64(data))
-                + (sha.isEmpty() ? "" : ",\"sha\":" + GitHubApi.kutip(sha)) + "}";
-        GitHubApi.Hasil h = GitHubApi.put(this, jalur, badan);
-        return h.ok() ? null : h.pesanError();
-    }
-    /** Isi teks berkas repo; null + error di [1] bila gagal. Utas latar. */
-    String[] ambilBerkasTeks(String path) throws Exception {
-        GitHubApi.Hasil h = GitHubApi.get(this,
-                jalurRepo() + "/contents/" + GitHubApi.pathRepo(path));
-        if (!h.ok()) return new String[]{null, h.pesanError(), ""};
-        if (h.isi.trim().startsWith("["))
-            return new String[]{null, path + " adalah folder, bukan berkas.", ""};
-        String isiTeks = GitHubApi.isiBerkasTeks(h.isi);
-        String sha = GitHubApi.ambilString(h.isi, "sha");
-        if (isiTeks.isEmpty() && GitHubApi.ambilAngka(h.isi, "size", 0) > 1024 * 1024)
-            return new String[]{null, "Berkas " + path + " terlalu besar untuk dibaca lewat contents API "
-                    + "(batas GitHub 1 MB untuk isi). Unduh repo sebagai ZIP lewat menu 17.", sha};
-        return new String[]{isiTeks, null, sha};
-    }
-    void unduhKePlaProjects(String jalurAtauUrl, String namaBerkas) {
-        latar("Mengunduh " + namaBerkas + "...", () -> {
-            File tujuan = new File(folderPlaProjects(), namaBerkas);
-            long n = GitHubApi.unduhKeBerkas(this, jalurAtauUrl, tujuan);
-            tampilPesan("Terunduh " + namaBerkas + ", " + ukuran(n)
-                    + ", tersimpan di " + tujuan.getAbsolutePath());
-            runOnUiThread(() -> Ui.nadaSelesai(this));
-        });
-    }
-    void pilihBerkasDariHp(PilihBerkas aksi) {
-        aksiPilihBerkas = aksi;
-        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-        i.setType("*/*");
-        i.addCategory(Intent.CATEGORY_OPENABLE);
-        try { startActivityForResult(i, 51); }
-        catch (Exception e) { Ui.toast(this, "Pemilih berkas tidak tersedia: " + e.getMessage()); }
-    }
-    void hasilPilihBerkas(int req, int res, Intent data) {
-        if (req != 51 || res != RESULT_OK || data == null || data.getData() == null
-                || aksiPilihBerkas == null) return;
-        Uri uri = data.getData();
-        PilihBerkas aksi = aksiPilihBerkas;
-        aksiPilihBerkas = null;
-        new Thread(() -> {
-            try {
-                String nama = "berkas";
-                try (Cursor c = getContentResolver().query(uri, null, null, null, null)) {
-                    if (c != null && c.moveToFirst()) {
-                        int idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
-                        if (idx >= 0 && c.getString(idx) != null) nama = c.getString(idx);
-                    }
-                }
-                byte[] isiBerkas;
-                try (InputStream in = getContentResolver().openInputStream(uri);
-                     ByteArrayOutputStream o = new ByteArrayOutputStream()) {
-                    if (in == null) throw new IOException("Berkas tidak bisa dibaca");
-                    byte[] buf = new byte[16384]; int n;
-                    while ((n = in.read(buf)) > 0) o.write(buf, 0, n);
-                    isiBerkas = o.toByteArray();
-                }
-                String namaAkhir = nama;
-                runOnUiThread(() -> aksi.terima(namaAkhir, isiBerkas));
-            } catch (Exception e) {
-                runOnUiThread(() -> Ui.toast(this, "Gagal membaca berkas: " + e.getMessage()));
-            }
-        }).start();
+            NotificationManager nm = (NotificationManager)
+                    getSystemService(Context.NOTIFICATION_SERVICE);
+            if (Build.VERSION.SDK_INT >= 26)
+                nm.createNotificationChannel(new NotificationChannel(
+                        "pla_file_channel", "Operasi File",
+                        NotificationManager.IMPORTANCE_DEFAULT));
+            Notification.Builder b = Build.VERSION.SDK_INT >= 26
+                    ? new Notification.Builder(this, "pla_file_channel")
+                    : new Notification.Builder(this);
+            nm.notify(1003, b.setSmallIcon(android.R.drawable.stat_sys_download_done)
+                    .setContentTitle(judul).setContentText(pesan)
+                    .setAutoCancel(true).build());
+        } catch (Exception ignored) {}
     }
 
-    void bukaMenu(int nomor) {
-        switch (nomor) {
-            case 1: menuBukaBerkas(""); break;
-            case 2: menuTambahBerkas(); break;
-            case 3: menuUnggahDariHp(); break;
-            case 4: menuBangunApk(); break;
-            case 5: menuStatusBangun(); break;
-            case 6: menuRiwayatBangun(); break;
-            case 7: menuUnduhApkTerbaru(); break;
-            case 8: menuWorkflowLog(); break;
-            case 9: menuHapusArtefak(); break;
-            case 10: menuLindungiTandaTangan(); break;
-            case 11: menuKunciTandaTangan(); break;
-            case 12: menuBuatRilis(); break;
-            case 13: menuDaftarRilis(); break;
-            case 14: menuRiwayatCommit(); break;
-            case 15: menuSecretsVariables(); break;
-            case 16: menuInfoRepo(); break;
-            case 17:
-                if (!wajibLogin()) return;
-                panelBaru(MENU[16]);
-                teksPanel("Mengunduh seluruh repo sebagai ZIP ke PlaProjects.");
-                unduhKePlaProjects(jalurRepo() + "/zipball/" + GitHubApi.seg(cabangBawaan),
-                        repo + ".zip");
-                break;
-            case 18: menuPrivasi(); break;
-            case 19: menuGantiNama(); break;
-            case 20:
-                panelBaru(MENU[19]);
-                salin("Tautan repositori", tautanWeb());
-                teksPanel("Tautan tersalin: " + tautanWeb());
-                break;
-            case 21: {
-                panelBaru(MENU[20]);
-                Intent kirim = new Intent(Intent.ACTION_SEND);
-                kirim.setType("text/plain");
-                kirim.putExtra(Intent.EXTRA_TEXT, tautanWeb());
-                startActivity(Intent.createChooser(kirim, "Bagikan tautan repositori"));
-                break;
-            }
-            case 22: menuPages(); break;
-            case 23: menuTautan(); break;
-            case 24: menuHapusRepo(); break;
-            case 25: menuFork(); break;
-            case 26: menuPratinjau(); break;
-            case 27: menuPulihkanZip(); break;
-            case 28: menuAntrean(); break;
-            case 29: menuPaketVersi(); break;
-            case 30: menuIkon(); break;
-            case 31: menuIzin(); break;
-            case 32: menuCabang(); break;
-            case 33: menuStatusTandaTangan(); break;
-            case 34: menuJadwal(); break;
-            case 35: menuWorkflowProfesional(); break;
-            case 36: menuBandingkanBuild(); break;
-            case 37: menuAlatProfesional(); break;
-            case 38: menuAsistenProyek(); break;
-            case 39: menuPin(); break;
-            case 40: menuUnggahFolder(); break;
-        }
+    // ---------- layar utama 40 menu ----------
+    void tampilUtama() {
+        layarKini = "utama";
+        isi.removeAllViews();
+        Ui.judul(this, isi, "Repo: " + repoName);
+        Ui.teks(this, isi, "Status: " + (repoPrivate ? "Privat" : "Publik")
+                + "\nNama lengkap: " + repoFullName);
+        menu("1. Buka berkas", v -> tampilBerkas(""));
+        menu("2. Tambah berkas (ketik teks)", v -> dialogTambahBerkasTeks());
+        menu("3. Pindah Arah / Unggah berkas dari HP", v -> pilihBerkas(PILIH_UNGGAH, "*/*", false));
+        menu("4. Bangun APK dari repo ini", v -> dialogMetodeBangun());
+        menu("5. Cek status pembangunan APK", v -> dialogStatusTerbaru());
+        menu("6. Riwayat pembangunan", v -> dialogRiwayatBangun());
+        menu("7. Unduh APK terbaru", v -> unduhApkTerbaru());
+        menu("8. Lihat workflow dan log", v -> tampilLogBangun());
+        menu("9. Hapus artefak", v -> dialogArtefak());
+        menu("10. Lindungi dari tanda tangan ulang", v -> dialogLindungiTandaTangan());
+        menu("11. Kunci terikat tanda tangan", v -> tanyaKeystore("MANUAL"));
+        menu("12. Buat rilis & unggah APK", v -> dialogSaluranRilis());
+        menu("13. Daftar rilis & hapus rilis", v -> dialogKelolaRilis());
+        menu("14. Riwayat commit (lihat & kembalikan)", v -> dialogRiwayatCommit());
+        menu("15. Secrets dan Variables", v -> dialogSecrets());
+        menu("16. Info repositori", v -> tampilInfoRepo());
+        menu("17. Unduh repositori (ZIP)", v -> unduhZipRepo());
+        menu("18. Ubah status privasi", v -> dialogPrivasi());
+        menu("19. Ganti nama repositori", v -> dialogGantiNamaRepo());
+        menu("20. Salin tautan repositori", v -> salinTautan());
+        menu("21. Bagikan tautan repositori", v -> bagikanTautan());
+        menu("22. Situs web (GitHub Pages)", v -> tampilPages());
+        menu("23. Tautan repositori (lihat & salin)", v -> dialogTautan());
+        menu("24. Hapus repositori", v -> dialogHapusRepo());
+        menu("25. Duplikat repositori (fork)", v -> dialogFork());
+        menu("26. Pratinjau ikon & nama aplikasi", v -> tampilPratinjau());
+        menu("27. Pulihkan proyek dari ZIP cadangan",
+                v -> pilihBerkas(PILIH_ZIP_PULIH, null, true));
+        menu("28. Antrean pembuatan", v -> tampilAntrean());
+        menu("29. Atur nama paket & versi aplikasi", v -> dialogPaketVersi());
+        menu("30. Unggah & potong ikon aplikasi", v -> pilihBerkas(PILIH_IKON, "image/*", false));
+        menu("31. Atur izin aplikasi", v -> dialogIzinAplikasi());
+        menu("32. Daftar cabang (branch)", v -> tampilCabang());
+        menu("33. Tanda tangan aplikasi (status)", v -> tampilStatusTandaTangan());
+        menu("34. Jadwalkan pembuatan", v -> dialogJadwal());
+        menu("35. Workflow Profesional (bertahap, varian, cache, lingkungan)",
+                v -> dialogWorkflowProfesional());
+        menu("36. Bandingkan Dua Build", v -> bandingkanBuild());
+        menu("37. Alat Profesional (laporan, audit, versi, arsip, draf)",
+                v -> dialogAlatProfesional());
+        menu("38. Asisten AI Proyek (tanpa kunci API)", v -> {
+            pasangAksiAi(); // pastikan aksi menunjuk layar ini
+            AsistenAi.tampilkanProyek(this, repoOwner, repoName, KODE_SUARA_AI);
+        });
+        menu("39. Kunci Proyek dengan PIN", v -> dialogPin());
+        menu("40. Unggah Folder Proyek ke Repo", v -> pemilihFolderUnggah());
+        Ui.tombol(this, isi, "Kembali", v -> finish());
     }
 
-    // ---------- 1 buka berkas ----------
-    void menuBukaBerkas(String pathAwal) {
-        if (!wajibLogin()) return;
-        panelBaru(MENU[0] + (pathAwal.isEmpty() ? " (akar repo)" : ": " + pathAwal));
-        EditText kolomPath = kolomPanel("Path folder/berkas (kosong = akar repo)",
-                "Contoh: app/src/main", pathAwal, false);
-        tombolPanel("Tampilkan isi path ini", v -> muatIsiPath(kolomPath.getText().toString().trim()));
-        if (!pathAwal.isEmpty())
-            tombolPanel("Naik ke folder atas", v -> {
-                int garis = pathAwal.lastIndexOf('/');
-                menuBukaBerkas(garis < 0 ? "" : pathAwal.substring(0, garis));
-            });
-        muatIsiPath(pathAwal);
-    }
-    void muatIsiPath(String path) {
-        latar("Memuat isi " + (path.isEmpty() ? "akar repo" : path) + "...", () -> {
-            GitHubApi.Hasil h = GitHubApi.get(this, jalurRepo() + "/contents/"
-                    + GitHubApi.pathRepo(path));
-            if (!h.ok()) { tampilError(h); return; }
-            if (h.isi.trim().startsWith("[")) {
-                List<String> entri = GitHubApi.objekArray(h.isi);
-                runOnUiThread(() -> {
-                    teksPanel(entri.size() + " isi di " + (path.isEmpty() ? "akar repo" : path)
-                            + ". Ketuk folder untuk masuk, ketuk berkas untuk pilihan.");
-                    for (String e : entri) {
-                        String nama = GitHubApi.ambilString(e, "name");
-                        String tipe = GitHubApi.ambilString(e, "type");
-                        String p = GitHubApi.ambilString(e, "path");
-                        long uk = GitHubApi.ambilAngka(e, "size", 0);
-                        if ("dir".equals(tipe))
-                            tombolPanel("Folder " + nama, v -> menuBukaBerkas(p));
-                        else
-                            tombolPanel("Berkas " + nama + ", " + ukuran(uk),
-                                    v -> pilihanBerkas(p, GitHubApi.ambilString(e, "sha")));
-                    }
-                });
-            } else {
-                runOnUiThread(() -> pilihanBerkas(path, GitHubApi.ambilString(h.isi, "sha")));
-            }
-        });
-    }
-    void pilihanBerkas(String path, String sha) {
-        teksPanel("Berkas dipilih: " + path);
-        tombolPanel("Lihat isi " + path, v -> latar("Memuat isi " + path + "...", () -> {
-            String[] hasil = ambilBerkasTeks(path);
-            if (hasil[0] == null) { tampilPesan(hasil[1]); return; }
-            runOnUiThread(() -> {
-                teksPanel("Isi " + path + ":");
-                teksPanel(hasil[0].isEmpty() ? "(berkas kosong)" : hasil[0]);
-            });
-        }));
-        tombolPanel("Simpan " + path + " ke PlaProjects", v -> latar("Mengunduh " + path + "...", () -> {
-            GitHubApi.Hasil h = GitHubApi.get(this, jalurRepo() + "/contents/"
-                    + GitHubApi.pathRepo(path));
-            if (!h.ok()) { tampilError(h); return; }
-            byte[] data = GitHubApi.dariBase64(GitHubApi.ambilString(h.isi, "content"));
-            String nama = path.substring(path.lastIndexOf('/') + 1);
-            File tujuan = new File(folderPlaProjects(), nama);
-            Files.write(tujuan.toPath(), data);
-            tampilPesan("Tersimpan di " + tujuan.getAbsolutePath() + ", " + ukuran(data.length));
-        }));
-        tombolPanel("Hapus berkas " + path + " dari repo", v ->
-                konfirmasi("Hapus berkas " + path + " dari repo? Ini membuat commit penghapusan.", () ->
-                        latar("Menghapus " + path + "...", () -> {
-                            String shaPakai = sha;
-                            if (shaPakai == null || shaPakai.isEmpty()) {
-                                GitHubApi.Hasil cek = GitHubApi.get(this, jalurRepo()
-                                        + "/contents/" + GitHubApi.pathRepo(path));
-                                if (!cek.ok()) { tampilError(cek); return; }
-                                shaPakai = GitHubApi.ambilString(cek.isi, "sha");
-                            }
-                            GitHubApi.Hasil h = GitHubApi.minta(this, "DELETE",
-                                    jalurRepo() + "/contents/" + GitHubApi.pathRepo(path),
-                                    "{\"message\":" + GitHubApi.kutip("Hapus " + path)
-                                            + ",\"sha\":" + GitHubApi.kutip(shaPakai) + "}");
-                            if (!h.ok()) { tampilError(h); return; }
-                            tampilPesan("Berkas " + path + " terhapus dari repo.");
-                        })));
-    }
-
-    // ---------- 2 tambah berkas ketik ----------
-    void menuTambahBerkas() {
-        if (!wajibLogin()) return;
-        panelBaru(MENU[1]);
-        EditText path = kolomPanel("Path berkas di repo", "Contoh: catatan.txt atau docs/baca.txt", "", false);
-        EditText isiBerkas = kolomPanel("Isi berkas (ketik teks)", "Isi berkas", "", true);
-        EditText pesan = kolomPanel("Pesan commit", "Tambah berkas", "Tambah berkas dari PLA", false);
-        tombolPanel("Unggah berkas teks ke repo", v -> {
-            String p = path.getText().toString().trim();
-            if (p.isEmpty()) { Ui.toast(this, "Isi path berkas dulu"); return; }
-            latar("Mengunggah " + p + "...", () -> {
-                String err = unggahBerkasRepo(p,
-                        isiBerkas.getText().toString().getBytes(StandardCharsets.UTF_8),
-                        pesan.getText().toString().trim().isEmpty()
-                                ? "Tambah " + p : pesan.getText().toString().trim());
-                if (err != null) tampilPesan("Gagal mengunggah " + p + ": " + err);
-                else { tampilPesan("Berkas " + p + " terunggah ke repo."); runOnUiThread(() -> Ui.nadaSelesai(this)); }
-            });
-        });
-    }
-
-    // ---------- 3 unggah dari HP ----------
-    void menuUnggahDariHp() {
-        if (!wajibLogin()) return;
-        panelBaru(MENU[2]);
-        teksPanel("Pilih berkas dari HP, lalu berkas diunggah ke repo ini. "
-                + "Berkas lama dengan path sama akan ditimpa (commit baru).");
-        EditText folder = kolomPanel("Folder tujuan di repo (boleh kosong = akar)",
-                "Contoh: app/src/main/assets", "", false);
-        tombolPanel("Pilih berkas dari HP lalu unggah", v -> pilihBerkasDariHp((nama, data) -> {
-            String f = folder.getText().toString().trim();
-            String path = f.isEmpty() ? nama : f.replaceAll("/+$", "") + "/" + nama;
-            latar("Mengunggah " + path + " (" + ukuran(data.length) + ")...", () -> {
-                String err = unggahBerkasRepo(path, data, "Unggah " + path + " dari HP");
-                if (err != null) tampilPesan("Gagal mengunggah " + path + ": " + err);
-                else { tampilPesan("Berkas " + path + " terunggah, " + ukuran(data.length) + "."); runOnUiThread(() -> Ui.nadaSelesai(this)); }
-            });
-        }));
-    }
-
-    // ---------- 4 bangun APK ----------
-    void menuBangunApk() {
-        if (!wajibLogin()) return;
-        panelBaru(MENU[3]);
-        EditText cabang = kolomPanel("Cabang yang dibangun (branch)", "main",
-                Ui.prefs(this).getString("branch_bangun", cabangBawaan), false);
-        teksPanel("Pilih workflow yang akan dijalankan. Bila belum ada workflow bangun APK, "
-                + "pasang dulu workflow dari pengaturan bangun (menu 8 PLA GitHub) atau bawaan PLA.");
-        tombolPanel("Tampilkan workflow repo ini", v -> latar("Memuat workflow...", () -> {
-            GitHubApi.Hasil h = GitHubApi.get(this, jalurRepo() + "/actions/workflows");
-            if (!h.ok()) { tampilError(h); return; }
-            List<String> wfs = GitHubApi.objekArray(GitHubApi.ambilMentah(h.isi, "workflows"));
-            runOnUiThread(() -> {
-                if (wfs.isEmpty()) teksPanel("Repo ini belum punya workflow. Ketuk Pasang workflow bangun APK di bawah.");
-                for (String wf : wfs) {
-                    long id = GitHubApi.ambilAngka(wf, "id", 0);
-                    String nama = GitHubApi.ambilString(wf, "name");
-                    String path = GitHubApi.ambilString(wf, "path");
-                    String keadaan = GitHubApi.ambilString(wf, "state");
-                    tombolPanel("Jalankan workflow " + nama + " (" + path + ", " + keadaan + ")",
-                            v2 -> jalankanWorkflow(id, nama, cabang.getText().toString().trim()));
-                }
-            });
-        }));
-        tombolPanel("Pasang workflow bangun APK ke repo ini", v -> {
-            String yaml = Ui.prefs(this).getString("workflow_yaml", "");
-            if (yaml.isEmpty()) yaml = MesinProyek.workflowYaml(repo);
-            final String yamlAkhir = yaml;
-            konfirmasi("Pasang/timpa .github/workflows/bangun-apk.yml di repo ini?", () ->
-                    latar("Memasang workflow bangun APK...", () -> {
-                        String err = unggahBerkasRepo(".github/workflows/bangun-apk.yml",
-                                yamlAkhir.getBytes(StandardCharsets.UTF_8),
-                                "Pasang workflow bangun APK dari PLA");
-                        if (err != null) tampilPesan("Gagal memasang workflow: " + err);
-                        else tampilPesan("Workflow bangun APK terpasang. Ketuk Tampilkan workflow repo ini, "
-                                + "lalu Jalankan. Catatan: GitHub kadang butuh beberapa detik mengenali workflow baru.");
-                    }));
-        });
-    }
-    void jalankanWorkflow(long id, String nama, String cabang) {
-        String ref = cabang.isEmpty() ? cabangBawaan : cabang;
-        latar("Menjalankan workflow " + nama + " di cabang " + ref + "...", () -> {
-            GitHubApi.Hasil h = GitHubApi.post(this,
-                    jalurRepo() + "/actions/workflows/" + id + "/dispatches",
-                    "{\"ref\":" + GitHubApi.kutip(ref) + "}");
-            if (!h.ok()) { tampilError(h); return; }
-            tampilPesan("Workflow " + nama + " dijalankan di cabang " + ref
-                    + ". Cek menu 5 untuk statusnya.");
-            runOnUiThread(() -> Ui.nadaSelesai(this));
-        });
-    }
-
-    // ---------- 5 status, 6 riwayat, 8 workflow & log ----------
-    List<String> muatRuns(int jumlah) throws Exception {
-        GitHubApi.Hasil h = GitHubApi.get(this,
-                jalurRepo() + "/actions/runs?per_page=" + jumlah);
-        if (!h.ok()) throw new IOException(h.pesanError());
-        return GitHubApi.objekArray(GitHubApi.ambilMentah(h.isi, "workflow_runs"));
-    }
-    String labelRun(String run) {
-        long nomor = GitHubApi.ambilAngka(run, "run_number", 0);
-        String nama = GitHubApi.ambilString(run, "name");
-        String statusRun = GitHubApi.ambilString(run, "status");
-        String kesimpulan = GitHubApi.ambilString(run, "conclusion");
-        String cabang = GitHubApi.ambilString(run, "head_branch");
-        String dibuat = tanggalRapi(GitHubApi.ambilString(run, "created_at"));
-        return "Pembangunan #" + nomor + " " + nama + ", status " + statusRun
-                + (kesimpulan.isEmpty() ? "" : ", hasil " + kesimpulan)
-                + ", cabang " + cabang + ", " + dibuat;
-    }
-    void menuStatusBangun() {
-        if (!wajibLogin()) return;
-        panelBaru(MENU[4]);
-        latar("Memuat status pembangunan terbaru...", () -> {
-            List<String> runs = muatRuns(5);
-            runOnUiThread(() -> {
-                if (runs.isEmpty()) { teksPanel("Belum ada pembangunan. Jalankan lewat menu 4."); return; }
-                teksPanel("Pembangunan terbaru: " + labelRun(runs.get(0)));
-                for (String run : runs) teksPanel(labelRun(run));
-                tombolPanel("Segarkan status", v -> menuStatusBangun());
-            });
-        });
-    }
-    void menuRiwayatBangun() {
-        if (!wajibLogin()) return;
-        panelBaru(MENU[5]);
-        latar("Memuat riwayat pembangunan...", () -> {
-            List<String> runs = muatRuns(20);
-            runOnUiThread(() -> {
-                teksPanel(runs.size() + " pembangunan terakhir. Ketuk untuk langkah-langkahnya.");
-                for (String run : runs) {
-                    long id = GitHubApi.ambilAngka(run, "id", 0);
-                    tombolPanel(labelRun(run), v -> tampilJobs(id));
-                }
-            });
-        });
-    }
-    void tampilJobs(long runId) {
-        latar("Memuat langkah pembangunan " + runId + "...", () -> {
-            GitHubApi.Hasil h = GitHubApi.get(this, jalurRepo() + "/actions/runs/" + runId + "/jobs");
-            if (!h.ok()) { tampilError(h); return; }
-            List<String> jobs = GitHubApi.objekArray(GitHubApi.ambilMentah(h.isi, "jobs"));
-            runOnUiThread(() -> {
-                teksPanel("Langkah pembangunan " + runId + ":");
-                for (String job : jobs) {
-                    teksPanel("Pekerjaan " + GitHubApi.ambilString(job, "name")
-                            + ", status " + GitHubApi.ambilString(job, "status")
-                            + ", hasil " + GitHubApi.ambilString(job, "conclusion"));
-                    for (String langkah : GitHubApi.objekArray(GitHubApi.ambilMentah(job, "steps")))
-                        teksPanel("- " + GitHubApi.ambilString(langkah, "name")
-                                + ": " + GitHubApi.ambilString(langkah, "status")
-                                + " " + GitHubApi.ambilString(langkah, "conclusion"));
-                }
-                tombolPanel("Unduh log pembangunan ini (ZIP) ke PlaProjects",
-                        v -> unduhKePlaProjects(jalurRepo() + "/actions/runs/" + runId + "/logs",
-                                repo + "-log-" + runId + ".zip"));
-            });
-        });
-    }
-    void menuWorkflowLog() {
-        if (!wajibLogin()) return;
-        panelBaru(MENU[7]);
-        latar("Memuat workflow dan pembangunan...", () -> {
-            GitHubApi.Hasil hw = GitHubApi.get(this, jalurRepo() + "/actions/workflows");
-            if (!hw.ok()) { tampilError(hw); return; }
-            List<String> wfs = GitHubApi.objekArray(GitHubApi.ambilMentah(hw.isi, "workflows"));
-            List<String> runs = muatRuns(10);
-            runOnUiThread(() -> {
-                teksPanel(wfs.size() + " workflow:");
-                for (String wf : wfs)
-                    teksPanel("- " + GitHubApi.ambilString(wf, "name") + " ("
-                            + GitHubApi.ambilString(wf, "path") + ", "
-                            + GitHubApi.ambilString(wf, "state") + ")");
-                teksPanel("Pembangunan terakhir, ketuk untuk langkah dan log:");
-                for (String run : runs) {
-                    long id = GitHubApi.ambilAngka(run, "id", 0);
-                    tombolPanel(labelRun(run), v -> tampilJobs(id));
-                }
-            });
-        });
-    }
-
-    // ---------- 7 unduh APK terbaru ----------
-    void menuUnduhApkTerbaru() {
-        if (!wajibLogin()) return;
-        panelBaru(MENU[6]);
-        latar("Mencari APK terbaru dari rilis dan artefak...", () -> {
-            GitHubApi.Hasil hr = GitHubApi.get(this, jalurRepo() + "/releases?per_page=5");
-            List<String> rilis = hr.ok() ? GitHubApi.objekArray(hr.isi) : new ArrayList<>();
-            GitHubApi.Hasil ha = GitHubApi.get(this, jalurRepo() + "/actions/artifacts?per_page=10");
-            List<String> artefak = ha.ok()
-                    ? GitHubApi.objekArray(GitHubApi.ambilMentah(ha.isi, "artifacts"))
-                    : new ArrayList<>();
-            runOnUiThread(() -> {
-                boolean ada = false;
-                for (String rel : rilis) {
-                    String tag = GitHubApi.ambilString(rel, "tag_name");
-                    for (String aset : GitHubApi.objekArray(GitHubApi.ambilMentah(rel, "assets"))) {
-                        String nama = GitHubApi.ambilString(aset, "name");
-                        if (!nama.toLowerCase(Locale.US).endsWith(".apk")) continue;
-                        ada = true;
-                        String url = GitHubApi.ambilString(aset, "url");
-                        long uk = GitHubApi.ambilAngka(aset, "size", 0);
-                        tombolPanel("Unduh APK rilis " + tag + ": " + nama + ", " + ukuran(uk),
-                                v -> unduhKePlaProjects(url, nama));
-                    }
-                }
-                for (String art : artefak) {
-                    if (GitHubApi.ambilBoolean(art, "expired", false)) continue;
-                    ada = true;
-                    long id = GitHubApi.ambilAngka(art, "id", 0);
-                    String nama = GitHubApi.ambilString(art, "name");
-                    long uk = GitHubApi.ambilAngka(art, "size_in_bytes", 0);
-                    tombolPanel("Unduh artefak " + nama + " (ZIP berisi APK), " + ukuran(uk),
-                            v -> unduhKePlaProjects(jalurRepo() + "/actions/artifacts/" + id + "/zip",
-                                    nama + ".zip"));
-                }
-                if (!ada) teksPanel("Belum ada APK di rilis maupun artefak. Bangun dulu lewat menu 4, "
-                        + "atau buat rilis lewat menu 12.");
-            });
-        });
-    }
-
-    // ---------- 9 hapus artefak ----------
-    void menuHapusArtefak() {
-        if (!wajibLogin()) return;
-        panelBaru(MENU[8]);
-        latar("Memuat artefak...", () -> {
-            GitHubApi.Hasil h = GitHubApi.get(this, jalurRepo() + "/actions/artifacts?per_page=30");
-            if (!h.ok()) { tampilError(h); return; }
-            List<String> artefak = GitHubApi.objekArray(GitHubApi.ambilMentah(h.isi, "artifacts"));
-            runOnUiThread(() -> {
-                teksPanel(artefak.size() + " artefak. Ketuk Hapus pada artefak yang mau dibuang.");
-                for (String art : artefak) {
-                    long id = GitHubApi.ambilAngka(art, "id", 0);
-                    String nama = GitHubApi.ambilString(art, "name");
-                    long uk = GitHubApi.ambilAngka(art, "size_in_bytes", 0);
-                    boolean kedaluwarsa = GitHubApi.ambilBoolean(art, "expired", false);
-                    tombolPanel("Hapus artefak " + nama + ", " + ukuran(uk)
-                            + (kedaluwarsa ? ", sudah kedaluwarsa" : ""), v ->
-                            konfirmasi("Hapus artefak " + nama + "? Tidak bisa dikembalikan.", () ->
-                                    latar("Menghapus artefak " + nama + "...", () -> {
-                                        GitHubApi.Hasil hd = GitHubApi.hapus(this,
-                                                jalurRepo() + "/actions/artifacts/" + id);
-                                        if (!hd.ok()) { tampilError(hd); return; }
-                                        tampilPesan("Artefak " + nama + " terhapus.");
-                                    })));
-                }
-            });
-        });
-    }
-
-    // ---------- 10 lindungi tanda tangan ulang, 11 kunci terikat ----------
-    String kunciSidikJari() { return "sidik_jari_" + owner + "/" + repo; }
-    void menuLindungiTandaTangan() {
-        panelBaru(MENU[9]);
-        teksPanel("Jujur: GitHub dan aplikasi ini tidak bisa mencegah orang menandatangani ulang "
-                + "APK yang sudah mereka unduh. Perlindungan nyata: kunci penandatangan (keystore) "
-                + "tetap rahasia, dan sidik jari SHA-256 sertifikat Anda dicatat supaya APK asli "
-                + "bisa dibedakan dari APK palsu hasil tanda tangan ulang.");
-        String sidik = Ui.prefs(this).getString(kunciSidikJari(), "");
-        teksPanel(sidik.isEmpty() ? "Sidik jari sertifikat belum dicatat untuk repo ini."
-                : "Sidik jari sertifikat tercatat: " + sidik);
-        EditText kolomSidik = kolomPanel("Sidik jari SHA-256 sertifikat Anda",
-                "Contoh: AB:CD:...", sidik, false);
-        tombolPanel("Simpan sidik jari sertifikat", v -> {
-            Ui.prefs(this).edit().putString(kunciSidikJari(),
-                    kolomSidik.getText().toString().trim()).apply();
-            teksPanel("Sidik jari tersimpan di HP ini untuk repo " + owner + "/" + repo + ".");
-            Ui.nadaSelesai(this);
-        });
-        if (GitHubApi.sudahLogin(this)) {
-            tombolPanel("Periksa aset rilis (nama, ukuran, sidik berkas dari GitHub)", v ->
-                    latar("Memeriksa aset rilis...", () -> {
-                        GitHubApi.Hasil h = GitHubApi.get(this, jalurRepo() + "/releases?per_page=5");
-                        if (!h.ok()) { tampilError(h); return; }
-                        List<String> rilis = GitHubApi.objekArray(h.isi);
-                        runOnUiThread(() -> {
-                            if (rilis.isEmpty()) teksPanel("Belum ada rilis.");
-                            for (String rel : rilis) {
-                                teksPanel("Rilis " + GitHubApi.ambilString(rel, "tag_name") + ":");
-                                for (String aset : GitHubApi.objekArray(
-                                        GitHubApi.ambilMentah(rel, "assets"))) {
-                                    String digest = GitHubApi.ambilString(aset, "digest");
-                                    teksPanel("- " + GitHubApi.ambilString(aset, "name") + ", "
-                                            + ukuran(GitHubApi.ambilAngka(aset, "size", 0))
-                                            + (digest.isEmpty() ? ", GitHub tidak memberi sidik berkas"
-                                            : ", sidik berkas " + digest));
-                                }
-                            }
-                        });
-                    }));
-            tombolPanel("Tulis catatan perlindungan ke repo (PERLINDUNGAN.txt)", v ->
-                    konfirmasi("Tulis PERLINDUNGAN.txt ke repo berisi peringatan tanda tangan ulang?", () ->
-                            latar("Menulis catatan perlindungan...", () -> {
-                                String isiCatatan = "PERLINDUNGAN TANDA TANGAN\n"
-                                        + "APK resmi " + owner + "/" + repo + " hanya dari rilis repo ini.\n"
-                                        + "Sidik jari SHA-256 sertifikat resmi: "
-                                        + Ui.prefs(this).getString(kunciSidikJari(), "(belum dicatat)") + "\n"
-                                        + "APK dengan sidik jari berbeda adalah hasil tanda tangan ulang pihak lain.\n";
-                                String err = unggahBerkasRepo("PERLINDUNGAN.txt",
-                                        isiCatatan.getBytes(StandardCharsets.UTF_8),
-                                        "Catatan perlindungan tanda tangan");
-                                if (err != null) tampilPesan("Gagal menulis catatan: " + err);
-                                else tampilPesan("PERLINDUNGAN.txt tertulis di repo.");
-                            })));
-        }
-    }
-    void menuKunciTandaTangan() {
-        panelBaru(MENU[10]);
-        String paketTerikat = Ui.prefs(this).getString("paket_terikat_" + owner + "/" + repo, "");
-        String sidik = Ui.prefs(this).getString(kunciSidikJari(), "");
-        teksPanel("Kunci terikat tanda tangan mengikat nama paket aplikasi dengan sidik jari "
-                + "sertifikat penandatangan, supaya jelas APK mana yang resmi.");
-        teksPanel("Nama paket terikat: " + (paketTerikat.isEmpty() ? "belum dicatat" : paketTerikat));
-        teksPanel("Sidik jari terikat: " + (sidik.isEmpty() ? "belum dicatat, isi di menu 10" : sidik));
-        EditText kolomPaket = kolomPanel("Nama paket aplikasi", "Contoh: com.pla.aplikasi", paketTerikat, false);
-        tombolPanel("Simpan ikatan nama paket", v -> {
-            Ui.prefs(this).edit().putString("paket_terikat_" + owner + "/" + repo,
-                    kolomPaket.getText().toString().trim()).apply();
-            teksPanel("Nama paket terikat tersimpan.");
-            Ui.nadaSelesai(this);
-        });
-        if (GitHubApi.sudahLogin(this))
-            tombolPanel("Periksa secret kunci tanda tangan di GitHub", v ->
-                    periksaSecretTandaTangan());
-    }
-    void periksaSecretTandaTangan() {
-        latar("Memeriksa nama secret di GitHub...", () -> {
-            GitHubApi.Hasil h = GitHubApi.get(this, jalurRepo() + "/actions/secrets?per_page=100");
-            if (!h.ok()) { tampilError(h); return; }
-            List<String> secrets = GitHubApi.objekArray(GitHubApi.ambilMentah(h.isi, "secrets"));
-            List<String> nama = new ArrayList<>();
-            for (String s : secrets) nama.add(GitHubApi.ambilString(s, "name"));
-            String[] dicari = {"KEYSTORE", "SIGNING", "KEY_ALIAS", "KEY_PASSWORD", "STORE_PASSWORD"};
-            runOnUiThread(() -> {
-                teksPanel("Secret yang ada (nama saja, nilai tidak pernah bisa dibaca): "
-                        + (nama.isEmpty() ? "tidak ada" : String.join(", ", nama)));
-                for (String d : dicari) {
-                    boolean ada = false;
-                    for (String n : nama) if (n.toUpperCase(Locale.US).contains(d)) ada = true;
-                    teksPanel(d + ": " + (ada ? "ada secret yang cocok" : "belum ada"));
-                }
-            });
-        });
-    }
-
-    // ---------- 12 buat rilis & unggah APK ----------
-    void menuBuatRilis() {
-        if (!wajibLogin()) return;
-        panelBaru(MENU[11]);
-        EditText tag = kolomPanel("Tag rilis", "Contoh: v1.0.0", "", false);
-        EditText nama = kolomPanel("Nama rilis (boleh kosong)", "Contoh: Rilis pertama", "", false);
-        EditText catatan = kolomPanel("Catatan rilis", "Apa yang berubah di rilis ini", "", true);
-        CheckBox draf = Ui.centang(this, panel, "Simpan sebagai draf");
-        CheckBox prarilis = Ui.centang(this, panel, "Tandai prarilis (pre-release)");
-        tombolPanel("Buat rilis", v -> {
-            String t = tag.getText().toString().trim();
-            if (t.isEmpty()) { Ui.toast(this, "Isi tag rilis dulu, contoh v1.0.0"); return; }
-            String badan = "{\"tag_name\":" + GitHubApi.kutip(t)
-                    + ",\"name\":" + GitHubApi.kutip(nama.getText().toString().trim())
-                    + ",\"body\":" + GitHubApi.kutip(catatan.getText().toString())
-                    + ",\"draft\":" + draf.isChecked()
-                    + ",\"prerelease\":" + prarilis.isChecked() + "}";
-            latar("Membuat rilis " + t + "...", () -> {
-                GitHubApi.Hasil h = GitHubApi.post(this, jalurRepo() + "/releases", badan);
-                if (!h.ok()) { tampilError(h); return; }
-                rilisTerakhirId = GitHubApi.ambilAngka(h.isi, "id", -1);
-                rilisTerakhirTag = t;
-                String url = GitHubApi.ambilString(h.isi, "html_url");
-                runOnUiThread(() -> {
-                    teksPanel("Rilis " + t + " dibuat: " + url);
-                    teksPanel("Sekarang ketuk tombol unggah APK di bawah untuk menambah aset.");
-                    Ui.nadaSelesai(this);
-                });
-            });
-        });
-        tombolPanel("Pilih APK dari HP dan unggah ke rilis terakhir", v -> {
-            if (rilisTerakhirId < 0) {
-                Ui.toast(this, "Buat rilis dulu, atau pilih rilis di menu 13");
-                teksPanel("Belum ada rilis yang dibuat di layar ini. Ketuk Buat rilis dulu.");
-                return;
-            }
-            pilihBerkasDariHp((namaBerkas, data) -> {
-                String url = "https://uploads.github.com" + jalurRepo() + "/releases/"
-                        + rilisTerakhirId + "/assets?name=" + GitHubApi.kueri(namaBerkas);
-                latar("Mengunggah " + namaBerkas + " ke rilis " + rilisTerakhirTag + "...", () -> {
-                    String tipe = namaBerkas.toLowerCase(Locale.US).endsWith(".apk")
-                            ? "application/vnd.android.package-archive" : "application/octet-stream";
-                    GitHubApi.Hasil h = GitHubApi.unggahAset(this, url, data, tipe);
-                    if (!h.ok()) { tampilError(h); return; }
-                    tampilPesan("Aset " + namaBerkas + " terunggah ke rilis " + rilisTerakhirTag
-                            + ", " + ukuran(data.length) + ".");
-                    runOnUiThread(() -> Ui.nadaSelesai(this));
-                });
-            });
-        });
-    }
-
-    // ---------- 13 daftar & hapus rilis ----------
-    void menuDaftarRilis() {
-        if (!wajibLogin()) return;
-        panelBaru(MENU[12]);
-        latar("Memuat daftar rilis...", () -> {
-            GitHubApi.Hasil h = GitHubApi.get(this, jalurRepo() + "/releases?per_page=30");
-            if (!h.ok()) { tampilError(h); return; }
-            List<String> rilis = GitHubApi.objekArray(h.isi);
-            runOnUiThread(() -> {
-                teksPanel(rilis.size() + " rilis.");
-                for (String rel : rilis) {
-                    long id = GitHubApi.ambilAngka(rel, "id", 0);
-                    String tag = GitHubApi.ambilString(rel, "tag_name");
-                    String nama = GitHubApi.ambilString(rel, "name");
-                    boolean draf = GitHubApi.ambilBoolean(rel, "draft", false);
-                    List<String> aset = GitHubApi.objekArray(GitHubApi.ambilMentah(rel, "assets"));
-                    teksPanel("Rilis " + tag + (nama.isEmpty() ? "" : ", " + nama)
-                            + (draf ? ", draf" : "") + ", " + aset.size() + " aset, "
-                            + tanggalRapi(GitHubApi.ambilString(rel, "created_at")));
-                    for (String a : aset) {
-                        String namaAset = GitHubApi.ambilString(a, "name");
-                        String url = GitHubApi.ambilString(a, "url");
-                        tombolPanel("Unduh aset " + namaAset + " dari rilis " + tag,
-                                v -> unduhKePlaProjects(url, namaAset));
-                    }
-                    tombolPanel("Unggah APK ke rilis " + tag, v -> {
-                        rilisTerakhirId = id;
-                        rilisTerakhirTag = tag;
-                        menuBuatRilis();
-                        teksPanel("Rilis " + tag + " dipilih. Ketuk Pilih APK dari HP dan unggah.");
-                    });
-                    tombolPanel("Hapus rilis " + tag, v ->
-                            konfirmasi("Hapus rilis " + tag + "? Tag-nya tetap ada, asetnya hilang.", () ->
-                                    latar("Menghapus rilis " + tag + "...", () -> {
-                                        GitHubApi.Hasil hd = GitHubApi.hapus(this,
-                                                jalurRepo() + "/releases/" + id);
-                                        if (!hd.ok()) { tampilError(hd); return; }
-                                        tampilPesan("Rilis " + tag + " terhapus. Tag tetap ada di repo.");
-                                    })));
-                }
-            });
-        });
-    }
-
-    // ---------- 14 riwayat commit ----------
-    void menuRiwayatCommit() {
-        if (!wajibLogin()) return;
-        panelBaru(MENU[13]);
-        latar("Memuat riwayat commit...", () -> {
-            GitHubApi.Hasil h = GitHubApi.get(this, jalurRepo() + "/commits?per_page=30");
-            if (!h.ok()) { tampilError(h); return; }
-            List<String> commits = GitHubApi.objekArray(h.isi);
-            runOnUiThread(() -> {
-                teksPanel(commits.size() + " commit terakhir. Ketuk commit untuk pilihan kembalikan.");
-                for (String c : commits) {
-                    String sha = GitHubApi.ambilString(c, "sha");
-                    String objekCommit = GitHubApi.ambilMentah(c, "commit");
-                    String pesan = GitHubApi.ambilString(objekCommit, "message");
-                    String baris1 = pesan.split("\n")[0];
-                    String penulis = GitHubApi.ambilString(
-                            GitHubApi.ambilMentah(objekCommit, "author"), "name");
-                    String tanggal = GitHubApi.ambilString(
-                            GitHubApi.ambilMentah(objekCommit, "author"), "date");
-                    tombolPanel("Commit " + sha.substring(0, Math.min(7, sha.length()))
-                            + ": " + baris1 + ", oleh " + penulis + ", " + tanggalRapi(tanggal),
-                            v -> pilihanCommit(sha, baris1));
-                }
-            });
-        });
-    }
-    void pilihanCommit(String sha, String pesan) {
-        teksPanel("Commit dipilih: " + sha + " (" + pesan + ")");
-        tombolPanel("Lihat berkas yang berubah di commit ini", v ->
-                latar("Memuat rincian commit...", () -> {
-                    GitHubApi.Hasil h = GitHubApi.get(this, jalurRepo() + "/commits/" + sha);
-                    if (!h.ok()) { tampilError(h); return; }
-                    List<String> berkas = GitHubApi.objekArray(GitHubApi.ambilMentah(h.isi, "files"));
-                    runOnUiThread(() -> {
-                        teksPanel(berkas.size() + " berkas berubah:");
-                        for (String f : berkas)
-                            teksPanel("- " + GitHubApi.ambilString(f, "filename") + " ("
-                                    + GitHubApi.ambilString(f, "status") + ", +"
-                                    + GitHubApi.ambilAngka(f, "additions", 0) + " -"
-                                    + GitHubApi.ambilAngka(f, "deletions", 0) + ")");
-                    });
-                }));
-        tombolPanel("Buat cabang cadangan dari commit ini (aman)", v -> {
-            String namaCabang = "cadangan-" + sha.substring(0, Math.min(7, sha.length()));
-            latar("Membuat cabang " + namaCabang + "...", () -> {
-                GitHubApi.Hasil h = GitHubApi.post(this, jalurRepo() + "/git/refs",
-                        "{\"ref\":" + GitHubApi.kutip("refs/heads/" + namaCabang)
-                                + ",\"sha\":" + GitHubApi.kutip(sha) + "}");
-                if (!h.ok()) { tampilError(h); return; }
-                tampilPesan("Cabang " + namaCabang + " dibuat dari commit ini.");
-            });
-        });
-        tombolPanel("Kembalikan cabang " + cabangBawaan + " ke commit ini (paksa)", v ->
-                konfirmasi("PERINGATAN: cabang " + cabangBawaan + " dipaksa mundur ke commit "
-                        + sha.substring(0, Math.min(7, sha.length()))
-                        + ". Commit sesudahnya hilang dari cabang ini. Lanjut?", () ->
-                        latar("Mengembalikan cabang " + cabangBawaan + "...", () -> {
-                            GitHubApi.Hasil h = GitHubApi.patch(this,
-                                    jalurRepo() + "/git/refs/heads/" + GitHubApi.pathRepo(cabangBawaan),
-                                    "{\"sha\":" + GitHubApi.kutip(sha) + ",\"force\":true}");
-                            if (!h.ok()) { tampilError(h); return; }
-                            tampilPesan("Cabang " + cabangBawaan + " dikembalikan ke commit "
-                                    + sha.substring(0, Math.min(7, sha.length())) + ".");
-                        })));
-    }
-
-    // ---------- 15 secrets & variables ----------
-    void menuSecretsVariables() {
-        if (!wajibLogin()) return;
-        panelBaru(MENU[14]);
-        teksPanel("Nilai secret tidak pernah bisa dibaca kembali dari GitHub, hanya namanya. "
-                + "Membuat secret baru harus lewat web GitHub karena GitHub mewajibkan enkripsi "
-                + "khusus (libsodium) yang tidak ditanam di aplikasi ringan ini. "
-                + "Variables bisa dibuat, diubah, dan dihapus dari sini.");
-        tombolPanel("Tampilkan secrets dan variables", v -> latar("Memuat secrets dan variables...", () -> {
-            GitHubApi.Hasil hs = GitHubApi.get(this, jalurRepo() + "/actions/secrets?per_page=100");
-            GitHubApi.Hasil hv = GitHubApi.get(this, jalurRepo() + "/actions/variables?per_page=100");
-            runOnUiThread(() -> {
-                if (!hs.ok()) teksPanel("Secrets gagal dimuat: " + hs.pesanError());
-                else {
-                    List<String> secrets = GitHubApi.objekArray(GitHubApi.ambilMentah(hs.isi, "secrets"));
-                    teksPanel(secrets.size() + " secret:");
-                    for (String s : secrets) {
-                        String nama = GitHubApi.ambilString(s, "name");
-                        tombolPanel("Hapus secret " + nama, v2 ->
-                                konfirmasi("Hapus secret " + nama + "?", () ->
-                                        latar("Menghapus secret " + nama + "...", () -> {
-                                            GitHubApi.Hasil hd = GitHubApi.hapus(this, jalurRepo()
-                                                    + "/actions/secrets/" + GitHubApi.seg(nama));
-                                            if (!hd.ok()) { tampilError(hd); return; }
-                                            tampilPesan("Secret " + nama + " terhapus.");
-                                        })));
-                    }
-                }
-                if (!hv.ok()) teksPanel("Variables gagal dimuat: " + hv.pesanError());
-                else {
-                    List<String> vars = GitHubApi.objekArray(GitHubApi.ambilMentah(hv.isi, "variables"));
-                    teksPanel(vars.size() + " variable:");
-                    for (String var : vars) {
-                        String nama = GitHubApi.ambilString(var, "name");
-                        String nilai = GitHubApi.ambilString(var, "value");
-                        teksPanel("- " + nama + " = " + nilai);
-                        tombolPanel("Hapus variable " + nama, v2 ->
-                                konfirmasi("Hapus variable " + nama + "?", () ->
-                                        latar("Menghapus variable " + nama + "...", () -> {
-                                            GitHubApi.Hasil hd = GitHubApi.hapus(this, jalurRepo()
-                                                    + "/actions/variables/" + GitHubApi.seg(nama));
-                                            if (!hd.ok()) { tampilError(hd); return; }
-                                            tampilPesan("Variable " + nama + " terhapus.");
-                                        })));
-                    }
-                }
-            });
-        }));
-        EditText namaVar = kolomPanel("Nama variable baru", "Contoh: NAMA_APLIKASI", "", false);
-        EditText nilaiVar = kolomPanel("Nilai variable", "Nilai variable", "", false);
-        tombolPanel("Buat variable", v -> {
-            String n = namaVar.getText().toString().trim();
-            if (n.isEmpty()) { Ui.toast(this, "Isi nama variable"); return; }
-            latar("Membuat variable " + n + "...", () -> {
-                GitHubApi.Hasil h = GitHubApi.post(this, jalurRepo() + "/actions/variables",
-                        "{\"name\":" + GitHubApi.kutip(n) + ",\"value\":"
-                                + GitHubApi.kutip(nilaiVar.getText().toString()) + "}");
-                if (!h.ok()) { tampilError(h); return; }
-                tampilPesan("Variable " + n + " dibuat.");
-            });
-        });
-        tombolPanel("Buat secret baru di web GitHub", v ->
-                bukaBrowser(tautanWeb() + "/settings/secrets/actions/new"));
-    }
-
-    // ---------- 16 info repo ----------
-    void menuInfoRepo() {
-        if (!wajibLogin()) return;
-        panelBaru(MENU[15]);
-        latar("Memuat info repositori...", () -> {
-            GitHubApi.Hasil h = GitHubApi.get(this, jalurRepo());
-            if (!h.ok()) { tampilError(h); return; }
-            String j = h.isi;
-            cabangBawaan = GitHubApi.ambilString(j, "default_branch");
-            runOnUiThread(() -> {
-                teksPanel("Nama: " + GitHubApi.ambilString(j, "full_name"));
-                teksPanel("Keterangan: " + GitHubApi.ambilString(j, "description"));
-                teksPanel("Status: " + (GitHubApi.ambilBoolean(j, "private", false) ? "privat" : "publik"));
-                teksPanel("Cabang bawaan: " + cabangBawaan);
-                teksPanel("Bahasa utama: " + GitHubApi.ambilString(j, "language"));
-                teksPanel("Ukuran repo: " + ukuran(GitHubApi.ambilAngka(j, "size", 0) * 1024));
-                teksPanel("Bintang: " + GitHubApi.ambilAngka(j, "stargazers_count", 0)
-                        + ", fork: " + GitHubApi.ambilAngka(j, "forks_count", 0)
-                        + ", isu terbuka: " + GitHubApi.ambilAngka(j, "open_issues_count", 0));
-                teksPanel("Dibuat: " + tanggalRapi(GitHubApi.ambilString(j, "created_at"))
-                        + ", terakhir diubah: " + tanggalRapi(GitHubApi.ambilString(j, "updated_at")));
-                teksPanel("Tautan: " + GitHubApi.ambilString(j, "html_url"));
-                String lisensi = GitHubApi.ambilString(GitHubApi.ambilMentah(j, "license"), "name");
-                teksPanel("Lisensi: " + (lisensi.isEmpty() ? "tidak ada" : lisensi));
-            });
-        });
-    }
-
-    // ---------- 18 privasi ----------
-    void menuPrivasi() {
-        if (!wajibLogin()) return;
-        panelBaru(MENU[17]);
-        latar("Memeriksa status privasi...", () -> {
-            GitHubApi.Hasil h = GitHubApi.get(this, jalurRepo());
-            if (!h.ok()) { tampilError(h); return; }
-            boolean privat = GitHubApi.ambilBoolean(h.isi, "private", false);
-            runOnUiThread(() -> {
-                teksPanel("Status sekarang: " + (privat ? "privat" : "publik"));
-                tombolPanel(privat ? "Jadikan publik" : "Jadikan privat", v ->
-                        konfirmasi("Ubah repo ini menjadi " + (privat ? "publik" : "privat") + "?", () ->
-                                latar("Mengubah status privasi...", () -> {
-                                    GitHubApi.Hasil hp = GitHubApi.patch(this, jalurRepo(),
-                                            "{\"private\":" + !privat + "}");
-                                    if (!hp.ok()) { tampilError(hp); return; }
-                                    tampilPesan("Repo sekarang " + (!privat ? "privat" : "publik") + ".");
-                                })));
-                teksPanel("Catatan: GitHub Pages dari repo privat butuh paket berbayar; "
-                        + "bila ditolak, sebab dari GitHub ditampilkan apa adanya.");
-            });
-        });
-    }
-
-    // ---------- 19 ganti nama ----------
-    void menuGantiNama() {
-        if (!wajibLogin()) return;
-        panelBaru(MENU[18]);
-        EditText namaBaru = kolomPanel("Nama repo baru", "Nama baru", repo, false);
-        tombolPanel("Ganti nama repositori", v -> {
-            String n = namaBaru.getText().toString().trim();
-            if (!MesinProyek.namaRepoSah(n)) {
-                Ui.toast(this, "Nama tidak sah: hanya huruf, angka, titik, strip, garis bawah");
-                return;
-            }
-            konfirmasi("Ganti nama repo menjadi " + n + "? Tautan lama akan dialihkan GitHub.", () ->
-                    latar("Mengganti nama repo...", () -> {
-                        GitHubApi.Hasil h = GitHubApi.patch(this, jalurRepo(),
-                                "{\"name\":" + GitHubApi.kutip(n) + "}");
-                        if (!h.ok()) { tampilError(h); return; }
-                        repo = GitHubApi.ambilString(h.isi, "name");
-                        runOnUiThread(() -> {
-                            judulView.setText(owner + "/" + repo);
-                            judulView.setContentDescription(owner + "/" + repo);
-                            teksPanel("Nama repo sekarang " + owner + "/" + repo
-                                    + ". Tautan: " + tautanWeb());
-                            Ui.nadaSelesai(this);
-                        });
-                    }));
-        });
-    }
-
-    // ---------- 22 Pages ----------
-    void menuPages() {
-        if (!wajibLogin()) return;
-        panelBaru(MENU[21]);
-        String jalur = jalurRepo() + "/pages";
-        tombolPanel("Lihat status situs web", v -> latar("Memeriksa GitHub Pages...", () -> {
-            GitHubApi.Hasil h = GitHubApi.get(this, jalur);
-            if (!h.ok()) { tampilError(h); return; }
-            String url = GitHubApi.ambilString(h.isi, "html_url");
-            String st = GitHubApi.ambilString(h.isi, "status");
-            runOnUiThread(() -> {
-                teksPanel("Situs web aktif: " + url + (st.isEmpty() ? "" : ", status " + st));
-                tombolPanel("Buka situs web di peramban", v2 -> bukaBrowser(url));
-                tombolPanel("Salin alamat situs web", v2 -> salin("Alamat situs web", url));
-            });
-        }));
-        EditText cabang = kolomPanel("Cabang sumber situs web", "main", cabangBawaan, false);
-        tombolPanel("Aktifkan situs web dari cabang ini", v ->
-                latar("Mengaktifkan GitHub Pages...", () -> {
-                    String cb = cabang.getText().toString().trim();
-                    GitHubApi.Hasil h = GitHubApi.post(this, jalur,
-                            "{\"source\":{\"branch\":" + GitHubApi.kutip(cb.isEmpty() ? "main" : cb)
-                                    + ",\"path\":\"/\"}}");
-                    if (!h.ok()) { tampilError(h); return; }
-                    tampilPesan("Situs web diaktifkan: " + GitHubApi.ambilString(h.isi, "html_url")
-                            + ". Tunggu beberapa menit sampai bisa dibuka.");
-                }));
-        tombolPanel("Nonaktifkan situs web", v ->
-                konfirmasi("Nonaktifkan GitHub Pages repo ini?", () ->
-                        latar("Menonaktifkan GitHub Pages...", () -> {
-                            GitHubApi.Hasil h = GitHubApi.hapus(this, jalur);
-                            if (!h.ok()) { tampilError(h); return; }
-                            tampilPesan("Situs web dinonaktifkan.");
-                        })));
-    }
-
-    // ---------- 23 tautan ----------
-    void menuTautan() {
-        panelBaru(MENU[22]);
-        String[][] tautan = {
-                {"Tautan web repo", tautanWeb()},
-                {"Tautan klon HTTPS", tautanWeb() + ".git"},
-                {"Tautan klon SSH", "git@github.com:" + owner + "/" + repo + ".git"},
-                {"Tautan rilis", tautanWeb() + "/releases"},
-                {"Tautan Actions (pembangunan)", tautanWeb() + "/actions"},
-                {"Tautan API", "https://api.github.com/repos/" + owner + "/" + repo}};
-        for (String[] t : tautan) {
-            teksPanel(t[0] + ": " + t[1]);
-            tombolPanel("Salin " + t[0].toLowerCase(Locale.US), v -> salin(t[0], t[1]));
-        }
-    }
-
-    // ---------- 24 hapus repo ----------
-    void menuHapusRepo() {
-        if (!wajibLogin()) return;
-        panelBaru(MENU[23]);
-        teksPanel("PERINGATAN: menghapus repo bersifat permanen, semua berkas, rilis, dan riwayat hilang. "
-                + "Unduh ZIP cadangan dulu lewat menu 17. Token harus punya izin delete_repo.");
-        EditText ketik = kolomPanel("Ketik nama repo persis untuk pengaman: " + repo,
-                "Ketik " + repo, "", false);
-        tombolPanel("Hapus repositori permanen", v -> {
-            if (!ketik.getText().toString().trim().equals(repo)) {
-                Ui.toast(this, "Nama yang diketik tidak sama persis, penghapusan dibatalkan");
-                teksPanel("Penghapusan dibatalkan: nama yang diketik tidak sama persis dengan " + repo + ".");
-                return;
-            }
-            konfirmasi("Benar-benar hapus permanen repo " + owner + "/" + repo + "?", () ->
-                    latar("Menghapus repo " + owner + "/" + repo + "...", () -> {
-                        GitHubApi.Hasil h = GitHubApi.hapus(this, jalurRepo());
-                        if (!h.ok()) { tampilError(h); return; }
-                        runOnUiThread(() -> {
-                            Ui.toast(this, "Repo " + repo + " terhapus permanen");
-                            finish();
-                        });
-                    }));
-        });
-    }
-
-    // ---------- 25 fork ----------
-    void menuFork() {
-        if (!wajibLogin()) return;
-        panelBaru(MENU[24]);
-        teksPanel("Duplikat (fork) membuat salinan repo ini ke akun Anda di GitHub.");
-        tombolPanel("Duplikat repositori ini (fork)", v ->
-                konfirmasi("Fork repo " + owner + "/" + repo + " ke akun Anda?", () ->
-                        latar("Menduplikat repo...", () -> {
-                            GitHubApi.Hasil h = GitHubApi.post(this, jalurRepo() + "/forks", "{}");
-                            if (!h.ok()) { tampilError(h); return; }
-                            String penuh = GitHubApi.ambilString(h.isi, "full_name");
-                            String ownerBaru = GitHubApi.ambilString(
-                                    GitHubApi.ambilMentah(h.isi, "owner"), "login");
-                            String namaBaru = GitHubApi.ambilString(h.isi, "name");
-                            runOnUiThread(() -> {
-                                teksPanel("Fork dibuat: " + penuh
-                                        + ". GitHub mungkin butuh beberapa saat menyalin isinya.");
-                                tombolPanel("Buka fork " + penuh, v2 -> {
-                                    Intent i = new Intent(this, RepoDetailActivity.class);
-                                    i.putExtra("owner", ownerBaru);
-                                    i.putExtra("repo", namaBaru);
-                                    startActivity(i);
-                                });
-                                Ui.nadaSelesai(this);
-                            });
-                        })));
-    }
-
-    // ---------- 26 pratinjau ikon & nama ----------
-    void menuPratinjau() {
-        panelBaru(MENU[25]);
-        String namaSimpan = Ui.prefs(this).getString("nama_app_" + owner + "/" + repo, repo);
-        String paketSimpan = Ui.prefs(this).getString("paket_terikat_" + owner + "/" + repo, "");
-        EditText namaApp = kolomPanel("Nama aplikasi di layar utama", "Nama aplikasi", namaSimpan, false);
-        EditText paketApp = kolomPanel("Nama paket aplikasi", "Contoh: com.pla.aplikasi", paketSimpan, false);
-        tombolPanel("Tampilkan pratinjau", v -> {
-            String n = namaApp.getText().toString().trim();
-            String p = paketApp.getText().toString().trim();
-            Ui.prefs(this).edit().putString("nama_app_" + owner + "/" + repo, n)
-                    .putString("paket_terikat_" + owner + "/" + repo, p).apply();
-            teksPanel("Pratinjau layar utama: ikon aplikasi, di bawahnya nama \"" + n + "\""
-                    + (p.isEmpty() ? "" : ", nama paket " + p)
-                    + ". TalkBack akan membacanya sebagai \"" + n + "\".");
-            teksPanel("Ini pratinjau nama. Berkas ikon di repo dicek dengan tombol di bawah; "
-                    + "gambar ikon tidak dinilai dari layar ini.");
-        });
-        if (GitHubApi.sudahLogin(this))
-            tombolPanel("Baca nama aplikasi dari AndroidManifest.xml repo", v ->
-                    latar("Membaca AndroidManifest.xml...", () -> {
-                        String[] hasil = ambilBerkasTeks("app/src/main/AndroidManifest.xml");
-                        if (hasil[0] == null) { tampilPesan(hasil[1]); return; }
-                        Matcher m = Pattern.compile("android:label=\"([^\"]*)\"").matcher(hasil[0]);
-                        String label = m.find() ? m.group(1) : "";
-                        Matcher mp = Pattern.compile("package=\"([^\"]*)\"").matcher(hasil[0]);
-                        String paketManifest = mp.find() ? mp.group(1) : "";
-                        runOnUiThread(() -> {
-                            teksPanel("Label di manifest: " + (label.isEmpty() ? "tidak ditemukan" : label));
-                            if (!paketManifest.isEmpty())
-                                teksPanel("Paket di manifest: " + paketManifest);
-                            if (!label.isEmpty() && !label.startsWith("@"))
-                                namaApp.setText(label);
-                        });
-                    }));
-    }
-
-    // ---------- 27 pulihkan ZIP ----------
-    void menuPulihkanZip() {
-        panelBaru(MENU[26]);
-        File tujuan = new File(folderPlaProjects(), repo + "-pulih");
-        teksPanel("ZIP cadangan diekstrak ke " + tujuan.getAbsolutePath()
-                + ". Berkas nama sama di folder itu akan ditimpa.");
-        tombolPanel("Pilih ZIP cadangan dari HP lalu pulihkan", v ->
-                pilihBerkasDariHp((nama, data) -> new Thread(() -> {
-                    try {
-                        File zipSementara = new File(getCacheDir(), "pulih.zip");
-                        Files.write(zipSementara.toPath(), data);
-                        tujuan.mkdirs();
-                        int n = MesinBerkas.ekstrakZip(zipSementara, tujuan);
-                        tampilPesan(n + " berkas dipulihkan ke " + tujuan.getAbsolutePath()
-                                + ". Unggah kembali ke repo lewat menu 40 bila perlu.");
-                        runOnUiThread(() -> Ui.nadaSelesai(this));
-                    } catch (Exception e) {
-                        tampilPesan("Pulihkan gagal: " + e.getMessage());
-                    }
-                }).start()));
-        File[] anak = folderPlaProjects().listFiles();
-        if (anak != null) for (File f : anak) {
-            if (f.isFile() && f.getName().toLowerCase(Locale.US).endsWith(".zip")) {
-                tombolPanel("Pulihkan dari " + f.getName() + " di PlaProjects", v ->
-                        konfirmasi("Ekstrak " + f.getName() + " ke " + tujuan.getAbsolutePath() + "?", () ->
-                                new Thread(() -> {
-                                    try {
-                                        tujuan.mkdirs();
-                                        int n = MesinBerkas.ekstrakZip(f, tujuan);
-                                        tampilPesan(n + " berkas dipulihkan ke " + tujuan.getAbsolutePath());
-                                        runOnUiThread(() -> Ui.nadaSelesai(this));
-                                    } catch (Exception e) {
-                                        tampilPesan("Pulihkan gagal: " + e.getMessage());
-                                    }
-                                }).start()));
-            }
-        }
-    }
-
-    // ---------- 28 antrean pembuatan ----------
-    String kunciAntrean() { return "antrean_" + owner + "/" + repo; }
-    List<String> bacaAntrean() {
-        String s = Ui.prefs(this).getString(kunciAntrean(), "");
-        List<String> hasil = new ArrayList<>();
-        if (!s.isEmpty()) for (String baris : s.split("\n")) if (!baris.trim().isEmpty()) hasil.add(baris);
-        return hasil;
-    }
-    void simpanAntrean(List<String> antrean) {
-        Ui.prefs(this).edit().putString(kunciAntrean(), String.join("\n", antrean)).apply();
-    }
-    void menuAntrean() {
-        panelBaru(MENU[27]);
-        teksPanel("Antrean tersimpan lokal di HP ini. Jujur: antrean tidak berjalan sendiri "
-                + "saat aplikasi tertutup; ketuk Jalankan pada antrean untuk membangunnya.");
-        EditText cabang = kolomPanel("Cabang antrean baru", "main", cabangBawaan, false);
-        tombolPanel("Tambah antrean pembuatan", v -> {
-            List<String> antrean = bacaAntrean();
-            String cb = cabang.getText().toString().trim();
-            String waktu = new SimpleDateFormat("d MMM yyyy HH:mm", new Locale("id", "ID"))
-                    .format(new Date());
-            antrean.add((cb.isEmpty() ? cabangBawaan : cb) + "|" + waktu);
-            simpanAntrean(antrean);
-            menuAntrean();
-            teksPanel("Antrean ditambah. Total antrean: " + antrean.size());
-        });
-        List<String> antrean = bacaAntrean();
-        teksPanel(antrean.size() + " antrean menunggu.");
-        for (int i = 0; i < antrean.size(); i++) {
-            final int idx = i;
-            String[] bagian = antrean.get(i).split("\\|", 2);
-            String cb = bagian[0];
-            teksPanel("Antrean " + (i + 1) + ": cabang " + cb
-                    + (bagian.length > 1 ? ", ditambah " + bagian[1] : ""));
-            tombolPanel("Jalankan antrean " + (i + 1) + " (cabang " + cb + ")", v -> {
-                if (!wajibLogin()) return;
-                latar("Menjalankan antrean cabang " + cb + "...", () -> {
-                    GitHubApi.Hasil hw = GitHubApi.get(this, jalurRepo() + "/actions/workflows");
-                    if (!hw.ok()) { tampilError(hw); return; }
-                    List<String> wfs = GitHubApi.objekArray(GitHubApi.ambilMentah(hw.isi, "workflows"));
-                    if (wfs.isEmpty()) {
-                        tampilPesan("Repo belum punya workflow. Pasang lewat menu 4 dulu.");
-                        return;
-                    }
-                    long id = GitHubApi.ambilAngka(wfs.get(0), "id", 0);
-                    GitHubApi.Hasil h = GitHubApi.post(this,
-                            jalurRepo() + "/actions/workflows/" + id + "/dispatches",
-                            "{\"ref\":" + GitHubApi.kutip(cb) + "}");
-                    if (!h.ok()) { tampilError(h); return; }
-                    List<String> sisa = bacaAntrean();
-                    if (idx < sisa.size()) sisa.remove(idx);
-                    simpanAntrean(sisa);
-                    tampilPesan("Antrean cabang " + cb + " dijalankan dan dikeluarkan dari antrean. "
-                            + "Cek status di menu 5.");
-                });
-            });
-            tombolPanel("Hapus antrean " + (i + 1), v -> {
-                List<String> sisa = bacaAntrean();
-                if (idx < sisa.size()) sisa.remove(idx);
-                simpanAntrean(sisa);
-                menuAntrean();
-            });
-        }
-        if (!antrean.isEmpty())
-            tombolPanel("Bersihkan semua antrean", v -> {
-                simpanAntrean(new ArrayList<>());
-                menuAntrean();
-            });
-    }
-
-    // ---------- 29 nama paket & versi ----------
-    void menuPaketVersi() {
-        if (!wajibLogin()) return;
-        panelBaru(MENU[28]);
-        EditText pathGradle = kolomPanel("Path berkas gradle aplikasi", "app/build.gradle.kts",
-                "app/build.gradle.kts", false);
-        EditText paket = kolomPanel("Nama paket (applicationId)", "Contoh: com.pla.aplikasi", "", false);
-        EditText kodeVersi = kolomPanel("versionCode (angka, harus naik tiap rilis)", "Contoh: 2", "", false);
-        EditText namaVersi = kolomPanel("versionName", "Contoh: 1.1", "", false);
-        final String[] isiGradle = {null};
-        tombolPanel("Baca nama paket dan versi dari repo", v ->
-                latar("Membaca " + pathGradle.getText().toString().trim() + "...", () -> {
-                    String[] hasil = ambilBerkasTeks(pathGradle.getText().toString().trim());
-                    if (hasil[0] == null) { tampilPesan(hasil[1]); return; }
-                    isiGradle[0] = hasil[0];
-                    String p = cariPola(hasil[0], "applicationId\\s*=\\s*\"([^\"]*)\"");
-                    String vc = cariPola(hasil[0], "versionCode\\s*=\\s*(\\d+)");
-                    String vn = cariPola(hasil[0], "versionName\\s*=\\s*\"([^\"]*)\"");
-                    runOnUiThread(() -> {
-                        paket.setText(p); kodeVersi.setText(vc); namaVersi.setText(vn);
-                        teksPanel("Terbaca: paket " + p + ", versionCode " + vc
-                                + ", versionName " + vn + ". Ubah lalu ketuk Terapkan.");
-                    });
-                }));
-        tombolPanel("Terapkan nama paket dan versi ke repo", v -> {
-            if (isiGradle[0] == null) {
-                Ui.toast(this, "Baca dulu dari repo supaya tidak menimpa isi gradle");
-                teksPanel("Ketuk Baca nama paket dan versi dari repo dulu.");
-                return;
-            }
-            String baru = isiGradle[0];
-            String p = paket.getText().toString().trim();
-            String vc = kodeVersi.getText().toString().trim();
-            String vn = namaVersi.getText().toString().trim();
-            if (!p.isEmpty())
-                baru = baru.replaceAll("applicationId\\s*=\\s*\"[^\"]*\"",
-                        "applicationId = \"" + p + "\"");
-            if (!vc.isEmpty() && vc.matches("\\d+"))
-                baru = baru.replaceAll("versionCode\\s*=\\s*\\d+", "versionCode = " + vc);
-            if (!vn.isEmpty())
-                baru = baru.replaceAll("versionName\\s*=\\s*\"[^\"]*\"",
-                        "versionName = \"" + vn + "\"");
-            if (baru.equals(isiGradle[0])) {
-                teksPanel("Tidak ada yang berubah, atau pola applicationId/versionCode/versionName "
-                        + "tidak ditemukan di berkas gradle itu.");
-                return;
-            }
-            final String isiBaru = baru;
-            String path = pathGradle.getText().toString().trim();
-            konfirmasi("Tulis perubahan paket/versi ke " + path + " di repo?", () ->
-                    latar("Menulis " + path + "...", () -> {
-                        String err = unggahBerkasRepo(path, isiBaru.getBytes(StandardCharsets.UTF_8),
-                                "Atur nama paket dan versi dari PLA");
-                        if (err != null) tampilPesan("Gagal menulis: " + err);
-                        else {
-                            isiGradle[0] = isiBaru;
-                            tampilPesan("Nama paket " + p + ", versionCode " + vc
-                                    + ", versionName " + vn + " tertulis di repo.");
-                        }
-                    }));
-        });
-    }
-    static String cariPola(String teks, String pola) {
-        Matcher m = Pattern.compile(pola).matcher(teks == null ? "" : teks);
-        return m.find() ? m.group(1) : "";
-    }
-
-    // ---------- 30 ikon ----------
-    void menuIkon() {
-        if (!wajibLogin()) return;
-        panelBaru(MENU[29]);
-        teksPanel("Pilih gambar dari HP. Gambar dipotong tengah menjadi persegi, "
-                + "diubah ke 512x512 piksel, disimpan PNG, lalu diunggah ke repo.");
-        EditText pathIkon = kolomPanel("Path ikon di repo", "app/src/main/res/mipmap-xxxhdpi/ic_launcher.png",
-                "app/src/main/res/mipmap-xxxhdpi/ic_launcher.png", false);
-        tombolPanel("Pilih gambar ikon dari HP, potong, lalu unggah", v ->
-                pilihBerkasDariHp((nama, data) -> new Thread(() -> {
-                    try {
-                        Bitmap asli = BitmapFactory.decodeByteArray(data, 0, data.length);
-                        if (asli == null) {
-                            tampilPesan("Berkas " + nama + " bukan gambar yang bisa dibaca.");
-                            return;
-                        }
-                        int sisi = Math.min(asli.getWidth(), asli.getHeight());
-                        Bitmap persegi = Bitmap.createBitmap(asli,
-                                (asli.getWidth() - sisi) / 2, (asli.getHeight() - sisi) / 2,
-                                sisi, sisi);
-                        Bitmap kecil = Bitmap.createScaledBitmap(persegi, 512, 512, true);
-                        ByteArrayOutputStream o = new ByteArrayOutputStream();
-                        kecil.compress(Bitmap.CompressFormat.PNG, 100, o);
-                        byte[] png = o.toByteArray();
-                        File lokal = new File(folderPlaProjects(), repo + "-ikon-512.png");
-                        Files.write(lokal.toPath(), png);
-                        String path = pathIkon.getText().toString().trim();
-                        String err = unggahBerkasRepo(path, png, "Unggah ikon aplikasi dari PLA");
-                        if (err != null) tampilPesan("Ikon terpotong dan tersimpan di "
-                                + lokal.getAbsolutePath() + ", tetapi unggah gagal: " + err);
-                        else {
-                            tampilPesan("Ikon 512x512 terunggah ke " + path
-                                    + " dan tersimpan di " + lokal.getAbsolutePath());
-                            runOnUiThread(() -> Ui.nadaSelesai(this));
-                        }
-                    } catch (Exception e) {
-                        tampilPesan("Gagal memproses ikon: " + e.getMessage());
-                    }
-                }).start()));
-    }
-
-    // ---------- 31 izin aplikasi ----------
-    void menuIzin() {
-        if (!wajibLogin()) return;
-        panelBaru(MENU[30]);
-        EditText pathManifest = kolomPanel("Path AndroidManifest.xml", "app/src/main/AndroidManifest.xml",
-                "app/src/main/AndroidManifest.xml", false);
-        final String[] isiManifest = {null};
-        tombolPanel("Baca daftar izin dari manifest repo", v ->
-                latar("Membaca manifest...", () -> {
-                    String[] hasil = ambilBerkasTeks(pathManifest.getText().toString().trim());
-                    if (hasil[0] == null) { tampilPesan(hasil[1]); return; }
-                    isiManifest[0] = hasil[0];
-                    List<String> izin = daftarIzin(hasil[0]);
-                    runOnUiThread(() -> {
-                        teksPanel(izin.size() + " izin di manifest:");
-                        for (String z : izin) {
-                            teksPanel("- " + z);
-                            tombolPanel("Hapus izin " + namaPendekIzin(z), v2 ->
-                                    konfirmasi("Hapus izin " + z + " dari manifest?", () ->
-                                            tulisManifest(pathManifest.getText().toString().trim(),
-                                                    hapusIzinDariManifest(isiManifest[0], z),
-                                                    "Hapus izin " + namaPendekIzin(z), isiManifest)));
-                        }
-                    });
-                }));
-        EditText izinBaru = kolomPanel("Izin baru (nama pendek atau lengkap)",
-                "Contoh: INTERNET atau android.permission.CAMERA", "", false);
-        tombolPanel("Tambah izin ke manifest repo", v -> {
-            if (isiManifest[0] == null) {
-                Ui.toast(this, "Baca manifest dulu");
-                teksPanel("Ketuk Baca daftar izin dari manifest repo dulu.");
-                return;
-            }
-            String z = izinBaru.getText().toString().trim().toUpperCase(Locale.US);
-            if (z.isEmpty()) { Ui.toast(this, "Isi izin baru"); return; }
-            if (!z.contains(".")) z = "android.permission." + z;
-            final String izinAkhir = z;
-            if (isiManifest[0].contains(izinAkhir)) {
-                teksPanel("Izin " + izinAkhir + " sudah ada di manifest.");
-                return;
-            }
-            konfirmasi("Tambah izin " + izinAkhir + " ke manifest?", () ->
-                    tulisManifest(pathManifest.getText().toString().trim(),
-                            tambahIzinKeManifest(isiManifest[0], izinAkhir),
-                            "Tambah izin " + namaPendekIzin(izinAkhir), isiManifest));
-        });
-    }
-    static List<String> daftarIzin(String manifest) {
-        List<String> hasil = new ArrayList<>();
-        Matcher m = Pattern.compile("<uses-permission[^>]*android:name=\"([^\"]*)\"")
-                .matcher(manifest == null ? "" : manifest);
-        while (m.find()) hasil.add(m.group(1));
-        return hasil;
-    }
-    static String namaPendekIzin(String izin) {
-        int titik = izin.lastIndexOf('.');
-        return titik < 0 ? izin : izin.substring(titik + 1);
-    }
-    static String tambahIzinKeManifest(String manifest, String izin) {
-        String baris = "    <uses-permission android:name=\"" + izin + "\"/>\n";
-        int posApp = manifest.indexOf("<application");
-        if (posApp >= 0) return manifest.substring(0, posApp) + baris + "    "
-                + manifest.substring(posApp);
-        int posTutup = manifest.lastIndexOf("</manifest>");
-        if (posTutup >= 0) return manifest.substring(0, posTutup) + baris + manifest.substring(posTutup);
-        return manifest + "\n" + baris;
-    }
-    static String hapusIzinDariManifest(String manifest, String izin) {
-        return manifest.replaceAll("(?m)^.*<uses-permission[^>]*android:name=\""
-                + Pattern.quote(izin) + "\"[^>]*/>\\s*\\n?", "");
-    }
-    void tulisManifest(String path, String isiBaru, String pesanCommit, String[] penampung) {
-        latar("Menulis manifest ke repo...", () -> {
-            String err = unggahBerkasRepo(path, isiBaru.getBytes(StandardCharsets.UTF_8), pesanCommit);
-            if (err != null) tampilPesan("Gagal menulis manifest: " + err);
-            else {
-                penampung[0] = isiBaru;
-                tampilPesan("Manifest tertulis di repo. Ketuk Baca daftar izin untuk memastikan.");
-            }
-        });
-    }
-
-    // ---------- 32 cabang ----------
-    void menuCabang() {
-        if (!wajibLogin()) return;
-        panelBaru(MENU[31]);
-        latar("Memuat daftar cabang...", () -> {
-            GitHubApi.Hasil h = GitHubApi.get(this, jalurRepo() + "/branches?per_page=100");
-            if (!h.ok()) { tampilError(h); return; }
-            List<String> cabang = GitHubApi.objekArray(h.isi);
-            runOnUiThread(() -> {
-                teksPanel(cabang.size() + " cabang. Cabang bawaan: " + cabangBawaan);
-                for (String c : cabang) {
-                    String nama = GitHubApi.ambilString(c, "name");
-                    boolean terlindung = GitHubApi.ambilBoolean(c, "protected", false);
-                    teksPanel("- Cabang " + nama + (nama.equals(cabangBawaan) ? " (bawaan)" : "")
-                            + (terlindung ? ", terlindung" : ""));
-                    if (!nama.equals(cabangBawaan))
-                        tombolPanel("Hapus cabang " + nama, v ->
-                                konfirmasi("Hapus cabang " + nama + "?", () ->
-                                        latar("Menghapus cabang " + nama + "...", () -> {
-                                            GitHubApi.Hasil hd = GitHubApi.hapus(this, jalurRepo()
-                                                    + "/git/refs/heads/" + GitHubApi.pathRepo(nama));
-                                            if (!hd.ok()) { tampilError(hd); return; }
-                                            tampilPesan("Cabang " + nama + " terhapus.");
-                                        })));
-                }
-            });
-        });
-        EditText cabangBaru = kolomPanel("Nama cabang baru", "Contoh: fitur-baru", "", false);
-        EditText dariCabang = kolomPanel("Dibuat dari cabang", "main", cabangBawaan, false);
-        tombolPanel("Buat cabang baru", v -> {
-            String n = cabangBaru.getText().toString().trim();
-            String dari = dariCabang.getText().toString().trim();
-            if (n.isEmpty()) { Ui.toast(this, "Isi nama cabang baru"); return; }
-            latar("Membuat cabang " + n + "...", () -> {
-                GitHubApi.Hasil ref = GitHubApi.get(this, jalurRepo() + "/git/ref/heads/"
-                        + GitHubApi.pathRepo(dari.isEmpty() ? cabangBawaan : dari));
-                if (!ref.ok()) { tampilError(ref); return; }
-                String sha = GitHubApi.ambilString(GitHubApi.ambilMentah(ref.isi, "object"), "sha");
-                GitHubApi.Hasil h = GitHubApi.post(this, jalurRepo() + "/git/refs",
-                        "{\"ref\":" + GitHubApi.kutip("refs/heads/" + n)
-                                + ",\"sha\":" + GitHubApi.kutip(sha) + "}");
-                if (!h.ok()) { tampilError(h); return; }
-                tampilPesan("Cabang " + n + " dibuat dari " + dari + ".");
-            });
-        });
-    }
-
-    // ---------- 33 status tanda tangan ----------
-    void menuStatusTandaTangan() {
-        panelBaru(MENU[32]);
-        String sidik = Ui.prefs(this).getString(kunciSidikJari(), "");
-        String paket = Ui.prefs(this).getString("paket_terikat_" + owner + "/" + repo, "");
-        teksPanel("Sidik jari sertifikat tercatat: " + (sidik.isEmpty() ? "belum, isi di menu 10" : sidik));
-        teksPanel("Nama paket terikat: " + (paket.isEmpty() ? "belum, isi di menu 11" : paket));
-        if (!GitHubApi.sudahLogin(this)) {
-            teksPanel("Masuk GitHub untuk memeriksa secret dan workflow tanda tangan.");
-            return;
-        }
-        tombolPanel("Periksa secret kunci tanda tangan", v -> periksaSecretTandaTangan());
-        tombolPanel("Periksa workflow bangun memakai tanda tangan", v ->
-                latar("Membaca workflow bangun-apk.yml...", () -> {
-                    String[] hasil = ambilBerkasTeks(".github/workflows/bangun-apk.yml");
-                    if (hasil[0] == null) { tampilPesan(hasil[1]); return; }
-                    String y = hasil[0].toLowerCase(Locale.US);
-                    boolean adaSecret = y.contains("secrets.");
-                    boolean adaKeystore = y.contains("keystore") || y.contains("signing");
-                    runOnUiThread(() -> {
-                        teksPanel("Workflow menyebut Secrets: " + (adaSecret ? "ya" : "tidak"));
-                        teksPanel("Workflow menyebut keystore/signing: " + (adaKeystore ? "ya" : "tidak"));
-                        teksPanel(adaSecret && adaKeystore
-                                ? "Workflow tampaknya menandatangani APK dengan kunci dari Secrets."
-                                : "Workflow belum tampak menandatangani APK rilis dengan kunci sendiri. "
-                                + "APK assembleRelease tanpa signingConfig memakai kunci debug, "
-                                + "jangan disebar sebagai rilis resmi.");
-                    });
-                }));
-    }
-
-    // ---------- 34 jadwal ----------
-    void menuJadwal() {
-        panelBaru(MENU[33]);
-        String kunci = "jadwal_" + owner + "/" + repo;
-        String tersimpan = Ui.prefs(this).getString(kunci, "");
-        teksPanel(tersimpan.isEmpty() ? "Belum ada jadwal pembuatan."
-                : "Jadwal tersimpan: " + tersimpan);
-        teksPanel("Jujur: jadwal tersimpan lokal di HP ini dan tidak berjalan sendiri saat "
-                + "aplikasi tertutup. Saat layar repo dibuka dan waktunya lewat, aplikasi "
-                + "mengingatkan, lalu Anda ketuk Jalankan sekarang. Jadwal sungguhan di GitHub "
-                + "bisa ditulis sebagai cron di workflow YAML.");
-        EditText waktu = kolomPanel("Waktu jadwal (tahun-bulan-tanggal jam:menit)",
-                "Contoh: 2026-12-20 07:00", tersimpan, false);
-        tombolPanel("Simpan jadwal pembuatan", v -> {
-            String w = waktu.getText().toString().trim();
-            try {
-                new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).parse(w);
-            } catch (Exception e) {
-                Ui.toast(this, "Format waktu salah, contoh 2026-12-20 07:00");
-                return;
-            }
-            Ui.prefs(this).edit().putString(kunci, w).apply();
-            teksPanel("Jadwal tersimpan: " + w);
-            Ui.nadaSelesai(this);
-        });
-        tombolPanel("Jalankan pembuatan sekarang", v -> {
-            if (!wajibLogin()) return;
-            latar("Menjalankan workflow pertama repo ini...", () -> {
-                GitHubApi.Hasil hw = GitHubApi.get(this, jalurRepo() + "/actions/workflows");
-                if (!hw.ok()) { tampilError(hw); return; }
-                List<String> wfs = GitHubApi.objekArray(GitHubApi.ambilMentah(hw.isi, "workflows"));
-                if (wfs.isEmpty()) { tampilPesan("Repo belum punya workflow. Pasang lewat menu 4."); return; }
-                long id = GitHubApi.ambilAngka(wfs.get(0), "id", 0);
-                GitHubApi.Hasil h = GitHubApi.post(this,
-                        jalurRepo() + "/actions/workflows/" + id + "/dispatches",
-                        "{\"ref\":" + GitHubApi.kutip(cabangBawaan) + "}");
-                if (!h.ok()) { tampilError(h); return; }
-                Ui.prefs(this).edit().remove(kunci).apply();
-                tampilPesan("Pembangunan dijalankan, jadwal dibersihkan. Cek menu 5.");
-            });
-        });
-        tombolPanel("Hapus jadwal", v -> {
-            Ui.prefs(this).edit().remove(kunci).apply();
-            teksPanel("Jadwal dihapus.");
-        });
-    }
-
-    // ---------- 35 workflow profesional ----------
-    void menuWorkflowProfesional() {
-        if (!wajibLogin()) return;
-        panelBaru(MENU[34]);
-        CheckBox bertahap = Ui.centang(this, panel, "Bertahap: uji dulu, baru bangun");
-        CheckBox varian = Ui.centang(this, panel, "Varian: bangun debug dan release");
-        CheckBox cache = Ui.centang(this, panel, "Cache Gradle");
-        CheckBox lingkungan = Ui.centang(this, panel, "Lingkungan production");
-        tombolPanel("Lihat YAML workflow profesional", v -> {
-            String yaml = MesinProyek.workflowProfesional(bertahap.isChecked(), varian.isChecked(),
-                    cache.isChecked(), lingkungan.isChecked());
-            teksPanel(yaml);
-        });
-        tombolPanel("Pasang workflow profesional ke repo", v -> {
-            String yaml = MesinProyek.workflowProfesional(bertahap.isChecked(), varian.isChecked(),
-                    cache.isChecked(), lingkungan.isChecked());
-            konfirmasi("Pasang/timpa .github/workflows/profesional.yml di repo ini?", () ->
-                    latar("Memasang workflow profesional...", () -> {
-                        String err = unggahBerkasRepo(".github/workflows/profesional.yml",
-                                yaml.getBytes(StandardCharsets.UTF_8),
-                                "Pasang workflow profesional dari PLA");
-                        if (err != null) tampilPesan("Gagal memasang: " + err);
-                        else tampilPesan("Workflow profesional terpasang. Jalankan lewat menu 4.");
-                    }));
-        });
-    }
-
-    // ---------- 36 bandingkan dua build ----------
-    void menuBandingkanBuild() {
-        if (!wajibLogin()) return;
-        panelBaru(MENU[35]);
-        EditText idA = kolomPanel("ID pembangunan pertama", "ID dari riwayat menu 6", "", false);
-        EditText idB = kolomPanel("ID pembangunan kedua", "ID dari riwayat menu 6", "", false);
-        tombolPanel("Isi otomatis dua pembangunan terakhir", v ->
-                latar("Memuat dua pembangunan terakhir...", () -> {
-                    List<String> runs = muatRuns(2);
-                    if (runs.size() < 2) { tampilPesan("Pembangunan kurang dari dua, belum bisa dibandingkan."); return; }
-                    runOnUiThread(() -> {
-                        idA.setText(String.valueOf(GitHubApi.ambilAngka(runs.get(0), "id", 0)));
-                        idB.setText(String.valueOf(GitHubApi.ambilAngka(runs.get(1), "id", 0)));
-                        teksPanel("Terisi: " + labelRun(runs.get(0)) + " dan " + labelRun(runs.get(1)));
-                    });
-                }));
-        tombolPanel("Bandingkan dua build", v -> {
-            String a = idA.getText().toString().trim(), b = idB.getText().toString().trim();
-            if (!a.matches("\\d+") || !b.matches("\\d+")) {
-                Ui.toast(this, "Isi ID pembangunan berupa angka");
-                return;
-            }
-            latar("Membandingkan pembangunan " + a + " dan " + b + "...", () -> {
-                GitHubApi.Hasil ha = GitHubApi.get(this, jalurRepo() + "/actions/runs/" + a);
-                GitHubApi.Hasil hb = GitHubApi.get(this, jalurRepo() + "/actions/runs/" + b);
-                if (!ha.ok()) { tampilError(ha); return; }
-                if (!hb.ok()) { tampilError(hb); return; }
-                runOnUiThread(() -> {
-                    teksPanel("Build A: " + ringkasRun(ha.isi));
-                    teksPanel("Build B: " + ringkasRun(hb.isi));
-                    long durA = durasiRun(ha.isi), durB = durasiRun(hb.isi);
-                    if (durA > 0 && durB > 0)
-                        teksPanel("Selisih lama: A " + (durA / 1000) + " detik, B " + (durB / 1000)
-                                + " detik, beda " + Math.abs(durA - durB) / 1000 + " detik.");
-                    String shaA = GitHubApi.ambilString(ha.isi, "head_sha");
-                    String shaB = GitHubApi.ambilString(hb.isi, "head_sha");
-                    teksPanel(shaA.equals(shaB)
-                            ? "Kedua build dari commit yang sama."
-                            : "Commit berbeda: A " + shaA.substring(0, Math.min(7, shaA.length()))
-                            + ", B " + shaB.substring(0, Math.min(7, shaB.length())) + ".");
-                });
-            });
-        });
-    }
-    String ringkasRun(String run) {
-        return "#" + GitHubApi.ambilAngka(run, "run_number", 0) + " "
-                + GitHubApi.ambilString(run, "name") + ", status "
-                + GitHubApi.ambilString(run, "status") + ", hasil "
-                + GitHubApi.ambilString(run, "conclusion") + ", cabang "
-                + GitHubApi.ambilString(run, "head_branch") + ", mulai "
-                + tanggalRapi(GitHubApi.ambilString(run, "created_at"));
-    }
-    long durasiRun(String run) {
-        long mulai = epochIso(GitHubApi.ambilString(run, "run_started_at"));
-        if (mulai == 0) mulai = epochIso(GitHubApi.ambilString(run, "created_at"));
-        long selesai = epochIso(GitHubApi.ambilString(run, "updated_at"));
-        return (mulai > 0 && selesai > mulai) ? selesai - mulai : 0;
-    }
-
-    // ---------- 37 alat profesional ----------
-    void menuAlatProfesional() {
-        if (!wajibLogin()) return;
-        panelBaru(MENU[36]);
-        tombolPanel("Laporan repo (simpan ke PlaProjects)", v ->
-                latar("Menyusun laporan repo...", () -> {
-                    GitHubApi.Hasil info = GitHubApi.get(this, jalurRepo());
-                    if (!info.ok()) { tampilError(info); return; }
-                    List<String> runs = new ArrayList<>();
-                    try { runs = muatRuns(5); } catch (Exception ignored) {}
-                    GitHubApi.Hasil hr = GitHubApi.get(this, jalurRepo() + "/releases?per_page=5");
-                    List<String> rilis = hr.ok() ? GitHubApi.objekArray(hr.isi) : new ArrayList<>();
-                    StringBuilder lap = new StringBuilder();
-                    lap.append("LAPORAN REPO ").append(owner).append('/').append(repo).append('\n');
-                    lap.append("Tanggal: ").append(new SimpleDateFormat("d MMM yyyy HH:mm",
-                            new Locale("id", "ID")).format(new Date())).append('\n');
-                    lap.append("Status: ").append(GitHubApi.ambilBoolean(info.isi, "private", false)
-                            ? "privat" : "publik").append('\n');
-                    lap.append("Cabang bawaan: ").append(GitHubApi.ambilString(info.isi, "default_branch")).append('\n');
-                    lap.append("Bahasa: ").append(GitHubApi.ambilString(info.isi, "language")).append('\n');
-                    lap.append("Ukuran: ").append(ukuran(GitHubApi.ambilAngka(info.isi, "size", 0) * 1024)).append('\n');
-                    lap.append("\nPembangunan terakhir:\n");
-                    for (String run : runs) lap.append("- ").append(labelRun(run)).append('\n');
-                    lap.append("\nRilis terakhir:\n");
-                    for (String rel : rilis)
-                        lap.append("- ").append(GitHubApi.ambilString(rel, "tag_name")).append(' ')
-                                .append(GitHubApi.ambilString(rel, "name")).append('\n');
-                    File tujuan = new File(folderPlaProjects(), "laporan-" + repo + ".txt");
-                    Files.write(tujuan.toPath(), lap.toString().getBytes(StandardCharsets.UTF_8));
-                    String teksLaporan = lap.toString();
-                    runOnUiThread(() -> {
-                        teksPanel(teksLaporan);
-                        teksPanel("Laporan tersimpan di " + tujuan.getAbsolutePath());
-                        tombolPanel("Salin laporan repo", v2 -> salin("Laporan repo", teksLaporan));
-                    });
-                }));
-        tombolPanel("Audit berkas wajib repo", v -> latar("Mengaudit berkas wajib...", () -> {
-            String[] wajib = {"README.md", ".gitignore", ".github/workflows/bangun-apk.yml",
-                    "app/src/main/AndroidManifest.xml", "app/build.gradle.kts", "settings.gradle.kts"};
-            StringBuilder hasil = new StringBuilder();
-            for (String path : wajib) {
-                GitHubApi.Hasil h = GitHubApi.get(this, jalurRepo() + "/contents/"
-                        + GitHubApi.pathRepo(path));
-                hasil.append(h.ok() ? "Ada: " : "Tidak ada: ").append(path).append('\n');
-            }
-            String teksHasil = hasil.toString();
-            runOnUiThread(() -> teksPanel("Hasil audit berkas wajib:\n" + teksHasil));
-        }));
-        tombolPanel("Lihat versi aplikasi dari gradle", v -> menuPaketVersi());
-        tombolPanel("Arsip repo (unduh ZIP)", v ->
-                unduhKePlaProjects(jalurRepo() + "/zipball/" + GitHubApi.seg(cabangBawaan),
-                        repo + "-arsip.zip"));
-        EditText tagDraf = kolomPanel("Tag draf rilis", "Contoh: v1.1.0-draf", "", false);
-        tombolPanel("Buat draf rilis", v -> {
-            String t = tagDraf.getText().toString().trim();
-            if (t.isEmpty()) { Ui.toast(this, "Isi tag draf rilis"); return; }
-            latar("Membuat draf rilis " + t + "...", () -> {
-                GitHubApi.Hasil h = GitHubApi.post(this, jalurRepo() + "/releases",
-                        "{\"tag_name\":" + GitHubApi.kutip(t) + ",\"draft\":true}");
-                if (!h.ok()) { tampilError(h); return; }
-                rilisTerakhirId = GitHubApi.ambilAngka(h.isi, "id", -1);
-                rilisTerakhirTag = t;
-                tampilPesan("Draf rilis " + t + " dibuat. Unggah APK lewat menu 12, "
-                        + "lalu terbitkan dari menu 13 atau web GitHub.");
-            });
-        });
-    }
-
-    // ---------- 38 asisten proyek ----------
-    void menuAsistenProyek() {
-        panelBaru(MENU[37]);
-        AsistenAi.tampilkan(this, panel, new AsistenAi.Penampil() {
-            public void teks(String t) { teksPanel(t); }
-            public EditText kolom(String label, String petunjuk, boolean banyak) {
-                return kolomPanel(label, petunjuk, "", banyak);
-            }
-            public void tombol(String label, android.view.View.OnClickListener klik) {
-                tombolPanel(label, klik);
-            }
-        }, "Kamu asisten di dalam aplikasi PLA Manajer untuk proyek GitHub "
-                + owner + "/" + repo + ". Jawab Bahasa Indonesia, singkat, jelas, "
-                + "ramah untuk pengguna tunanetra (tanpa tabel rumit).", 78);
-    }
-    protected void onActivityResult(int kode, int hasil, Intent data) {
-        super.onActivityResult(kode, hasil, data);
-        if (AsistenAi.hasilSuara(this, kode, hasil, data, 78)) return;
-        hasilPilihBerkas(kode, hasil, data);
-    }
-
-    // ---------- 39 PIN ----------
-    void menuPin() {
-        panelBaru(MENU[38]);
-        boolean adaPin = !Ui.prefs(this).getString(kunciPin(), "").isEmpty();
-        teksPanel(adaPin ? "Proyek ini sudah dikunci PIN. PIN diminta setiap membuka repo ini."
-                : "Proyek ini belum dikunci PIN.");
-        teksPanel("PIN disimpan sebagai hash bergaram, bukan PIN asli. "
-                + "Bila PIN lupa, jalan satu-satunya menghapus data aplikasi.");
-        EditText pinBaru = kolomPanel("PIN baru (angka, minimal 4 digit)", "PIN baru", "", false);
-        pinBaru.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
-        tombolPanel(adaPin ? "Ganti PIN proyek" : "Kunci proyek dengan PIN ini", v -> {
-            String pin = pinBaru.getText().toString().trim();
-            if (pin.length() < 4 || !pin.matches("\\d+")) {
-                Ui.toast(this, "PIN harus angka minimal 4 digit");
-                return;
-            }
-            byte[] garamByte = new byte[16];
-            new SecureRandom().nextBytes(garamByte);
-            StringBuilder garam = new StringBuilder();
-            for (byte b : garamByte) garam.append(String.format(Locale.US, "%02x", b));
-            Ui.prefs(this).edit()
-                    .putString(kunciGaramPin(), garam.toString())
-                    .putString(kunciPin(), MesinProyek.hashPin(pin, garam.toString()))
-                    .apply();
-            teksPanel("PIN tersimpan. Lain kali membuka repo ini, PIN akan diminta.");
-            Ui.nadaSelesai(this);
-        });
-        if (adaPin) {
-            EditText pinLama = kolomPanel("PIN lama untuk menghapus kunci", "PIN lama", "", false);
-            pinLama.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
-            tombolPanel("Hapus kunci PIN proyek", v -> {
-                String garam = Ui.prefs(this).getString(kunciGaramPin(), "");
-                String hash = Ui.prefs(this).getString(kunciPin(), "");
-                if (!MesinProyek.pinCocok(pinLama.getText().toString().trim(), garam, hash)) {
-                    Ui.toast(this, "PIN lama salah, kunci tidak dihapus");
+    /**
+     * Sambungkan Asisten AI ke layar ini: editor kode (menu 1),
+     * dialog rilis (menu 12, saluran sudah dipilih di Asisten),
+     * dan pemantau build (menu 4).
+     */
+    void pasangAksiAi() {
+        AsistenAi.pasangAksiProyek(new AsistenAi.AksiProyek() {
+            public void bukaEditorKode(String path) {
+                String bersih = path == null ? "" : path.trim();
+                while (bersih.startsWith("/")) bersih = bersih.substring(1);
+                if (bersih.isEmpty()) {
+                    Ui.toast(RepoDetailActivity.this,
+                            "Path berkas dari AI kosong.");
                     return;
                 }
-                Ui.prefs(this).edit().remove(kunciPin()).remove(kunciGaramPin()).apply();
-                teksPanel("Kunci PIN dihapus. Repo ini terbuka tanpa PIN.");
-                Ui.nadaSelesai(this);
-            });
+                final String pathBerkas = bersih;
+                Ui.toast(RepoDetailActivity.this, "Memuat isi file...");
+                latar(() -> {
+                    try {
+                        GitHubApi.Hasil h = GitHubApi.get(
+                                RepoDetailActivity.this,
+                                jalurRepo() + "/contents/"
+                                        + GitHubApi.pathRepo(pathBerkas));
+                        if (!h.ok()) return null;
+                        BerkasRepo f = new BerkasRepo();
+                        f.path = pathBerkas;
+                        f.nama = GitHubApi.ambilString(h.isi, "name");
+                        if (f.nama.isEmpty())
+                            f.nama = pathBerkas.substring(
+                                    pathBerkas.lastIndexOf('/') + 1);
+                        f.jenis = GitHubApi.ambilString(h.isi, "type");
+                        f.ukuran = GitHubApi.ambilAngka(h.isi, "size", 0);
+                        f.sha = GitHubApi.ambilString(h.isi, "sha");
+                        return f;
+                    } catch (Exception e) {
+                        return null;
+                    }
+                }, f -> {
+                    if (f == null || !"file".equals(f.jenis)) {
+                        toastPanjang("Berkas " + pathBerkas
+                                + " tidak ditemukan di repo.");
+                        return;
+                    }
+                    lihatEditBerkas(f);
+                });
+            }
+
+            public void pakaiCatatanRilis(String catatan, boolean draf,
+                                          boolean prarilis) {
+                pendingCatatan = catatan == null ? "" : catatan;
+                pendingDraft = draf;
+                pendingPrarilis = prarilis;
+                dialogBuatRilis();
+            }
+
+            public void pantauBuild() {
+                RepoDetailActivity.this.pantauBuild();
+            }
+        });
+    }
+
+    void menu(String label, View.OnClickListener klik) {
+        Ui.tombol(this, isi, label, klik);
+    }
+
+    void pilihBerkas(int kode, String tipe, boolean dokumen) {
+        try {
+            Intent i = new Intent(dokumen ? Intent.ACTION_OPEN_DOCUMENT
+                    : Intent.ACTION_GET_CONTENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            if (kode == PILIH_ZIP_PULIH) {
+                i.setType("*/*");
+                i.putExtra(Intent.EXTRA_MIME_TYPES,
+                        new String[]{"application/zip", "application/x-zip-compressed"});
+            } else if (kode == PILIH_GANTI_ASET) {
+                i.setType("*/*");
+            } else {
+                i.setType(tipe);
+            }
+            startActivityForResult(i, kode);
+        } catch (Exception e) {
+            Ui.toast(this, "Pemilih berkas tidak tersedia.");
         }
     }
 
-    // ---------- 40 unggah folder proyek ----------
-    void menuUnggahFolder() {
-        if (!wajibLogin()) return;
-        panelBaru(MENU[39]);
-        File akar = folderPlaProjects();
-        File[] anak = akar.listFiles();
-        List<File> folder = new ArrayList<>();
-        if (anak != null) for (File f : anak) if (f.isDirectory()) folder.add(f);
-        folder.sort(Comparator.comparing(File::getName, String.CASE_INSENSITIVE_ORDER));
-        teksPanel(folder.isEmpty()
-                ? "Belum ada folder proyek di " + akar.getAbsolutePath()
-                + ". Buat proyek dulu di layar Proyek."
-                : folder.size() + " folder proyek di PlaProjects. Ketuk folder untuk mengunggah "
-                + "semua berkasnya ke repo " + owner + "/" + repo + ". "
-                + "Folder .git dan build dilewati. Laporan berhasil/gagal per berkas.");
-        for (File f : folder)
-            tombolPanel("Unggah folder proyek " + f.getName() + " ke repo", v ->
-                    konfirmasi("Unggah semua berkas folder " + f.getName()
-                            + " ke repo " + owner + "/" + repo + "? Berkas sama akan ditimpa.", () ->
-                            unggahFolderRekursif(f)));
+    protected void onActivityResult(int kode, int hasil, Intent data) {
+        super.onActivityResult(kode, hasil, data);
+        if (AsistenAi.hasilSuara(this, kode, hasil, data, KODE_SUARA_AI)) return;
+        if (hasil != RESULT_OK || data == null || data.getData() == null) return;
+        Uri uri = data.getData();
+        if (kode == PILIH_UNGGAH) unggahBerkasDariHp(uri);
+        else if (kode == PILIH_APK_RILIS) buatRilisDanUnggah(uri);
+        else if (kode == PILIH_ZIP_PULIH) pulihkanDariZip(uri);
+        else if (kode == PILIH_IKON) unggahIkon(uri);
+        else if (kode == PILIH_GANTI_ASET) {
+            Rilis r = pendingGantiRilis;
+            Aset a = pendingGantiAset;
+            pendingGantiRilis = null;
+            pendingGantiAset = null;
+            if (r != null && a != null) gantiAsetRilis(r, a, uri);
+        }
     }
-    void unggahFolderRekursif(File folderProyek) {
-        latar("Mengunggah folder " + folderProyek.getName() + " ke repo...", () -> {
-            List<File> semua = new ArrayList<>();
-            kumpulkanBerkas(folderProyek, semua);
-            List<String> laporan = new ArrayList<>();
-            int berhasil = 0, gagal = 0, dilewati = 0;
-            for (File f : semua) {
-                String rel = folderProyek.toPath().relativize(f.toPath()).toString()
-                        .replace(File.separatorChar, '/');
-                if (f.length() > 25L * 1024 * 1024) {
-                    dilewati++;
-                    laporan.add("DILEWATI " + rel + ": " + ukuran(f.length())
-                            + " terlalu besar untuk contents API");
-                    continue;
-                }
-                try {
-                    byte[] data = Files.readAllBytes(f.toPath());
-                    String err = unggahBerkasRepo(rel, data,
-                            "Unggah " + rel + " dari folder proyek PLA");
-                    if (err == null) { berhasil++; laporan.add("BERHASIL " + rel); }
-                    else { gagal++; laporan.add("GAGAL " + rel + ": " + err); }
-                } catch (Exception e) {
-                    gagal++;
-                    laporan.add("GAGAL " + rel + ": " + e.getMessage());
-                }
+
+    byte[] bacaUri(Uri uri) throws Exception {
+        try (InputStream in = getContentResolver().openInputStream(uri);
+             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            if (in == null) return null;
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            return out.toByteArray();
+        }
+    }
+
+    String namaUri(Uri uri, String cadangan) {
+        Cursor c = null;
+        try {
+            c = getContentResolver().query(uri, null, null, null, null);
+            if (c != null && c.moveToFirst()) {
+                int idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (idx >= 0 && c.getString(idx) != null) return c.getString(idx);
             }
-            String ringkas = "Unggah folder " + folderProyek.getName() + " selesai: "
-                    + berhasil + " berhasil, " + gagal + " gagal, " + dilewati + " dilewati, "
-                    + "dari " + semua.size() + " berkas.";
-            final int gagalAkhir = gagal;
+        } catch (Exception ignored) {
+        } finally { if (c != null) c.close(); }
+        return cadangan;
+    }
+
+    // ---------- pemanggil API pemblokir (benang latar) ----------
+    String jalurRepo() {
+        return "/repos/" + GitHubApi.seg(repoOwner) + "/" + GitHubApi.seg(repoName);
+    }
+
+    List<Run> daftarRun() {
+        try {
+            GitHubApi.Hasil h = GitHubApi.get(this, jalurRepo() + "/actions/runs?per_page=20");
+            if (!h.ok()) return null;
+            List<Run> daftar = new ArrayList<>();
+            for (String o : GitHubApi.objekArray(GitHubApi.ambilMentah(h.isi, "workflow_runs")))
+                daftar.add(bacaRun(o));
+            return daftar;
+        } catch (Exception e) { return null; }
+    }
+
+    Run bacaRun(String o) {
+        Run r = new Run();
+        r.id = GitHubApi.ambilAngka(o, "id", 0);
+        r.nama = GitHubApi.ambilString(o, "name");
+        if (r.nama.isEmpty()) r.nama = "Build";
+        r.status = GitHubApi.ambilString(o, "status");
+        r.hasil = GitHubApi.ambilString(o, "conclusion");
+        r.dibuat = GitHubApi.ambilString(o, "created_at");
+        r.diubah = GitHubApi.ambilString(o, "updated_at");
+        r.cabang = GitHubApi.ambilString(o, "head_branch");
+        return r;
+    }
+
+    Run runTerbaru(String pemilik, String repo) {
+        try {
+            GitHubApi.Hasil h = GitHubApi.get(this, "/repos/" + GitHubApi.seg(pemilik)
+                    + "/" + GitHubApi.seg(repo) + "/actions/runs?per_page=1");
+            if (!h.ok()) return null;
+            List<String> daftar = GitHubApi.objekArray(
+                    GitHubApi.ambilMentah(h.isi, "workflow_runs"));
+            return daftar.isEmpty() ? null : bacaRun(daftar.get(0));
+        } catch (Exception e) { return null; }
+    }
+
+    Run runById(long id) {
+        try {
+            GitHubApi.Hasil h = GitHubApi.get(this, jalurRepo() + "/actions/runs/" + id);
+            return h.ok() ? bacaRun(h.isi) : null;
+        } catch (Exception e) { return null; }
+    }
+
+    List<Artefak> daftarArtefak() {
+        try {
+            GitHubApi.Hasil h = GitHubApi.get(this,
+                    jalurRepo() + "/actions/artifacts?per_page=30");
+            if (!h.ok()) return null;
+            List<Artefak> daftar = new ArrayList<>();
+            for (String o : GitHubApi.objekArray(GitHubApi.ambilMentah(h.isi, "artifacts"))) {
+                Artefak a = new Artefak();
+                a.id = GitHubApi.ambilAngka(o, "id", 0);
+                a.nama = GitHubApi.ambilString(o, "name");
+                a.ukuran = GitHubApi.ambilAngka(o, "size_in_bytes", 0);
+                a.kedaluwarsa = GitHubApi.ambilBoolean(o, "expired", false);
+                a.urlUnduh = GitHubApi.ambilString(o, "archive_download_url");
+                daftar.add(a);
+            }
+            return daftar;
+        } catch (Exception e) { return null; }
+    }
+
+    List<Rilis> daftarRilisRinci() {
+        try {
+            GitHubApi.Hasil h = GitHubApi.get(this, jalurRepo() + "/releases");
+            if (!h.ok()) return null;
+            List<Rilis> daftar = new ArrayList<>();
+            for (String o : GitHubApi.objekArray(h.isi)) {
+                Rilis r = new Rilis();
+                r.id = GitHubApi.ambilAngka(o, "id", 0);
+                r.tag = GitHubApi.ambilString(o, "tag_name");
+                r.nama = GitHubApi.ambilString(o, "name");
+                r.catatan = GitHubApi.ambilString(o, "body");
+                String unggah = GitHubApi.ambilString(o, "upload_url");
+                int kurung = unggah.indexOf('{');
+                r.urlUnggah = kurung >= 0 ? unggah.substring(0, kurung) : unggah;
+                for (String ao : GitHubApi.objekArray(GitHubApi.ambilMentah(o, "assets"))) {
+                    Aset a = new Aset();
+                    a.id = GitHubApi.ambilAngka(ao, "id", 0);
+                    a.nama = GitHubApi.ambilString(ao, "name");
+                    a.ukuran = GitHubApi.ambilAngka(ao, "size", 0);
+                    a.unduhan = GitHubApi.ambilAngka(ao, "download_count", 0);
+                    a.url = GitHubApi.ambilString(ao, "url");
+                    r.aset.add(a);
+                }
+                daftar.add(r);
+            }
+            return daftar;
+        } catch (Exception e) { return null; }
+    }
+
+    List<BerkasRepo> daftarIsiRepo(String path) {
+        try {
+            GitHubApi.Hasil h = GitHubApi.get(this,
+                    jalurRepo() + "/contents/" + GitHubApi.pathRepo(path));
+            if (!h.ok()) return null;
+            List<BerkasRepo> daftar = new ArrayList<>();
+            for (String o : GitHubApi.objekArray(h.isi)) {
+                BerkasRepo f = new BerkasRepo();
+                f.nama = GitHubApi.ambilString(o, "name");
+                f.path = GitHubApi.ambilString(o, "path");
+                f.jenis = GitHubApi.ambilString(o, "type");
+                f.ukuran = GitHubApi.ambilAngka(o, "size", 0);
+                f.sha = GitHubApi.ambilString(o, "sha");
+                daftar.add(f);
+            }
+            return daftar;
+        } catch (Exception e) { return null; }
+    }
+
+    String isiBerkasBase64(String path) {
+        return isiBerkasBase64Ref(path, null);
+    }
+
+    String isiBerkasBase64Ref(String path, String ref) {
+        try {
+            String jalur = jalurRepo() + "/contents/" + GitHubApi.pathRepo(path)
+                    + (ref == null ? "" : "?ref=" + GitHubApi.kueri(ref));
+            GitHubApi.Hasil h = GitHubApi.get(this, jalur);
+            if (!h.ok()) return null;
+            String b64 = GitHubApi.ambilString(h.isi, "content");
+            return b64.isEmpty() ? null : b64.replace("\n", "");
+        } catch (Exception e) { return null; }
+    }
+
+    String teksDariBase64(String b64) {
+        return new String(GitHubApi.dariBase64(b64), StandardCharsets.UTF_8);
+    }
+
+    boolean unggahKeRepo(String path, byte[] data) {
+        return GitHubApi.upsertBerkas(this, repoOwner, repoName, path,
+                GitHubApi.base64(data), "Upload dari Aplikasi");
+    }
+
+    // ---------- menu 1: Buka berkas (layar sendiri persis lama) ----------
+    void tampilBerkas(String path) {
+        layarKini = "berkas";
+        pathBerkasKini = path;
+        isi.removeAllViews();
+        Ui.judul(this, isi, path.isEmpty() ? "Berkas: " + repoName : "Folder: " + path);
+        LinearLayout daftar = new LinearLayout(this);
+        daftar.setOrientation(LinearLayout.VERTICAL);
+        isi.addView(daftar, penuh());
+        Ui.tombol(this, isi, "Kembali ke Menu Utama", v -> tampilUtama());
+        Ui.toast(this, "Memuat...");
+        latar(() -> daftarIsiRepo(path), berkas -> {
+            if (!"berkas".equals(layarKini) || !path.equals(pathBerkasKini)) return;
+            if (berkas == null) {
+                Ui.toast(this, "Gagal memuat");
+                return;
+            }
+            for (BerkasRepo f : berkas) {
+                String label = ("dir".equals(f.jenis) ? "📁 " : "📄 ") + f.nama
+                        + ("file".equals(f.jenis) ? "  " + formatUkuran(f.ukuran) : "");
+                Ui.tombol(this, daftar, label, v -> {
+                    if ("dir".equals(f.jenis)) tampilBerkas(f.path);
+                    else pilihanBerkas(f);
+                });
+            }
+        });
+    }
+
+    String formatUkuran(long byte_) {
+        if (byte_ <= 0) return "";
+        double kb = byte_ / 1024.0;
+        return kb > 1024 ? String.format(Locale.US, "%.1f MB", kb / 1024)
+                : String.format(Locale.US, "%.1f KB", kb);
+    }
+
+    void pilihanBerkas(BerkasRepo f) {
+        String[] pilihan = {
+                "Lihat / Edit Isi File",
+                "Ganti Nama (Rename)",
+                "Salin Tautan File",
+                "Lihat Riwayat Versi",
+                "Hapus File"};
+        new AlertDialog.Builder(this)
+                .setTitle(f.nama + "\nUkuran: " + formatUkuran(f.ukuran))
+                .setItems(pilihan, (d, w) -> {
+                    if (w == 0) lihatEditBerkas(f);
+                    else if (w == 1) gantiNamaBerkas(f);
+                    else if (w == 2) {
+                        String url = "https://github.com/" + repoOwner + "/" + repoName
+                                + "/blob/main/" + f.path;
+                        ClipboardManager cm = (ClipboardManager)
+                                getSystemService(CLIPBOARD_SERVICE);
+                        cm.setPrimaryClip(ClipData.newPlainText("URL", url));
+                        Ui.toast(this, "Tautan disalin");
+                    } else if (w == 3) riwayatVersiBerkas(f);
+                    else hapusBerkasRepo(f);
+                }).show();
+    }
+
+    void lihatEditBerkas(BerkasRepo f) {
+        Ui.toast(this, "Memuat isi file...");
+        latar(() -> isiBerkasBase64(f.path), b64 -> {
+            if (b64 == null) {
+                toastPanjang("Gagal memuat (file mungkin biner/terlalu besar)");
+                return;
+            }
+            String isiTeks;
+            try {
+                isiTeks = teksDariBase64(b64);
+            } catch (Exception e) {
+                Ui.toast(this, "File bukan teks biasa");
+                return;
+            }
+            EditText kolom = new EditText(this);
+            kolom.setText(isiTeks);
+            kolom.setTextSize(13);
+            WarnaAksen.terapkan(this, kolom);
+            ScrollView gulir = new ScrollView(this);
+            gulir.addView(kolom);
+            new AlertDialog.Builder(this).setTitle("Edit: " + f.nama).setView(gulir)
+                    .setPositiveButton("Simpan Perubahan", (d, w) -> {
+                        String baru = kolom.getText().toString();
+                        latar(() -> {
+                            try {
+                                String badan = "{\"message\":\"Edit via PLA Manajer\""
+                                        + ",\"content\":" + GitHubApi.kutip(GitHubApi.base64(
+                                                baru.getBytes(StandardCharsets.UTF_8)))
+                                        + ",\"sha\":" + GitHubApi.kutip(f.sha) + "}";
+                                return GitHubApi.put(this, jalurRepo() + "/contents/"
+                                        + GitHubApi.pathRepo(f.path), badan).ok();
+                            } catch (Exception e) { return false; }
+                        }, ok -> {
+                            Ui.toast(this, Boolean.TRUE.equals(ok)
+                                    ? "Perubahan disimpan!" : "Gagal menyimpan");
+                            if (Boolean.TRUE.equals(ok)) tampilBerkas(pathBerkasKini);
+                        });
+                    })
+                    .setNegativeButton("Tutup", null).show();
+        });
+    }
+
+    void gantiNamaBerkas(BerkasRepo f) {
+        EditText input = new EditText(this);
+        input.setText(f.nama);
+        WarnaAksen.terapkan(this, input);
+        new AlertDialog.Builder(this).setTitle("Ganti Nama File").setView(input)
+                .setPositiveButton("Rename", (d, w) -> {
+                    String namaBaru = input.getText().toString().trim();
+                    if (namaBaru.isEmpty() || namaBaru.equals(f.nama)) {
+                        Ui.toast(this, "Nama tidak berubah");
+                        return;
+                    }
+                    Ui.toast(this, "Memproses rename...");
+                    latar(() -> {
+                        String b64 = isiBerkasBase64(f.path);
+                        if (b64 == null) return null;
+                        String induk = f.path.contains("/")
+                                ? f.path.substring(0, f.path.lastIndexOf('/') + 1) : "";
+                        String pathBaru = induk + namaBaru;
+                        try {
+                            String badanBuat = "{\"message\":\"Rename file via PLA Manajer\""
+                                    + ",\"content\":" + GitHubApi.kutip(b64) + "}";
+                            if (!GitHubApi.put(this, jalurRepo() + "/contents/"
+                                    + GitHubApi.pathRepo(pathBaru), badanBuat).ok())
+                                return false;
+                            String badanHapus = "{\"message\":\"Hapus file lama setelah rename\""
+                                    + ",\"sha\":" + GitHubApi.kutip(f.sha) + "}";
+                            return GitHubApi.minta(this, "DELETE", jalurRepo() + "/contents/"
+                                    + GitHubApi.pathRepo(f.path), badanHapus).ok();
+                        } catch (Exception e) { return false; }
+                    }, ok -> {
+                        if (ok == null) {
+                            Ui.toast(this, "Gagal membaca file");
+                            return;
+                        }
+                        Ui.toast(this, ok ? "Berhasil diganti nama!" : "Gagal rename");
+                        if (ok) tampilBerkas(pathBerkasKini);
+                    });
+                })
+                .setNegativeButton("Batal", null).show();
+    }
+
+    void hapusBerkasRepo(BerkasRepo f) {
+        new AlertDialog.Builder(this).setTitle("Hapus File?")
+                .setMessage("Hapus '" + f.nama + "' permanen dari repositori?")
+                .setPositiveButton("HAPUS", (d, w) -> latar(() -> {
+                    try {
+                        String badan = "{\"message\":\"Hapus file via PLA Manajer\""
+                                + ",\"sha\":" + GitHubApi.kutip(f.sha) + "}";
+                        return GitHubApi.minta(this, "DELETE", jalurRepo() + "/contents/"
+                                + GitHubApi.pathRepo(f.path), badan).ok();
+                    } catch (Exception e) { return false; }
+                }, ok -> {
+                    Ui.toast(this, Boolean.TRUE.equals(ok) ? "File dihapus" : "Gagal menghapus");
+                    if (Boolean.TRUE.equals(ok)) tampilBerkas(pathBerkasKini);
+                }))
+                .setNegativeButton("Batal", null).show();
+    }
+
+    void riwayatVersiBerkas(BerkasRepo f) {
+        Ui.toast(this, "Mengambil riwayat...");
+        latar(() -> {
+            try {
+                GitHubApi.Hasil h = GitHubApi.get(this, jalurRepo()
+                        + "/commits?path=" + GitHubApi.kueri(f.path));
+                if (!h.ok()) return null;
+                List<String[]> daftar = new ArrayList<>();
+                for (String o : GitHubApi.objekArray(h.isi)) {
+                    String penulis = GitHubApi.ambilMentah(
+                            GitHubApi.ambilMentah(o, "commit"), "author");
+                    daftar.add(new String[]{GitHubApi.ambilString(o, "sha"),
+                            GitHubApi.ambilString(penulis, "date")});
+                }
+                return daftar;
+            } catch (Exception e) { return null; }
+        }, daftar -> {
+            if (daftar == null || daftar.isEmpty()) {
+                Ui.toast(this, "Tidak ada riwayat");
+                return;
+            }
+            String[] label = new String[daftar.size()];
+            for (int i = 0; i < daftar.size(); i++) {
+                String sha = daftar.get(i)[0];
+                label[i] = (i + 1) + ". Versi: "
+                        + (sha.length() > 7 ? sha.substring(0, 7) : sha)
+                        + " | " + formatTanggal(daftar.get(i)[1], "dd MMM yyyy, HH:mm");
+            }
+            new AlertDialog.Builder(this).setTitle("Riwayat: " + f.nama)
+                    .setItems(label, (d, w) -> {
+                        String sha = daftar.get(w)[0];
+                        new AlertDialog.Builder(this)
+                                .setTitle("Kembalikan ke Versi Ini?")
+                                .setMessage("File akan dikembalikan ke versi "
+                                        + (sha.length() > 7 ? sha.substring(0, 7) : sha)
+                                        + ". Versi saat ini akan tertimpa.")
+                                .setPositiveButton("Ya, Kembalikan",
+                                        (d2, w2) -> kembalikanVersi(f, sha))
+                                .setNegativeButton("Batal", null).show();
+                    })
+                    .setNegativeButton("Tutup", null).show();
+        });
+    }
+
+    void kembalikanVersi(BerkasRepo f, String shaLama) {
+        Ui.toast(this, "Mengembalikan versi...");
+        latar(() -> {
+            String isiLama = isiBerkasBase64Ref(f.path, shaLama);
+            if (isiLama == null) return null;
+            String shaKini = f.sha;
+            List<BerkasRepo> kini = daftarIsiRepo(pathBerkasKini);
+            if (kini != null)
+                for (BerkasRepo x : kini)
+                    if (x.path.equals(f.path)) shaKini = x.sha;
+            try {
+                String badan = "{\"message\":"
+                        + GitHubApi.kutip("Revert ke " + shaLama + " via PLA Manajer")
+                        + ",\"content\":" + GitHubApi.kutip(isiLama)
+                        + ",\"sha\":" + GitHubApi.kutip(shaKini) + "}";
+                return GitHubApi.put(this, jalurRepo() + "/contents/"
+                        + GitHubApi.pathRepo(f.path), badan).ok();
+            } catch (Exception e) { return false; }
+        }, ok -> {
+            if (ok == null) {
+                Ui.toast(this, "Gagal mengambil versi lama");
+                return;
+            }
+            Ui.toast(this, ok ? "Berhasil dikembalikan!" : "Gagal mengembalikan");
+            if (ok) tampilBerkas(pathBerkasKini);
+        });
+    }
+
+    static String gabung(java.util.Collection<String> daftar, String pemisah) {
+        StringBuilder sb = new StringBuilder();
+        for (String x : daftar) {
+            if (sb.length() > 0) sb.append(pemisah);
+            sb.append(x);
+        }
+        return sb.toString();
+    }
+
+    String formatTanggal(String iso, String pola) {
+        try {
+            Date t = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).parse(iso);
+            return new SimpleDateFormat(pola, Locale.getDefault()).format(t);
+        } catch (Exception e) { return iso; }
+    }
+
+    // ---------- menu 2 & 3: tambah/unggah berkas ----------
+    void dialogTambahBerkasTeks() {
+        LinearLayout wadah = wadahDialog();
+        EditText nama = kolomDialog(wadah, "Nama file (contoh: catatan.txt)");
+        EditText isiTeks = kolomDialog(wadah, "Isi teks...");
+        new AlertDialog.Builder(this).setTitle("Tambah Berkas Teks").setView(wadah)
+                .setPositiveButton("Unggah", (d, w) -> {
+                    String n = nama.getText().toString().trim();
+                    String teks = isiTeks.getText().toString();
+                    if (n.isEmpty()) return;
+                    latar(() -> unggahKeRepo(n, teks.getBytes(StandardCharsets.UTF_8)),
+                            ok -> Ui.toast(this, Boolean.TRUE.equals(ok)
+                                    ? "Berhasil diunggah!" : "Gagal mengunggah"));
+                })
+                .setNegativeButton("Batal", null).show();
+    }
+
+    void unggahBerkasDariHp(Uri uri) {
+        Ui.toast(this, "Mengunggah...");
+        latar(() -> {
+            String nama = namaUri(uri, "file_" + System.currentTimeMillis());
+            byte[] data = bacaUri(uri);
+            if (data == null) return null;
+            return unggahKeRepo(nama, data);
+        }, ok -> {
+            if (ok == null) Ui.toast(this, "Error: berkas tidak terbaca");
+            else Ui.toast(this, ok ? "Berhasil diunggah!" : "Gagal mengunggah");
+        });
+    }
+
+    // ---------- menu 4 & 11: bangun APK / keystore ----------
+    void dialogMetodeBangun() {
+        String[] pilihan = {"Bangun dari File ZIP", "Bangun dari Kode yang Sudah Ada"};
+        new AlertDialog.Builder(this).setTitle("Pilih Metode Bangun APK")
+                .setItems(pilihan, (d, w) -> tanyaKeystore(w == 0 ? "ZIP" : "KODE"))
+                .show();
+    }
+
+    void tanyaKeystore(String metode) {
+        new AlertDialog.Builder(this)
+                .setTitle("Kunci Keamanan (Keystore)")
+                .setMessage("Gunakan kunci dari GitHub Secrets, atau buat kunci sendiri yang disimpan di aplikasi PLA?")
+                .setPositiveButton("Buat Kunci Sendiri",
+                        (d, w) -> dialogBuatKeystore(metode))
+                .setNegativeButton("Gunakan GitHub Secrets",
+                        (d, w) -> pasangWorkflowDanBangun())
+                .show();
+    }
+
+    void dialogBuatKeystore(String metode) {
+        LinearLayout wadah = wadahDialog();
+        EditText alias = kolomDialog(wadah, "Nama Alias (contoh: mykey)");
+        EditText sandi = kolomDialog(wadah, "Password Kunci");
+        new AlertDialog.Builder(this).setTitle("Buat Kunci Sendiri").setView(wadah)
+                .setPositiveButton("Simpan & Bangun", (d, w) -> {
+                    String a = alias.getText().toString();
+                    if (a.isEmpty()) a = "plakey";
+                    String p = sandi.getText().toString();
+                    if (p.isEmpty()) p = "password123";
+                    Ui.prefs(this).edit()
+                            .putString("keystore_alias", a)
+                            .putString("keystore_pass", p)
+                            .putBoolean("has_custom_keystore", true).apply();
+                    Ui.toast(this, "Kunci disimpan. Memulai Build...");
+                    pasangWorkflowDanBangun();
+                })
+                .setNegativeButton("Batal", null).show();
+    }
+
+    void pasangWorkflowDanBangun() {
+        Ui.toast(this, "Menyiapkan workflow di GitHub...");
+        latar(() -> GitHubApi.pasangWorkflow(this, repoOwner, repoName,
+                MesinProyek.workflowBangun(), "Setup APK Builder Workflow"), ok -> {
+            if (Boolean.TRUE.equals(ok)) {
+                toastPanjang("Workflow dipasang! Memantau build sampai selesai.");
+                masukAntrean();
+                pantauBuild();
+            } else {
+                Ui.toast(this, "Gagal memasang workflow.");
+            }
+        });
+    }
+
+    void masukAntrean() {
+        android.content.SharedPreferences prefs =
+                getSharedPreferences("build_queue", MODE_PRIVATE);
+        Set<String> set = new HashSet<>(prefs.getStringSet("queue", new HashSet<>()));
+        set.add(repoOwner + "/" + repoName);
+        prefs.edit().putStringSet("queue", set).apply();
+    }
+
+    void pantauBuild() {
+        long mulai = System.currentTimeMillis();
+        TextView tv = new TextView(this);
+        tv.setText("Menunggu build dimulai di GitHub...\nSudah berjalan: 00:00");
+        tv.setPadding(dp(24), dp(16), dp(24), dp(6));
+        tv.setContentDescription("Status menunggu pembangunan APK");
+        AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle("Pembangunan APK Berjalan").setView(tv)
+                .setNegativeButton("Tutup (build tetap berjalan)", null).create();
+        dlg.show();
+        new Thread(() -> {
+            String selesai = null;
+            while (selesai == null) {
+                try { Thread.sleep(5000); } catch (Exception e) { return; }
+                long lewat = (System.currentTimeMillis() - mulai) / 1000;
+                String mmss = String.format(Locale.US, "%02d:%02d", lewat / 60, lewat % 60);
+                Run keadaan = runTerbaru(repoOwner, repoName);
+                if (keadaan != null && "completed".equals(keadaan.status)) {
+                    selesai = keadaan.hasil.isEmpty() ? "selesai" : keadaan.hasil;
+                    final String hasil = selesai;
+                    runOnUiThread(() -> tv.setText("Build selesai: "
+                            + hasil.toUpperCase(Locale.US)
+                            + "\nTotal durasi tunggu: " + mmss));
+                } else {
+                    final String status = keadaan != null ? keadaan.status : "menunggu";
+                    runOnUiThread(() -> tv.setText("Build sedang berjalan di GitHub (status: "
+                            + status + ")...\nSudah berjalan: " + mmss));
+                }
+                if (!dlg.isShowing() && selesai == null) break;
+            }
+            if (selesai == null) return;
+            final String hasil = selesai;
+            notifikasi("Pembangunan APK selesai",
+                    "Hasil: " + hasil.toUpperCase(Locale.US) + " untuk " + repoName);
+            String uji = "";
+            if ("success".equals(hasil)) {
+                List<Artefak> artefak = daftarArtefak();
+                boolean adaApk = false;
+                if (artefak != null)
+                    for (Artefak a : artefak)
+                        if (!a.kedaluwarsa && a.ukuran > 0) adaApk = true;
+                uji = "\n\nUji dasar otomatis: artefak hasil build "
+                        + (adaApk ? "ADA dan tidak kosong — LOLOS"
+                                  : "tidak ditemukan — PERIKSA menu 9") + ".";
+            }
+            final String ujiAkhir = uji;
             runOnUiThread(() -> {
-                teksPanel(ringkas);
-                for (String baris : laporan) teksPanel(baris);
-                status.setText(ringkas);
-                if (gagalAkhir == 0) Ui.nadaSelesai(this);
+                if (isFinishing() || !dlg.isShowing()) return;
+                new AlertDialog.Builder(this).setTitle("Pembangunan Selesai")
+                        .setMessage("Hasil: " + hasil.toUpperCase(Locale.US) + ujiAkhir
+                                + "\n\nUnduh hasilnya dari menu 7 (Unduh APK terbaru) — tetap di dalam aplikasi.")
+                        .setPositiveButton("Tutup", (d, w) -> dlg.dismiss())
+                        .setNeutralButton("Kirim Status", (d, w) -> kirimStatusBuild())
+                        .show();
+            });
+        }).start();
+    }
+
+    // ---------- menu 5 & 6: status & riwayat build ----------
+    void dialogStatusTerbaru() {
+        Ui.toast(this, "Memuat status...");
+        latar(this::daftarRun, daftar -> {
+            if (daftar == null || daftar.isEmpty()) {
+                Ui.toast(this, "Belum ada build.");
+                return;
+            }
+            List<Run> terbaru = daftar.subList(0, Math.min(3, daftar.size()));
+            String[] label = new String[terbaru.size()];
+            for (int i = 0; i < terbaru.size(); i++) {
+                Run r = terbaru.get(i);
+                label[i] = (i + 1) + ". " + r.nama + "\n   Status: " + r.status
+                        + " | Hasil: " + (r.hasil.isEmpty() ? "berjalan" : r.hasil);
+            }
+            new AlertDialog.Builder(this).setTitle("Status Build Terbaru")
+                    .setItems(label, (d, w) -> detailRun(terbaru.get(w)))
+                    .setPositiveButton("Tutup", null).show();
+        });
+    }
+
+    void dialogRiwayatBangun() {
+        Ui.toast(this, "Memuat riwayat...");
+        latar(this::daftarRun, daftar -> {
+            if (daftar == null || daftar.isEmpty()) {
+                Ui.toast(this, "Belum ada build.");
+                return;
+            }
+            String[] label = new String[daftar.size()];
+            for (int i = 0; i < daftar.size(); i++) {
+                Run r = daftar.get(i);
+                label[i] = (i + 1) + ". " + r.nama + " - "
+                        + (r.hasil.isEmpty() ? r.status : r.hasil);
+            }
+            new AlertDialog.Builder(this)
+                    .setTitle("Riwayat Pembangunan (" + daftar.size() + ")")
+                    .setItems(label, (d, w) -> detailRun(daftar.get(w)))
+                    .setPositiveButton("Tutup", null).show();
+        });
+    }
+
+    void detailRun(Run r) {
+        new AlertDialog.Builder(this).setTitle(r.nama)
+                .setMessage("Status: " + r.status + "\nHasil: "
+                        + (r.hasil.isEmpty() ? "masih berjalan" : r.hasil)
+                        + "\nDibuat: " + r.dibuat
+                        + "\n\nDetail lengkap langkah build ada di menu 8 (Lihat workflow dan log) — semua di dalam aplikasi.")
+                .setPositiveButton("Jalankan Ulang", (d, w) -> latar(() -> {
+                    try {
+                        return GitHubApi.post(this, jalurRepo() + "/actions/runs/"
+                                + r.id + "/rerun", "{}").kode == 201;
+                    } catch (Exception e) { return false; }
+                }, ok -> {
+                    toastPanjang(Boolean.TRUE.equals(ok)
+                            ? "Build dijalankan ulang." : "Gagal menjalankan ulang.");
+                    if (Boolean.TRUE.equals(ok)) pantauBuild();
+                }))
+                .setNeutralButton("Batalkan Build", (d, w) -> latar(() -> {
+                    try {
+                        return GitHubApi.post(this, jalurRepo() + "/actions/runs/"
+                                + r.id + "/cancel", "{}").kode == 202;
+                    } catch (Exception e) { return false; }
+                }, ok -> toastPanjang(Boolean.TRUE.equals(ok)
+                        ? "Permintaan batal dikirim."
+                        : "Gagal membatalkan (mungkin sudah selesai).")))
+                .setNegativeButton("Tutup", null).show();
+    }
+
+    // ---------- menu 7: unduh APK terbaru ----------
+    void unduhApkTerbaru() {
+        toastPanjang("Mencari APK terbaru...");
+        latar(this::daftarArtefak, daftar -> {
+            if (daftar == null || daftar.isEmpty()) {
+                toastPanjang("Belum ada artefak. Bangun APK dulu (menu 4).");
+                return;
+            }
+            Artefak pilihan = null;
+            for (Artefak a : daftar)
+                if (!a.kedaluwarsa && a.nama.toLowerCase(Locale.US).contains("apk")) {
+                    pilihan = a;
+                    break;
+                }
+            if (pilihan == null)
+                for (Artefak a : daftar)
+                    if (!a.kedaluwarsa) { pilihan = a; break; }
+            if (pilihan == null || pilihan.urlUnduh.isEmpty()) {
+                toastPanjang("Tidak ada APK yang bisa diunduh.");
+                return;
+            }
+            final Artefak artefak = pilihan;
+            Ui.toast(this, "Mengunduh " + artefak.nama + "...");
+            latar(() -> unduhArtefakApk(artefak), berkas -> {
+                if (berkas == null) {
+                    toastPanjang("Gagal mengunduh APK.");
+                    return;
+                }
+                String[] aksi = {"Instal APK", "Bagikan APK", "Periksa Isi APK",
+                        "Verifikasi Sidik APK", "Tutup"};
+                new AlertDialog.Builder(this).setTitle("APK Berhasil Diunduh!")
+                        .setMessage("Lokasi: " + berkas.getAbsolutePath())
+                        .setItems(aksi, (d, w) -> {
+                            if (w == 0) pasangApk(berkas);
+                            else if (w == 1) bagikanApk(berkas);
+                            else if (w == 2) periksaIsiApk(berkas);
+                            else if (w == 3) verifikasiSidikApk(berkas);
+                        }).show();
             });
         });
     }
-    static void kumpulkanBerkas(File folder, List<File> hasil) {
-        File[] anak = folder.listFiles();
+
+    File unduhArtefakApk(Artefak artefak) {
+        try {
+            File zipSementara = new File(getCacheDir(),
+                    "artefak_" + System.currentTimeMillis() + ".zip");
+            GitHubApi.unduhKeBerkas(this, artefak.urlUnduh, zipSementara);
+            File dir = new File(Environment.getExternalStoragePublicDirectory(
+                    Environment.DIRECTORY_DOWNLOADS), "PLA_APK");
+            dir.mkdirs();
+            try (ZipInputStream zis = new ZipInputStream(new FileInputStream(zipSementara))) {
+                ZipEntry entri;
+                while ((entri = zis.getNextEntry()) != null) {
+                    if (!entri.isDirectory() && entri.getName().endsWith(".apk")) {
+                        File tujuan = new File(dir, artefak.nama + "_"
+                                + System.currentTimeMillis() + ".apk");
+                        try (FileOutputStream out = new FileOutputStream(tujuan)) {
+                            byte[] buf = new byte[16384];
+                            int n;
+                            while ((n = zis.read(buf)) > 0) out.write(buf, 0, n);
+                        }
+                        zipSementara.delete();
+                        return tujuan;
+                    }
+                }
+            }
+            zipSementara.delete();
+            return null;
+        } catch (Exception e) { return null; }
+    }
+
+    void pasangApk(File berkas) {
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW);
+            i.setDataAndType(Ui.uriBerkas(this, berkas),
+                    "application/vnd.android.package-archive");
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+        } catch (Exception e) {
+            toastPanjang("Izinkan instal dari sumber tidak dikenal di Pengaturan.");
+        }
+    }
+
+    void bagikanApk(File berkas) {
+        try {
+            Intent kirim = new Intent(Intent.ACTION_SEND);
+            kirim.setType("application/vnd.android.package-archive");
+            kirim.putExtra(Intent.EXTRA_STREAM, Ui.uriBerkas(this, berkas));
+            kirim.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(kirim, "Bagikan APK"));
+        } catch (Exception e) {
+            toastPanjang("Gagal membagikan: " + e.getMessage());
+        }
+    }
+
+    void periksaIsiApk(File berkas) {
+        latar(() -> {
+            try (ZipFile zip = new ZipFile(berkas)) {
+                List<String> nama = new ArrayList<>();
+                List<ZipEntry> entri = Collections.list(zip.entries());
+                for (ZipEntry e : entri) nama.add(e.getName());
+                int dex = 0, res = 0;
+                Set<String> pustaka = new LinkedHashSet<>();
+                long dexKb = 0, libKb = 0, resKb = 0, asetKb = 0;
+                for (ZipEntry e : entri) {
+                    String n = e.getName();
+                    if (n.startsWith("classes") && n.endsWith(".dex")) {
+                        dex++;
+                        dexKb += e.getSize() / 1024;
+                    }
+                    if (n.startsWith("lib/")) {
+                        String[] bagian = n.split("/");
+                        if (bagian.length > 1) pustaka.add(bagian[1]);
+                        libKb += e.getSize() / 1024;
+                    }
+                    if (n.startsWith("res/")) {
+                        res++;
+                        resKb += e.getSize() / 1024;
+                    }
+                    if (n.startsWith("assets/")) asetKb += e.getSize() / 1024;
+                }
+                long totalKb = berkas.length() / 1024;
+                long lainKb = Math.max(0, totalKb - dexKb - libKb - resKb - asetKb);
+                return "Isi APK " + berkas.getName() + ":\n\n• Total berkas: " + nama.size()
+                        + "\n• Berkas kode (dex): " + dex
+                        + "\n• Pustaka native: "
+                        + (pustaka.isEmpty() ? "tidak ada" : gabung(pustaka, ", "))
+                        + "\n• Berkas tampilan (res): " + res
+                        + "\n• AndroidManifest.xml: "
+                        + (nama.contains("AndroidManifest.xml") ? "ada" : "tidak ada")
+                        + "\n\nPETA UKURAN (total " + totalKb + " KB):"
+                        + "\n• Kode (dex): " + dexKb + " KB"
+                        + "\n• Pustaka native: " + libKb + " KB"
+                        + "\n• Tampilan (res): " + resKb + " KB"
+                        + "\n• Aset: " + asetKb + " KB"
+                        + "\n• Lainnya: " + lainKb + " KB";
+            } catch (Exception e) {
+                return "Gagal memeriksa APK: " + e.getMessage();
+            }
+        }, teks -> dialogTeks("Isi APK", teks));
+    }
+
+    void verifikasiSidikApk(File berkas) {
+        latar(() -> {
+            try {
+                java.security.MessageDigest md =
+                        java.security.MessageDigest.getInstance("SHA-256");
+                try (InputStream in = new FileInputStream(berkas)) {
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = in.read(buf)) > 0) md.update(buf, 0, n);
+                }
+                StringBuilder sha = new StringBuilder();
+                for (byte b : md.digest())
+                    sha.append(String.format(Locale.US, "%02x", b));
+                List<String> sertifikat = new ArrayList<>();
+                try (ZipFile zip = new ZipFile(berkas)) {
+                    for (ZipEntry e : Collections.list(zip.entries())) {
+                        String n = e.getName();
+                        if (n.startsWith("META-INF/") && (n.endsWith(".RSA")
+                                || n.endsWith(".DSA") || n.endsWith(".EC")))
+                            sertifikat.add(n);
+                    }
+                }
+                return "Sidik berkas APK (SHA-256):\n" + sha
+                        + "\n\nSertifikat tanda tangan di dalam APK: "
+                        + (sertifikat.isEmpty()
+                                ? "TIDAK ditemukan (APK belum ditandatangani skema v1)"
+                                : gabung(sertifikat, ", "))
+                        + "\n\nCatatan: sidik ini adalah sidik BERKAS. Bila dua APK punya sidik berkas sama, isinya persis sama. Tanda tangan yang konsisten antar versi membuat pembaruan bisa dipasang di atas versi lama.";
+            } catch (Exception e) {
+                return "Gagal memverifikasi: " + e.getMessage();
+            }
+        }, teks -> dialogTeks("Verifikasi Sidik APK", teks));
+    }
+
+    // ---------- menu 8: log build terakhir + penjelasan ----------
+    void tampilLogBangun() {
+        toastPanjang("Mengambil log build...");
+        latar(() -> {
+            try {
+                GitHubApi.Hasil runs = GitHubApi.get(this,
+                        jalurRepo() + "/actions/runs?per_page=1");
+                if (!runs.ok()) return "Gagal mengambil run.";
+                List<String> daftarRun = GitHubApi.objekArray(
+                        GitHubApi.ambilMentah(runs.isi, "workflow_runs"));
+                if (daftarRun.isEmpty()) return "Belum ada build.";
+                long runId = GitHubApi.ambilAngka(daftarRun.get(0), "id", 0);
+                GitHubApi.Hasil jobs = GitHubApi.get(this,
+                        jalurRepo() + "/actions/runs/" + runId + "/jobs");
+                if (!jobs.ok()) return "Gagal mengambil jobs.";
+                List<String> daftarJob = GitHubApi.objekArray(
+                        GitHubApi.ambilMentah(jobs.isi, "jobs"));
+                if (daftarJob.isEmpty()) return "Tidak ada job.";
+                long jobId = GitHubApi.ambilAngka(daftarJob.get(0), "id", 0);
+                String namaJob = GitHubApi.ambilString(daftarJob.get(0), "name");
+                GitHubApi.Hasil log = GitHubApi.get(this,
+                        jalurRepo() + "/actions/jobs/" + jobId + "/logs");
+                if (!log.ok())
+                    return "Log belum tersedia (build mungkin masih berjalan).";
+                String penuh = log.isi;
+                String ekor = penuh.length() > 4000
+                        ? penuh.substring(penuh.length() - 4000) : penuh;
+                return "Job: " + namaJob + "\n\n...potongan akhir log...\n" + ekor;
+            } catch (Exception e) { return "Error: " + e.getMessage(); }
+        }, log -> {
+            String jelas = MesinProyek.jelaskanLog(log);
+            dialogTeks("Log Build Terakhir",
+                    jelas.isEmpty() ? log : jelas + "\n\n----- LOG ASLI -----\n" + log);
+        });
+    }
+
+    // ---------- menu 9 & 10 ----------
+    void dialogArtefak() {
+        Ui.toast(this, "Memuat artefak...");
+        latar(this::daftarArtefak, daftar -> {
+            if (daftar == null || daftar.isEmpty()) {
+                Ui.toast(this, "Tidak ada artefak.");
+                return;
+            }
+            String[] label = new String[daftar.size()];
+            for (int i = 0; i < daftar.size(); i++) {
+                Artefak a = daftar.get(i);
+                label[i] = (i + 1) + ". " + a.nama + " (" + (a.ukuran / 1024) + " KB)"
+                        + (a.kedaluwarsa ? " [KADALUARSA]" : "");
+            }
+            new AlertDialog.Builder(this)
+                    .setTitle("Artefak Build (" + daftar.size() + ") - Ketuk untuk hapus")
+                    .setItems(label, (d, w) -> {
+                        Artefak target = daftar.get(w);
+                        new AlertDialog.Builder(this).setTitle("Hapus Artefak?")
+                                .setMessage("Hapus '" + target.nama + "' permanen?")
+                                .setPositiveButton("HAPUS", (d2, w2) -> latar(() -> {
+                                    try {
+                                        return GitHubApi.hapus(this, jalurRepo()
+                                                + "/actions/artifacts/" + target.id).ok();
+                                    } catch (Exception e) { return false; }
+                                }, ok -> Ui.toast(this, Boolean.TRUE.equals(ok)
+                                        ? "Berhasil dihapus" : "Gagal menghapus")))
+                                .setNegativeButton("Batal", null).show();
+                    })
+                    .setPositiveButton("Tutup", null).show();
+        });
+    }
+
+    void dialogLindungiTandaTangan() {
+        String pesan = "Agar APK tidak bisa ditandatangani ulang oleh orang lain:\n\n"
+                + "1. Simpan kunci (keystore) di GitHub Secrets, JANGAN di repo publik.\n"
+                + "2. Gunakan password kuat untuk keystore.\n"
+                + "3. Jangan pernah membagikan file .jks/.keystore.\n"
+                + "4. Aktifkan \"App Signing by Google Play\" jika publish ke Play Store.\n\n"
+                + "PLA Manajer menyimpan kunci lokal di folder privat aplikasi (aman).";
+        new AlertDialog.Builder(this).setTitle("Lindungi dari Tanda Tangan Ulang")
+                .setMessage(pesan)
+                .setPositiveButton("Lihat Secrets & Variables", (d, w) -> dialogSecrets())
+                .setNegativeButton("Tutup", null).show();
+    }
+
+    // ---------- menu 12 & 13: rilis ----------
+    void dialogSaluranRilis() {
+        String[] saluran = {"Stabil (langsung terbit)", "Uji Coba (prarilis)",
+                "Draf (belum terbit)"};
+        new AlertDialog.Builder(this).setTitle("Saluran Rilis")
+                .setItems(saluran, (d, w) -> {
+                    pendingDraft = w == 2;
+                    pendingPrarilis = w == 1;
+                    dialogBuatRilis();
+                }).show();
+    }
+
+    void dialogBuatRilis() {
+        LinearLayout wadah = wadahDialog();
+        EditText tag = kolomDialog(wadah, "Tag versi (contoh: v1.0.0)");
+        EditText nama = kolomDialog(wadah, "Nama rilis (contoh: Rilis Perdana)");
+        EditText catatan = kolomDialog(wadah, "Catatan rilis (opsional)");
+        if (!pendingCatatan.isEmpty()) catatan.setText(pendingCatatan);
+        new AlertDialog.Builder(this).setTitle("Buat Rilis Baru").setView(wadah)
+                .setPositiveButton("Lanjut: Pilih APK", (d, w) -> {
+                    String t = tag.getText().toString().trim();
+                    String n = nama.getText().toString().trim();
+                    if (n.isEmpty()) n = t;
+                    if (t.isEmpty()) {
+                        Ui.toast(this, "Tag versi wajib diisi");
+                        return;
+                    }
+                    pendingTag = t;
+                    pendingNamaRilis = n;
+                    pendingCatatan = catatan.getText().toString();
+                    pilihBerkas(PILIH_APK_RILIS,
+                            "application/vnd.android.package-archive", false);
+                })
+                .setNegativeButton("Batal", null).show();
+    }
+
+    void buatRilisDanUnggah(Uri uri) {
+        toastPanjang("Membuat rilis & mengunggah APK...");
+        latar(() -> {
+            try {
+                String badan = "{\"tag_name\":" + GitHubApi.kutip(pendingTag)
+                        + ",\"name\":" + GitHubApi.kutip(pendingNamaRilis)
+                        + ",\"body\":" + GitHubApi.kutip(pendingCatatan)
+                        + ",\"draft\":" + pendingDraft
+                        + ",\"prerelease\":" + pendingPrarilis + "}";
+                GitHubApi.Hasil h = GitHubApi.post(this, jalurRepo() + "/releases", badan);
+                if (!h.ok()) return "Gagal membuat rilis.";
+                long id = GitHubApi.ambilAngka(h.isi, "id", -1);
+                if (id <= 0) return "Gagal membuat rilis.";
+                byte[] data = bacaUri(uri);
+                if (data == null) return "Gagal membaca APK.";
+                String namaBerkas = "pla-" + pendingTag + ".apk";
+                GitHubApi.Hasil unggah = GitHubApi.unggahAset(this,
+                        "https://uploads.github.com/repos/" + GitHubApi.seg(repoOwner)
+                                + "/" + GitHubApi.seg(repoName) + "/releases/" + id
+                                + "/assets?name=" + GitHubApi.kueri(namaBerkas),
+                        data, "application/vnd.android.package-archive");
+                return unggah.ok()
+                        ? "✅ Rilis " + pendingTag + " dibuat & APK diunggah!"
+                        : "Rilis dibuat tapi gagal unggah APK.";
+            } catch (Exception e) { return "Gagal membuat rilis."; }
+        }, pesan -> toastPanjang(pesan));
+    }
+
+    void dialogKelolaRilis() {
+        Ui.toast(this, "Memuat rilis...");
+        latar(this::daftarRilisRinci, daftar -> {
+            if (daftar == null || daftar.isEmpty()) {
+                Ui.toast(this, "Belum ada rilis.");
+                return;
+            }
+            String[] label = new String[daftar.size()];
+            for (int i = 0; i < daftar.size(); i++) {
+                Rilis r = daftar.get(i);
+                label[i] = (i + 1) + ". " + r.tag + " - "
+                        + (r.nama.isEmpty() ? "(tanpa nama)" : r.nama);
+            }
+            new AlertDialog.Builder(this)
+                    .setTitle("Daftar Rilis (" + daftar.size() + ") - Ketuk untuk hapus")
+                    .setNeutralButton("Rollback: Hapus Rilis Terbaru", (d, w) -> {
+                        Rilis terbaru = daftar.get(0);
+                        new AlertDialog.Builder(this).setTitle("Rollback Rilis")
+                                .setMessage("Hapus rilis terbaru '" + terbaru.tag
+                                        + "' agar rilis sebelumnya menjadi yang terbaru lagi? Tag versi tidak ikut terhapus.")
+                                .setPositiveButton("Ya, Rollback", (d2, w2) ->
+                                        hapusRilis(terbaru, true))
+                                .setNegativeButton("Batal", null).show();
+                    })
+                    .setItems(label, (d, w) -> {
+                        Rilis target = daftar.get(w);
+                        new AlertDialog.Builder(this).setTitle("Rilis " + target.tag)
+                                .setMessage("Pilih tindakan untuk rilis ini — semua di dalam aplikasi.")
+                                .setPositiveButton("Lihat & Unduh Aset",
+                                        (d2, w2) -> detailRilisKelola(target))
+                                .setNegativeButton("Batal", null)
+                                .setNeutralButton("HAPUS",
+                                        (d2, w2) -> hapusRilis(target, false))
+                                .show();
+                    })
+                    .setPositiveButton("Tutup", null).show();
+        });
+    }
+
+    void hapusRilis(Rilis r, boolean rollback) {
+        latar(() -> {
+            try {
+                return GitHubApi.hapus(this, jalurRepo() + "/releases/" + r.id).ok();
+            } catch (Exception e) { return false; }
+        }, ok -> {
+            if (rollback)
+                toastPanjang(Boolean.TRUE.equals(ok)
+                        ? "Rollback selesai: rilis " + r.tag + " dihapus."
+                        : "Gagal rollback.");
+            else
+                Ui.toast(this, Boolean.TRUE.equals(ok) ? "Rilis dihapus" : "Gagal menghapus");
+        });
+    }
+
+    void detailRilisKelola(Rilis r) {
+        String catatan = r.catatan.isEmpty() ? "(tanpa catatan rilis)" : r.catatan;
+        if (r.aset.isEmpty()) {
+            dialogTeks(r.tag + " - " + r.nama,
+                    catatan + "\n\nRilis ini tidak punya berkas aset.");
+            return;
+        }
+        String[] label = new String[r.aset.size()];
+        for (int i = 0; i < r.aset.size(); i++) {
+            Aset a = r.aset.get(i);
+            label[i] = a.nama + " (" + (a.ukuran / 1024) + " KB, diunduh "
+                    + a.unduhan + "x)";
+        }
+        new AlertDialog.Builder(this).setTitle(r.tag + " - " + r.nama)
+                .setMessage(catatan + "\n\nKetuk aset untuk mengunduh di dalam aplikasi:")
+                .setItems(label, (d, w) -> {
+                    Aset aset = r.aset.get(w);
+                    String[] aksi = {"Unduh berkas ini", "Ganti berkas ini",
+                            "Hapus berkas ini"};
+                    new AlertDialog.Builder(this).setTitle(aset.nama)
+                            .setItems(aksi, (d2, w2) -> {
+                                if (w2 == 0) unduhAsetRilis(aset);
+                                else if (w2 == 1) {
+                                    pendingGantiRilis = r;
+                                    pendingGantiAset = aset;
+                                    pilihBerkas(PILIH_GANTI_ASET, "*/*", true);
+                                } else {
+                                    latar(() -> {
+                                        try {
+                                            return GitHubApi.hapus(this, jalurRepo()
+                                                    + "/releases/assets/" + aset.id).ok();
+                                        } catch (Exception e) { return false; }
+                                    }, ok -> toastPanjang(Boolean.TRUE.equals(ok)
+                                            ? "Berkas dihapus dari rilis."
+                                            : "Gagal menghapus berkas."));
+                                }
+                            }).show();
+                })
+                .setPositiveButton("Tutup", null).show();
+    }
+
+    void unduhAsetRilis(Aset aset) {
+        toastPanjang("Mengunduh " + aset.nama + "...");
+        latar(() -> {
+            try {
+                File dir = new File(Environment.getExternalStoragePublicDirectory(
+                        Environment.DIRECTORY_DOWNLOADS), "PLA_Rilis");
+                dir.mkdirs();
+                File tujuan = new File(dir, aset.nama);
+                GitHubApi.unduhKeBerkas(this, aset.url, tujuan);
+                return tujuan;
+            } catch (Exception e) { return null; }
+        }, berkas -> {
+            if (berkas == null) {
+                toastPanjang("Gagal mengunduh aset.");
+                return;
+            }
+            notifikasi("Unduhan selesai", berkas.getName());
+            Ui.nadaSelesai(this); // titik bunyi lama: aset rilis selesai diunduh
+            boolean apk = berkas.getName().toLowerCase(Locale.US).endsWith(".apk");
+            String[] aksi = apk
+                    ? new String[]{"Instal APK", "Bagikan APK", "Periksa Isi APK", "Tutup"}
+                    : new String[]{"Tutup"};
+            new AlertDialog.Builder(this).setTitle("Berhasil Diunduh")
+                    .setMessage("Lokasi: " + berkas.getAbsolutePath())
+                    .setItems(aksi, (d, w) -> {
+                        if (!apk) return;
+                        if (w == 0) pasangApk(berkas);
+                        else if (w == 1) bagikanApk(berkas);
+                        else if (w == 2) periksaIsiApk(berkas);
+                    }).show();
+        });
+    }
+
+    void gantiAsetRilis(Rilis rilis, Aset aset, Uri uri) {
+        toastPanjang("Mengganti berkas rilis...");
+        latar(() -> {
+            try {
+                byte[] data = bacaUri(uri);
+                if (data == null) throw new Exception("berkas tidak terbaca");
+                boolean hapus = GitHubApi.hapus(this,
+                        jalurRepo() + "/releases/assets/" + aset.id).ok();
+                if (!hapus) return false;
+                return GitHubApi.unggahAset(this,
+                        rilis.urlUnggah + "?name=" + GitHubApi.kueri(aset.nama),
+                        data, "application/octet-stream").ok();
+            } catch (Exception e) { return null; }
+        }, ok -> {
+            if (ok == null) toastPanjang("Gagal: berkas tidak terbaca");
+            else toastPanjang(ok ? "Berkas rilis '" + aset.nama + "' berhasil diganti."
+                    : "Gagal mengganti berkas rilis.");
+        });
+    }
+
+    // ---------- menu 14-24 ----------
+    void dialogRiwayatCommit() {
+        Ui.toast(this, "Memuat riwayat commit...");
+        latar(() -> {
+            try {
+                GitHubApi.Hasil h = GitHubApi.get(this,
+                        jalurRepo() + "/commits?per_page=30");
+                if (!h.ok()) return null;
+                List<String[]> daftar = new ArrayList<>();
+                for (String o : GitHubApi.objekArray(h.isi)) {
+                    String commit = GitHubApi.ambilMentah(o, "commit");
+                    String penulis = GitHubApi.ambilMentah(commit, "author");
+                    daftar.add(new String[]{
+                            GitHubApi.ambilString(o, "sha"),
+                            GitHubApi.ambilString(commit, "message").replace("\n", " "),
+                            GitHubApi.ambilString(penulis, "date")});
+                }
+                return daftar;
+            } catch (Exception e) { return null; }
+        }, daftar -> {
+            if (daftar == null || daftar.isEmpty()) {
+                Ui.toast(this, "Belum ada commit.");
+                return;
+            }
+            String[] label = new String[daftar.size()];
+            for (int i = 0; i < daftar.size(); i++) {
+                String sha = daftar.get(i)[0];
+                String pesan = daftar.get(i)[1];
+                label[i] = (i + 1) + ". "
+                        + (sha.length() > 7 ? sha.substring(0, 7) : sha) + " - "
+                        + (pesan.length() > 40 ? pesan.substring(0, 40) : pesan)
+                        + "\n   " + formatTanggal(daftar.get(i)[2], "dd MMM yyyy HH:mm");
+            }
+            new AlertDialog.Builder(this)
+                    .setTitle("Riwayat Commit (" + daftar.size() + ")")
+                    .setItems(label, (d, w) -> {
+                        Ui.toast(this, "Memuat detail commit...");
+                        String sha = daftar.get(w)[0];
+                        latar(() -> GitHubApi.detailCommit(this, repoOwner, repoName, sha),
+                                detail -> dialogTeks("Detail Commit", detail));
+                    })
+                    .setPositiveButton("Tutup", null).show();
+        });
+    }
+
+    void dialogSecrets() {
+        Ui.toast(this, "Memuat secrets & variables...");
+        latar(() -> GitHubApi.teksSecrets(this, repoOwner, repoName),
+                teks -> dialogTeks("Secrets dan Variables", teks));
+    }
+
+    void tampilInfoRepo() {
+        Ui.toast(this, "Memuat info...");
+        latar(() -> GitHubApi.infoRepo(this, repoOwner, repoName),
+                info -> dialogTeks("Info Repositori", info));
+    }
+
+    void unduhZipRepo() {
+        toastPanjang("Mengunduh ZIP repositori...");
+        latar(() -> {
+            try {
+                File dir = new File(Environment.getExternalStoragePublicDirectory(
+                        Environment.DIRECTORY_DOWNLOADS), "PLA_Rilis");
+                dir.mkdirs();
+                File tujuan = new File(dir, repoName + ".zip");
+                GitHubApi.unduhKeBerkas(this, jalurRepo() + "/zipball", tujuan);
+                return tujuan;
+            } catch (Exception e) { return null; }
+        }, berkas -> {
+            if (berkas == null) {
+                toastPanjang("Gagal mengunduh ZIP.");
+                return;
+            }
+            notifikasi("Unduhan selesai", berkas.getName());
+            Ui.nadaSelesai(this); // titik bunyi lama: ZIP repo selesai diunduh
+            new AlertDialog.Builder(this).setTitle("ZIP Berhasil Diunduh")
+                    .setMessage("Lokasi: " + berkas.getAbsolutePath()
+                            + "\n\nEkstrak menjadi proyek lokal di folder PlaProjects supaya bisa dikerjakan di HP?")
+                    .setPositiveButton("Ekstrak ke Proyek Lokal",
+                            (d, w) -> ekstrakZipKeProyek(berkas))
+                    .setNegativeButton("Tutup", null).show();
+        });
+    }
+
+    void ekstrakZipKeProyek(File zipBerkas) {
+        toastPanjang("Mengekstrak ZIP ke proyek lokal...");
+        latar(() -> {
+            File sementara = new File(getCacheDir(),
+                    "ekstrak_repo_" + System.currentTimeMillis());
+            try {
+                sementara.mkdirs();
+                try (ZipInputStream zis = new ZipInputStream(
+                        new FileInputStream(zipBerkas))) {
+                    ZipEntry entri;
+                    byte[] buf = new byte[16384];
+                    while ((entri = zis.getNextEntry()) != null) {
+                        File tujuan = new File(sementara, entri.getName());
+                        if (entri.isDirectory()) {
+                            tujuan.mkdirs();
+                        } else {
+                            if (tujuan.getParentFile() != null)
+                                tujuan.getParentFile().mkdirs();
+                            try (FileOutputStream out = new FileOutputStream(tujuan)) {
+                                int n;
+                                while ((n = zis.read(buf)) > 0) out.write(buf, 0, n);
+                            }
+                        }
+                    }
+                }
+                File[] anak = sementara.listFiles();
+                File akarIsi = (anak != null && anak.length == 1 && anak[0].isDirectory())
+                        ? anak[0] : sementara;
+                File akarProyek = new File(
+                        Environment.getExternalStorageDirectory(), "PlaProjects");
+                akarProyek.mkdirs();
+                File target = new File(akarProyek, repoName);
+                int n = 1;
+                while (target.exists()) {
+                    target = new File(akarProyek, repoName + " (" + n + ")");
+                    n++;
+                }
+                target.mkdirs();
+                int[] jumlah = {0};
+                salinRekursif(akarIsi, target, jumlah);
+                return new String[]{String.valueOf(jumlah[0]), target.getName()};
+            } catch (Exception e) {
+                return null;
+            } finally {
+                hapusRekursif(sementara);
+            }
+        }, hasil -> {
+            if (hasil == null) {
+                toastPanjang("Gagal mengekstrak ZIP.");
+                return;
+            }
+            toastPanjang("Ekstrak selesai: " + hasil[0]
+                    + " berkas ke PlaProjects/" + hasil[1]);
+            Ui.nadaSelesai(this); // titik bunyi lama: ZIP selesai diekstrak
+            dialogTeks("Ekstrak Selesai", hasil[0]
+                    + " berkas diekstrak ke folder PlaProjects/" + hasil[1] + ".");
+        });
+    }
+
+    void salinRekursif(File sumber, File tujuan, int[] jumlah) throws Exception {
+        File[] anak = sumber.listFiles();
         if (anak == null) return;
-        Arrays.sort(anak, Comparator.comparing(File::getName, String.CASE_INSENSITIVE_ORDER));
+        for (File f : anak) {
+            File t = new File(tujuan, f.getName());
+            if (f.isDirectory()) {
+                t.mkdirs();
+                salinRekursif(f, t, jumlah);
+            } else {
+                try (InputStream in = new FileInputStream(f);
+                     FileOutputStream out = new FileOutputStream(t)) {
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                }
+                jumlah[0]++;
+            }
+        }
+    }
+
+    void hapusRekursif(File f) {
+        if (f == null || !f.exists()) return;
+        File[] anak = f.listFiles();
+        if (anak != null) for (File x : anak) hapusRekursif(x);
+        f.delete();
+    }
+
+    void dialogPrivasi() {
+        new AlertDialog.Builder(this).setTitle("Ubah Status Privasi")
+                .setMessage("Ubah '" + repoName + "' menjadi "
+                        + (repoPrivate ? "PUBLIK" : "PRIVAT") + "?")
+                .setPositiveButton("Ya, Ubah", (d, w) -> latar(() -> {
+                    try {
+                        return GitHubApi.patch(this, jalurRepo(),
+                                "{\"private\":" + (!repoPrivate) + "}").ok();
+                    } catch (Exception e) { return false; }
+                }, ok -> {
+                    if (Boolean.TRUE.equals(ok)) {
+                        Ui.toast(this, "Berhasil diubah");
+                        finish();
+                    } else Ui.toast(this, "Gagal mengubah");
+                }))
+                .setNegativeButton("Batal", null).show();
+    }
+
+    void dialogGantiNamaRepo() {
+        EditText input = new EditText(this);
+        input.setText(repoName);
+        WarnaAksen.terapkan(this, input);
+        new AlertDialog.Builder(this).setTitle("Ganti Nama Repositori").setView(input)
+                .setPositiveButton("Simpan", (d, w) -> {
+                    String namaBaru = input.getText().toString().trim();
+                    if (namaBaru.isEmpty() || namaBaru.equals(repoName)) return;
+                    latar(() -> {
+                        try {
+                            return GitHubApi.patch(this, jalurRepo(),
+                                    "{\"name\":" + GitHubApi.kutip(namaBaru) + "}").ok();
+                        } catch (Exception e) { return false; }
+                    }, ok -> {
+                        if (Boolean.TRUE.equals(ok)) {
+                            Ui.toast(this, "Berhasil diganti");
+                            finish();
+                        } else Ui.toast(this, "Gagal mengganti nama");
+                    });
+                })
+                .setNegativeButton("Batal", null).show();
+    }
+
+    void salinTautan() {
+        ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        cm.setPrimaryClip(ClipData.newPlainText("Repo URL", repoHtmlUrl));
+        Ui.toast(this, "Tautan disalin");
+    }
+
+    void bagikanTautan() {
+        Intent kirim = new Intent(Intent.ACTION_SEND);
+        kirim.setType("text/plain");
+        kirim.putExtra(Intent.EXTRA_TEXT, repoHtmlUrl);
+        startActivity(Intent.createChooser(kirim, "Bagikan via"));
+    }
+
+    void tampilPages() {
+        Ui.toast(this, "Memuat status Pages...");
+        latar(() -> GitHubApi.infoPages(this, repoOwner, repoName),
+                info -> dialogTeks("Situs Web (GitHub Pages)", info));
+    }
+
+    void dialogTautan() {
+        String pages = repoName.endsWith(".github.io")
+                ? "https://" + repoName
+                : "https://" + repoOwner + ".github.io/" + repoName;
+        new AlertDialog.Builder(this).setTitle("Tautan Repositori")
+                .setMessage("Repo: " + repoHtmlUrl + "\n\nSitus (Pages): " + pages)
+                .setPositiveButton("Salin Tautan Repo", (d, w) -> salinTautan())
+                .setNegativeButton("Tutup", null).show();
+    }
+
+    void dialogHapusRepo() {
+        EditText input = kolomDialog(null,
+                "Ketik nama repo '" + repoName + "' untuk konfirmasi");
+        new AlertDialog.Builder(this).setTitle("⚠️ HAPUS REPOSITORI PERMANEN")
+                .setMessage("Tindakan ini TIDAK BISA dibatalkan. Semua kode, rilis, dan riwayat akan hilang selamanya.")
+                .setView(input)
+                .setPositiveButton("HAPUS PERMANEN", (d, w) -> {
+                    if (!input.getText().toString().trim().equals(repoName)) {
+                        Ui.toast(this, "Nama tidak cocok. Pembatalan.");
+                        return;
+                    }
+                    latar(() -> {
+                        try { return GitHubApi.hapus(this, jalurRepo()).ok(); }
+                        catch (Exception e) { return false; }
+                    }, ok -> {
+                        if (Boolean.TRUE.equals(ok)) {
+                            toastPanjang("Repositori dihapus");
+                            finish();
+                        } else toastPanjang("Gagal menghapus (cek permission token)");
+                    });
+                })
+                .setNegativeButton("Batal", null).show();
+    }
+
+    // ---------- menu 25-34 ----------
+    void dialogFork() {
+        new AlertDialog.Builder(this).setTitle("Duplikat Repositori")
+                .setMessage("Buat salinan (fork) repo " + repoName + " ke akunmu sendiri?")
+                .setPositiveButton("Duplikat", (d, w) -> latar(() -> {
+                    try {
+                        int kode = GitHubApi.post(this, jalurRepo() + "/forks", "{}").kode;
+                        return kode == 202 || kode == 200;
+                    } catch (Exception e) { return false; }
+                }, ok -> toastPanjang(Boolean.TRUE.equals(ok)
+                        ? "Fork dibuat. Tunggu beberapa saat lalu cek daftar repo."
+                        : "Gagal membuat fork.")))
+                .setNegativeButton("Batal", null).show();
+    }
+
+    void tampilPratinjau() {
+        Ui.toast(this, "Memuat pratinjau...");
+        latar(() -> {
+            String b64 = isiBerkasBase64("app/src/main/res/values/strings.xml");
+            String namaAplikasi = "(app_name tidak ditemukan di strings.xml)";
+            if (b64 != null) {
+                java.util.regex.Matcher m = java.util.regex.Pattern
+                        .compile("<string name=\"app_name\">([^<]+)</string>")
+                        .matcher(teksDariBase64(b64));
+                if (m.find()) namaAplikasi = m.group(1);
+            }
+            List<String> ikon = new ArrayList<>();
+            List<BerkasRepo> isiRes = daftarIsiRepo("app/src/main/res");
+            if (isiRes != null)
+                for (BerkasRepo f : isiRes)
+                    if (f.nama.startsWith("mipmap")) ikon.add(f.nama);
+            return "Nama aplikasi: " + namaAplikasi
+                    + "\nRepo: " + repoOwner + "/" + repoName
+                    + "\n\nFolder ikon: "
+                    + (ikon.isEmpty() ? "tidak ditemukan" : gabung(ikon, ", "))
+                    + "\n\nIkon yang dipakai bernama ic_launcher di folder mipmap. Ganti lewat menu 30 (Unggah & Potong Ikon).";
+        }, teks -> dialogTeks("Pratinjau Aplikasi", teks));
+    }
+
+    void pulihkanDariZip(Uri uri) {
+        toastPanjang("Memulihkan proyek dari ZIP... ini bisa lama.");
+        latar(() -> {
+            int ok = 0, gagal = 0;
+            try (InputStream in = getContentResolver().openInputStream(uri);
+                 ZipInputStream zis = new ZipInputStream(in)) {
+                ZipEntry entri;
+                while ((entri = zis.getNextEntry()) != null) {
+                    if (!entri.isDirectory()) {
+                        String mentah = entri.getName();
+                        String[] bagian = mentah.split("/");
+                        String path = mentah;
+                        if (bagian.length > 1 && bagian[0].contains("-")) {
+                            StringBuilder sb = new StringBuilder();
+                            for (int i = 1; i < bagian.length; i++) {
+                                if (i > 1) sb.append('/');
+                                sb.append(bagian[i]);
+                            }
+                            path = sb.toString();
+                        }
+                        if (!path.isEmpty() && !path.startsWith(".git")) {
+                            ByteArrayOutputStream out = new ByteArrayOutputStream();
+                            byte[] buf = new byte[16384];
+                            int n;
+                            while ((n = zis.read(buf)) > 0) out.write(buf, 0, n);
+                            boolean berhasil = GitHubApi.upsertBerkas(this, repoOwner,
+                                    repoName, path, GitHubApi.base64(out.toByteArray()),
+                                    "Pulihkan proyek dari cadangan ZIP");
+                            if (berhasil) ok++; else gagal++;
+                        }
+                    }
+                    zis.closeEntry();
+                }
+            } catch (Exception ignored) {}
+            return new int[]{ok, gagal};
+        }, hasil -> toastPanjang("Pemulihan selesai: " + hasil[0]
+                + " berkas terunggah, " + hasil[1] + " gagal."));
+    }
+
+    void tampilAntrean() {
+        android.content.SharedPreferences prefs =
+                getSharedPreferences("build_queue", MODE_PRIVATE);
+        Set<String> set = prefs.getStringSet("queue", new HashSet<>());
+        if (set == null || set.isEmpty()) {
+            dialogTeks("Antrean Pembuatan",
+                    "Antrean kosong. Bangun APK dari menu 4 untuk menambahkan.");
+            return;
+        }
+        Ui.toast(this, "Memeriksa antrean...");
+        List<String> daftar = new ArrayList<>(set);
+        latar(() -> {
+            StringBuilder sb = new StringBuilder();
+            for (String butir : daftar) {
+                String[] bagian = butir.split("/");
+                if (bagian.length == 2) {
+                    Run keadaan = runTerbaru(bagian[0], bagian[1]);
+                    sb.append("• ").append(butir).append(": ")
+                            .append(keadaan != null ? keadaan.status : "tidak diketahui");
+                    if (keadaan != null && !keadaan.hasil.isEmpty())
+                        sb.append(" (").append(keadaan.hasil).append(")");
+                    sb.append("\n");
+                }
+            }
+            return sb.toString();
+        }, teks -> new AlertDialog.Builder(this).setTitle("Antrean Pembuatan")
+                .setMessage(teks)
+                .setPositiveButton("Tutup", null)
+                .setNeutralButton("Bersihkan Antrean",
+                        (d, w) -> prefs.edit().remove("queue").apply())
+                .show());
+    }
+
+    /** Baca app/build.gradle lalu .kts; kembalikan {path, teks} atau null. */
+    String[] bacaGradle() {
+        String b64 = isiBerkasBase64("app/build.gradle");
+        if (b64 != null) return new String[]{"app/build.gradle", teksDariBase64(b64)};
+        b64 = isiBerkasBase64("app/build.gradle.kts");
+        if (b64 != null) return new String[]{"app/build.gradle.kts", teksDariBase64(b64)};
+        return null;
+    }
+
+    String cariPola(String teks, String pola, String bawaan) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile(pola).matcher(teks);
+        return m.find() ? m.group(1) : bawaan;
+    }
+
+    void dialogPaketVersi() {
+        Ui.toast(this, "Memuat build.gradle...");
+        latar(this::bacaGradle, hasil -> {
+            if (hasil == null) {
+                toastPanjang("app/build.gradle tidak ditemukan.");
+                return;
+            }
+            String path = hasil[0];
+            String teks = hasil[1];
+            String idPaket = cariPola(teks, "applicationId\\s*=?\\s*\"([^\"]+)\"", "");
+            String kodeVersi = cariPola(teks, "versionCode\\s*=?\\s*(\\d+)", "1");
+            String namaVersi = cariPola(teks, "versionName\\s*=?\\s*\"([^\"]+)\"", "1.0");
+            LinearLayout wadah = wadahDialog();
+            EditText kolomId = new EditText(this);
+            kolomId.setText(idPaket);
+            kolomId.setHint("Nama paket (applicationId)");
+            kolomId.setContentDescription("Nama paket aplikasi");
+            WarnaAksen.terapkan(this, kolomId);
+            wadah.addView(kolomId, penuh());
+            EditText kolomKode = new EditText(this);
+            kolomKode.setText(kodeVersi);
+            kolomKode.setHint("Kode versi (angka)");
+            kolomKode.setInputType(InputType.TYPE_CLASS_NUMBER);
+            kolomKode.setContentDescription("Kode versi");
+            WarnaAksen.terapkan(this, kolomKode);
+            wadah.addView(kolomKode, penuh());
+            EditText kolomNama = new EditText(this);
+            kolomNama.setText(namaVersi);
+            kolomNama.setHint("Nama versi (mis. 1.1)");
+            kolomNama.setContentDescription("Nama versi");
+            WarnaAksen.terapkan(this, kolomNama);
+            wadah.addView(kolomNama, penuh());
+            new AlertDialog.Builder(this).setTitle("Nama Paket & Versi").setView(wadah)
+                    .setPositiveButton("Simpan", (d, w) -> {
+                        String baru = teks;
+                        if (!idPaket.isEmpty())
+                            baru = baru.replace(idPaket, kolomId.getText().toString().trim());
+                        baru = baru.replaceAll("(versionCode\\s*=?\\s*)\\d+",
+                                "$1" + kolomKode.getText().toString().trim());
+                        baru = baru.replaceAll("(versionName\\s*=?\\s*\")[^\"]*(\")",
+                                "$1" + kolomNama.getText().toString().trim() + "$2");
+                        final String isiBaru = baru;
+                        latar(() -> GitHubApi.upsertBerkas(this, repoOwner, repoName, path,
+                                GitHubApi.base64(isiBaru.getBytes(StandardCharsets.UTF_8)),
+                                "Atur nama paket & versi dari PLA Manajer"),
+                                ok -> toastPanjang(Boolean.TRUE.equals(ok)
+                                        ? "Nama paket & versi disimpan."
+                                        : "Gagal menyimpan."));
+                    })
+                    .setNegativeButton("Batal", null).show();
+        });
+    }
+
+    void unggahIkon(Uri uri) {
+        Ui.toast(this, "Memproses ikon (potong persegi)...");
+        latar(() -> {
+            try {
+                Bitmap bmp;
+                try (InputStream in = getContentResolver().openInputStream(uri)) {
+                    bmp = BitmapFactory.decodeStream(in);
+                }
+                if (bmp == null) throw new Exception("gambar tidak terbaca");
+                int sisi = Math.min(bmp.getWidth(), bmp.getHeight());
+                Bitmap potong = Bitmap.createBitmap(bmp,
+                        (bmp.getWidth() - sisi) / 2, (bmp.getHeight() - sisi) / 2,
+                        sisi, sisi);
+                Bitmap skala = Bitmap.createScaledBitmap(potong, 512, 512, true);
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                skala.compress(Bitmap.CompressFormat.PNG, 100, out);
+                String b64 = GitHubApi.base64(out.toByteArray());
+                boolean ok1 = GitHubApi.upsertBerkas(this, repoOwner, repoName,
+                        "app/src/main/res/mipmap-xxxhdpi/ic_launcher.png", b64,
+                        "Ganti ikon aplikasi dari PLA Manajer");
+                boolean ok2 = GitHubApi.upsertBerkas(this, repoOwner, repoName,
+                        "app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png", b64,
+                        "Ganti ikon bulat aplikasi dari PLA Manajer");
+                return (ok1 || ok2) ? "Ikon terunggah (terpotong persegi 512x512)."
+                        : "Gagal mengunggah ikon.";
+            } catch (Exception e) {
+                return "Gagal: " + e.getMessage();
+            }
+        }, pesan -> toastPanjang(pesan));
+    }
+
+    void dialogIzinAplikasi() {
+        Ui.toast(this, "Memuat AndroidManifest...");
+        latar(() -> isiBerkasBase64("app/src/main/AndroidManifest.xml"), b64 -> {
+            if (b64 == null) {
+                toastPanjang("AndroidManifest.xml tidak ditemukan.");
+                return;
+            }
+            String teks = teksDariBase64(b64);
+            String[][] semua = {
+                    {"android.permission.INTERNET", "Internet"},
+                    {"android.permission.ACCESS_NETWORK_STATE", "Status jaringan"},
+                    {"android.permission.CAMERA", "Kamera"},
+                    {"android.permission.RECORD_AUDIO", "Rekam suara (mikrofon)"},
+                    {"android.permission.READ_EXTERNAL_STORAGE", "Baca penyimpanan"},
+                    {"android.permission.WRITE_EXTERNAL_STORAGE", "Tulis penyimpanan"},
+                    {"android.permission.ACCESS_FINE_LOCATION", "Lokasi presisi"},
+                    {"android.permission.VIBRATE", "Getar"},
+                    {"android.permission.WAKE_LOCK", "Cegah layar tidur"},
+                    {"android.permission.FOREGROUND_SERVICE", "Layanan latar depan"},
+                    {"android.permission.POST_NOTIFICATIONS", "Notifikasi"}};
+            String[] label = new String[semua.length];
+            boolean[] centang = new boolean[semua.length];
+            for (int i = 0; i < semua.length; i++) {
+                label[i] = semua[i][1];
+                centang[i] = teks.contains(semua[i][0]);
+            }
+            new AlertDialog.Builder(this).setTitle("Atur Izin Aplikasi")
+                    .setMultiChoiceItems(label, centang,
+                            (d, w, dipilih) -> centang[w] = dipilih)
+                    .setPositiveButton("Simpan", (d, w) -> {
+                        String baru = teks;
+                        for (String[] izin : semua)
+                            baru = baru.replaceAll(
+                                    "\\s*<uses-permission[^>]*"
+                                            + java.util.regex.Pattern.quote(izin[0])
+                                            + "[^>]*/>", "");
+                        StringBuilder sisip = new StringBuilder();
+                        for (int i = 0; i < semua.length; i++)
+                            if (centang[i]) {
+                                if (sisip.length() > 0) sisip.append("\n    ");
+                                sisip.append("<uses-permission android:name=\"")
+                                        .append(semua[i][0]).append("\" />");
+                            }
+                        if (sisip.length() > 0)
+                            baru = baru.replace("<application",
+                                    "    " + sisip + "\n    <application");
+                        final String isiBaru = baru;
+                        latar(() -> GitHubApi.upsertBerkas(this, repoOwner, repoName,
+                                "app/src/main/AndroidManifest.xml",
+                                GitHubApi.base64(isiBaru.getBytes(StandardCharsets.UTF_8)),
+                                "Atur izin aplikasi dari PLA Manajer"),
+                                ok -> toastPanjang(Boolean.TRUE.equals(ok)
+                                        ? "Izin aplikasi disimpan."
+                                        : "Gagal menyimpan izin."));
+                    })
+                    .setNegativeButton("Batal", null).show();
+        });
+    }
+
+    void tampilCabang() {
+        Ui.toast(this, "Memuat cabang...");
+        latar(() -> {
+            try {
+                GitHubApi.Hasil h = GitHubApi.get(this,
+                        jalurRepo() + "/branches?per_page=100");
+                if (!h.ok()) return null;
+                List<String> daftar = new ArrayList<>();
+                for (String o : GitHubApi.objekArray(h.isi))
+                    daftar.add(GitHubApi.ambilString(o, "name"));
+                return daftar;
+            } catch (Exception e) { return null; }
+        }, daftar -> {
+            String pesan;
+            if (daftar == null || daftar.isEmpty()) {
+                pesan = "Tidak ada data cabang.";
+            } else {
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < daftar.size(); i++) {
+                    if (i > 0) sb.append("\n");
+                    sb.append(i + 1).append(". ").append(daftar.get(i));
+                }
+                pesan = sb.toString();
+            }
+            dialogTeks("Daftar Cabang (Branch)", pesan);
+        });
+    }
+
+    void tampilStatusTandaTangan() {
+        Ui.toast(this, "Memeriksa status tanda tangan...");
+        latar(() -> GitHubApi.teksSecrets(this, repoOwner, repoName), teks -> {
+            String rendah = teks.toLowerCase(Locale.US);
+            boolean ada = rendah.contains("keystore") || rendah.contains("signing")
+                    || rendah.contains("key_");
+            String pesan = "Status tanda tangan repo ini: "
+                    + (ada ? "keystore/rahasia penandatanganan TERDETEKSI di Secrets."
+                           : "belum ada rahasia keystore terdeteksi.")
+                    + "\n\nMenu 10 melindungi aplikasi dari tanda tangan ulang dan menu 11 mengunci aplikasi ke satu tanda tangan — keduanya mengelola sisi GitHub-nya dari dalam aplikasi."
+                    + "\n\nCatatan jujur: membuat berkas keystore BARU dari nol di HP tidak bisa dilakukan di dalam aplikasi ini karena Android tidak menyediakan alat pembuat sertifikat (keytool) dan proyek ini tidak membawa pustaka kriptografi sertifikat; keystore dibuat sekali di komputer/GitHub Actions, sesudah itu seluruh pengelolaannya berjalan di aplikasi."
+                    + "\n\n" + teks;
+            dialogTeks("Tanda Tangan Aplikasi", pesan);
+        });
+    }
+
+    void dialogJadwal() {
+        String[] pilihan = {"1 jam lagi", "6 jam lagi", "Besok pukul 07.00"};
+        new AlertDialog.Builder(this).setTitle("Jadwalkan Pembuatan")
+                .setItems(pilihan, (d, w) -> {
+                    long sekarang = System.currentTimeMillis();
+                    long picu;
+                    if (w == 0) picu = sekarang + 3600000L;
+                    else if (w == 1) picu = sekarang + 6 * 3600000L;
+                    else {
+                        Calendar cal = Calendar.getInstance();
+                        cal.add(Calendar.DAY_OF_YEAR, 1);
+                        cal.set(Calendar.HOUR_OF_DAY, 7);
+                        cal.set(Calendar.MINUTE, 0);
+                        cal.set(Calendar.SECOND, 0);
+                        picu = cal.getTimeInMillis();
+                    }
+                    pasangAlarm(picu, null, (repoOwner + repoName).hashCode());
+                    String fmt = new SimpleDateFormat("dd MMM yyyy HH:mm",
+                            new Locale("id")).format(new Date(picu));
+                    toastPanjang("Pembuatan dijadwalkan: " + fmt
+                            + ". Aplikasi akan memicu build GitHub pada jam itu.");
+                }).show();
+    }
+
+    void pasangAlarm(long picu, String aksi, int kode) {
+        Intent i = new Intent(this, PenerimaJadwalBuild.class);
+        if (aksi != null) i.setAction(aksi);
+        i.putExtra("owner", repoOwner);
+        i.putExtra("repo", repoName);
+        PendingIntent pi = PendingIntent.getBroadcast(this, kode, i,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, picu, pi);
+    }
+
+    /** Penerima alarm jadwal build & pengingat rilis persis lama.
+     *  Terdaftar di manifest: .RepoDetailActivity$PenerimaJadwalBuild */
+    public static class PenerimaJadwalBuild extends BroadcastReceiver {
+        public void onReceive(Context context, Intent intent) {
+            String pemilik = intent.getStringExtra("owner");
+            String repo = intent.getStringExtra("repo");
+            if (pemilik == null || repo == null) return;
+            if ("com.pla.manajer.REMIND_RELEASE".equals(intent.getAction())) {
+                notifikasiStatis(context, "Pengingat Rilis",
+                        "Waktunya menyiapkan rilis untuk " + repo + ".");
+                return;
+            }
+            if (GitHubApi.token(context).isEmpty()) return;
+            final PendingResult tertunda = goAsync();
+            new Thread(() -> {
+                try {
+                    boolean ok = picuWorkflowPertama(context, pemilik, repo);
+                    notifikasiStatis(context, "Pembuatan terjadwal", ok
+                            ? "Build " + repo + " dipicu sesuai jadwal."
+                            : "Gagal memicu build terjadwal " + repo + ".");
+                } finally {
+                    tertunda.finish();
+                }
+            }).start();
+        }
+
+        static boolean picuWorkflowPertama(Context c, String pemilik, String repo) {
+            try {
+                String dasar = "/repos/" + GitHubApi.seg(pemilik) + "/"
+                        + GitHubApi.seg(repo);
+                GitHubApi.Hasil daftar = GitHubApi.get(c,
+                        dasar + "/actions/workflows?per_page=5");
+                if (!daftar.ok()) return false;
+                List<String> alur = GitHubApi.objekArray(
+                        GitHubApi.ambilMentah(daftar.isi, "workflows"));
+                if (alur.isEmpty()) return false;
+                long id = GitHubApi.ambilAngka(alur.get(0), "id", 0);
+                return GitHubApi.post(c, dasar + "/actions/workflows/" + id
+                        + "/dispatches", "{\"ref\":\"main\"}").kode == 204;
+            } catch (Exception e) { return false; }
+        }
+
+        static void notifikasiStatis(Context c, String judul, String pesan) {
+            try {
+                NotificationManager nm = (NotificationManager)
+                        c.getSystemService(Context.NOTIFICATION_SERVICE);
+                if (Build.VERSION.SDK_INT >= 26)
+                    nm.createNotificationChannel(new NotificationChannel(
+                            "pla_file_channel", "Operasi File",
+                            NotificationManager.IMPORTANCE_DEFAULT));
+                Notification.Builder b = Build.VERSION.SDK_INT >= 26
+                        ? new Notification.Builder(c, "pla_file_channel")
+                        : new Notification.Builder(c);
+                nm.notify(1003, b.setSmallIcon(android.R.drawable.stat_sys_download_done)
+                        .setContentTitle(judul).setContentText(pesan)
+                        .setAutoCancel(true).build());
+            } catch (Exception ignored) {}
+        }
+    }
+
+    // ---------- menu 35 & 36 ----------
+    void dialogWorkflowProfesional() {
+        String[] pilihan = {
+                "Jalur Build Bertahap (periksa → bangun → terbitkan)",
+                "Build Varian Bersamaan (Debug + Release paralel)",
+                "Cache Build Cerdas (Gradle disimpan antar build)",
+                "Pilih Lingkungan Build (pengembangan/pengujian/produksi)",
+                "Mode Hemat Build (manual saja + cache + batalkan antrean lama)"};
+        new AlertDialog.Builder(this).setTitle("Workflow Profesional")
+                .setItems(pilihan, (d, w) -> {
+                    String yaml;
+                    if (w == 0) yaml = MesinProyek.workflowBertahap();
+                    else if (w == 1) yaml = MesinProyek.workflowVarian();
+                    else if (w == 2) yaml = MesinProyek.workflowCache();
+                    else if (w == 3) yaml = MesinProyek.workflowLingkungan();
+                    else yaml = MesinProyek.workflowHemat();
+                    toastPanjang("Memasang workflow...");
+                    latar(() -> GitHubApi.pasangWorkflow(this, repoOwner, repoName, yaml,
+                            "Pasang workflow profesional dari PLA Manajer"), ok -> {
+                        toastPanjang(Boolean.TRUE.equals(ok)
+                                ? "Workflow terpasang & build dipicu oleh push ini."
+                                : "Gagal memasang workflow.");
+                        if (Boolean.TRUE.equals(ok)) {
+                            masukAntrean();
+                            pantauBuild();
+                        }
+                    });
+                }).show();
+    }
+
+    void bandingkanBuild() {
+        Ui.toast(this, "Memuat riwayat build...");
+        latar(this::daftarRun, daftar -> {
+            if (daftar == null || daftar.size() < 2) {
+                toastPanjang("Perlu minimal 2 build untuk dibandingkan.");
+                return;
+            }
+            String[] label = new String[daftar.size()];
+            for (int i = 0; i < daftar.size(); i++) {
+                Run r = daftar.get(i);
+                label[i] = "#" + r.id + " • " + r.dibuat + " • "
+                        + (r.hasil.isEmpty() ? r.status : r.hasil);
+            }
+            new AlertDialog.Builder(this).setTitle("Pilih Build PERTAMA")
+                    .setItems(label, (d, pertama) ->
+                            new AlertDialog.Builder(this).setTitle("Pilih Build KEDUA")
+                                    .setItems(label, (d2, kedua) -> {
+                                        if (pertama == kedua) {
+                                            Ui.toast(this, "Pilih dua build yang berbeda.");
+                                            return;
+                                        }
+                                        latar(() -> new Run[]{
+                                                runById(daftar.get(pertama).id),
+                                                runById(daftar.get(kedua).id)}, pasangan -> {
+                                            String pesan = "BUILD PERTAMA (#"
+                                                    + daftar.get(pertama).id + ")\nHasil: "
+                                                    + hasilRun(pasangan[0])
+                                                    + "\nDurasi: " + durasiRun(pasangan[0])
+                                                    + "\nCabang: " + cabangRun(pasangan[0])
+                                                    + "\n\nBUILD KEDUA (#"
+                                                    + daftar.get(kedua).id + ")\nHasil: "
+                                                    + hasilRun(pasangan[1])
+                                                    + "\nDurasi: " + durasiRun(pasangan[1])
+                                                    + "\nCabang: " + cabangRun(pasangan[1]);
+                                            dialogTeks("Perbandingan Dua Build", pesan);
+                                        });
+                                    }).show())
+                    .show();
+        });
+    }
+
+    String hasilRun(Run r) {
+        if (r == null) return "-";
+        return r.hasil.isEmpty() ? r.status : r.hasil;
+    }
+
+    String cabangRun(Run r) {
+        return r == null || r.cabang.isEmpty() ? "-" : r.cabang;
+    }
+
+    String durasiRun(Run r) {
+        if (r == null) return "-";
+        try {
+            SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'",
+                    Locale.US);
+            f.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+            long detik = (f.parse(r.diubah).getTime() - f.parse(r.dibuat).getTime()) / 1000;
+            return (detik / 60) + " menit " + (detik % 60) + " detik";
+        } catch (Exception e) { return "-"; }
+    }
+
+    // ---------- menu 37: Alat Profesional ----------
+    void dialogAlatProfesional() {
+        String[] pilihan = {
+                "Ekspor Laporan Build (simpan teks)",
+                "Kirim Status Build Terakhir",
+                "Pemeriksa Kesiapan Rilis",
+                "Nomor Versi Otomatis (naikkan versi)",
+                "Optimasi Ukuran Otomatis (minify + shrink)",
+                "Arsip Hasil Build Berlabel",
+                "Mode Draf Luring (simpan otomatis & pulihkan)",
+                "Audit Keamanan Proyek",
+                "Cari Teks di Seluruh Proyek",
+                "Statistik Proyek",
+                "Pengingat Jadwal Rilis",
+                "Salin Pengaturan Proyek ke Repo Lain",
+                "Sunting Kode Langsung (pilih berkas)"};
+        new AlertDialog.Builder(this).setTitle("Alat Profesional")
+                .setItems(pilihan, (d, w) -> {
+                    if (w == 0) eksporLaporan();
+                    else if (w == 1) kirimStatusBuild();
+                    else if (w == 2) periksaKesiapanRilis();
+                    else if (w == 3) naikkanVersiOtomatis();
+                    else if (w == 4) optimasiUkuran();
+                    else if (w == 5) arsipBerlabel();
+                    else if (w == 6) drafLuring();
+                    else if (w == 7) auditKeamanan();
+                    else if (w == 8) cariTeksProyek();
+                    else if (w == 9) statistikProyek();
+                    else if (w == 10) pengingatRilis();
+                    else if (w == 11) salinPengaturan();
+                    else pilihBerkasSunting();
+                }).show();
+    }
+
+    void eksporLaporan() {
+        Ui.toast(this, "Menyusun laporan...");
+        latar(() -> {
+            List<Run> runs = daftarRun();
+            if (runs == null) runs = new ArrayList<>();
+            List<Rilis> rilis = daftarRilisRinci();
+            if (rilis == null) rilis = new ArrayList<>();
+            List<Artefak> artefak = daftarArtefak();
+            if (artefak == null) artefak = new ArrayList<>();
+            StringBuilder sb = new StringBuilder();
+            sb.append("LAPORAN BUILD PLA MANAJER\nRepo: ").append(repoOwner).append("/")
+                    .append(repoName).append("\nDibuat: ")
+                    .append(new SimpleDateFormat("dd MMM yyyy HH:mm", new Locale("id"))
+                            .format(new Date())).append("\n\n");
+            sb.append("RIWAYAT BUILD (").append(runs.size()).append("):\n");
+            for (Run r : runs)
+                sb.append("• ").append(r.dibuat).append(" — ").append(r.nama)
+                        .append(": ").append(r.hasil.isEmpty() ? r.status : r.hasil)
+                        .append("\n");
+            sb.append("\nRILIS (").append(rilis.size()).append("):\n");
+            for (Rilis r : rilis)
+                sb.append("• ").append(r.tag).append(" — ").append(r.nama).append("\n");
+            sb.append("\nARTEFAK (").append(artefak.size()).append("):\n");
+            for (Artefak a : artefak)
+                sb.append("• ").append(a.nama).append(" (").append(a.ukuran / 1024)
+                        .append(" KB)").append(a.kedaluwarsa ? " [kadaluwarsa]" : "")
+                        .append("\n");
+            File dir = new File(Environment.getExternalStoragePublicDirectory(
+                    Environment.DIRECTORY_DOWNLOADS), "PLA_Laporan");
+            dir.mkdirs();
+            File f = new File(dir, "laporan_build_" + repoName + "_"
+                    + System.currentTimeMillis() + ".txt");
+            try (FileOutputStream out = new FileOutputStream(f)) {
+                out.write(sb.toString().getBytes(StandardCharsets.UTF_8));
+            } catch (Exception ignored) {}
+            return new String[]{f.getAbsolutePath(), sb.toString()};
+        }, hasil -> new AlertDialog.Builder(this).setTitle("Laporan Build Diekspor")
+                .setMessage("Tersimpan di: " + hasil[0])
+                .setPositiveButton("Bagikan", (d, w) -> {
+                    Intent kirim = new Intent(Intent.ACTION_SEND);
+                    kirim.setType("text/plain");
+                    kirim.putExtra(Intent.EXTRA_TEXT, hasil[1]);
+                    startActivity(Intent.createChooser(kirim, "Kirim Laporan Build"));
+                })
+                .setNegativeButton("Tutup", null).show());
+    }
+
+    void kirimStatusBuild() {
+        latar(() -> runTerbaru(repoOwner, repoName), keadaan -> {
+            String teks = keadaan == null
+                    ? "Belum ada build untuk " + repoOwner + "/" + repoName + "."
+                    : "Status build terakhir " + repoOwner + "/" + repoName + ": "
+                            + keadaan.status
+                            + (keadaan.hasil.isEmpty() ? "" : " (" + keadaan.hasil + ")")
+                            + ", cabang " + keadaan.cabang
+                            + ", mulai " + keadaan.dibuat + ".";
+            Intent kirim = new Intent(Intent.ACTION_SEND);
+            kirim.setType("text/plain");
+            kirim.putExtra(Intent.EXTRA_TEXT, teks);
+            startActivity(Intent.createChooser(kirim, "Kirim Status Build"));
+        });
+    }
+
+    void periksaKesiapanRilis() {
+        Ui.toast(this, "Memeriksa kesiapan rilis...");
+        latar(() -> {
+            List<Run> runs = daftarRun();
+            List<Artefak> artefak = daftarArtefak();
+            boolean manifest = isiBerkasBase64(
+                    "app/src/main/AndroidManifest.xml") != null;
+            boolean gradle = bacaGradle() != null;
+            boolean ikon = false;
+            List<BerkasRepo> isiRes = daftarIsiRepo("app/src/main/res");
+            if (isiRes != null)
+                for (BerkasRepo f : isiRes)
+                    if (f.nama.startsWith("mipmap")) ikon = true;
+            boolean terakhirOk = runs != null && !runs.isEmpty()
+                    && "success".equals(runs.get(0).hasil);
+            java.util.function.Function<Boolean, String> tanda =
+                    ok -> ok ? "✓" : "✗";
+            return "Pemeriksa Kesiapan Rilis — " + repoName + "\n\n"
+                    + tanda.apply(runs != null && !runs.isEmpty())
+                    + " Ada riwayat build\n"
+                    + tanda.apply(terakhirOk) + " Build terakhir berhasil\n"
+                    + tanda.apply(artefak != null && !artefak.isEmpty())
+                    + " Ada artefak hasil build\n"
+                    + tanda.apply(manifest) + " AndroidManifest.xml ada\n"
+                    + tanda.apply(gradle) + " build.gradle ada\n"
+                    + tanda.apply(ikon) + " Folder ikon (mipmap) ada\n\n"
+                    + (terakhirOk && artefak != null && !artefak.isEmpty() && manifest
+                            ? "Kesimpulan: SIAP RILIS."
+                            : "Kesimpulan: belum sepenuhnya siap — perbaiki tanda ✗ dulu.");
+        }, teks -> dialogTeks("Kesiapan Rilis", teks));
+    }
+
+    void naikkanVersiOtomatis() {
+        Ui.toast(this, "Memuat build.gradle...");
+        latar(this::bacaGradle, hasil -> {
+            if (hasil == null) {
+                toastPanjang("build.gradle tidak ditemukan.");
+                return;
+            }
+            String path = hasil[0];
+            String teks = hasil[1];
+            int kode = 1;
+            try {
+                kode = Integer.parseInt(cariPola(teks, "versionCode\\s*=?\\s*(\\d+)", "1"));
+            } catch (Exception ignored) {}
+            String nama = cariPola(teks, "versionName\\s*=?\\s*\"([^\"]+)\"", "1.0");
+            String[] bagian = nama.split("\\.");
+            int terakhir = 0;
+            try { terakhir = Integer.parseInt(bagian[bagian.length - 1]); }
+            catch (Exception ignored) {}
+            bagian[bagian.length - 1] = String.valueOf(terakhir + 1);
+            String namaBaru = gabung(java.util.Arrays.asList(bagian), ".");
+            final int kodeLama = kode;
+            new AlertDialog.Builder(this).setTitle("Nomor Versi Otomatis")
+                    .setMessage("Versi sekarang: " + nama + " (kode " + kodeLama
+                            + ")\nVersi baru: " + namaBaru + " (kode " + (kodeLama + 1)
+                            + ")\n\nNaikkan otomatis?")
+                    .setPositiveButton("Naikkan", (d, w) -> {
+                        String baru = teks.replaceAll("(versionCode\\s*=?\\s*)\\d+",
+                                "$1" + (kodeLama + 1));
+                        baru = baru.replaceAll("(versionName\\s*=?\\s*\")[^\"]*(\")",
+                                "$1" + namaBaru + "$2");
+                        final String isiBaru = baru;
+                        latar(() -> GitHubApi.upsertBerkas(this, repoOwner, repoName, path,
+                                GitHubApi.base64(isiBaru.getBytes(StandardCharsets.UTF_8)),
+                                "Naikkan versi otomatis ke " + namaBaru
+                                        + " (" + (kodeLama + 1) + ")"),
+                                ok -> toastPanjang(Boolean.TRUE.equals(ok)
+                                        ? "Versi dinaikkan ke " + namaBaru
+                                                + " (kode " + (kodeLama + 1) + ")."
+                                        : "Gagal menaikkan versi."));
+                    })
+                    .setNegativeButton("Batal", null).show();
+        });
+    }
+
+    void optimasiUkuran() {
+        new AlertDialog.Builder(this).setTitle("Optimasi Ukuran Otomatis")
+                .setMessage("Mengaktifkan minifyEnabled + shrinkResources pada build rilis di build.gradle proyek ini (kode & sumber daya tak terpakai dibuang saat build, APK lebih kecil). Bisa dibatalkan dengan mengubah kembali ke false.")
+                .setPositiveButton("Aktifkan", (d, w) -> latar(() -> {
+                    String[] hasil = bacaGradle();
+                    if (hasil == null) return null;
+                    String baru = hasil[1]
+                            .replace("minifyEnabled false", "minifyEnabled true")
+                            .replace("isMinifyEnabled = false", "isMinifyEnabled = true")
+                            .replace("shrinkResources false", "shrinkResources true")
+                            .replace("isShrinkResources = false", "isShrinkResources = true");
+                    boolean ok = GitHubApi.upsertBerkas(this, repoOwner, repoName,
+                            hasil[0],
+                            GitHubApi.base64(baru.getBytes(StandardCharsets.UTF_8)),
+                            "Optimasi ukuran otomatis dari PLA Manajer");
+                    return ok ? hasil[0] : "";
+                }, path -> {
+                    if (path == null) toastPanjang("build.gradle tidak ditemukan.");
+                    else toastPanjang(path.isEmpty() ? "Gagal mengaktifkan optimasi."
+                            : "Optimasi ukuran diaktifkan di " + path + ".");
+                }))
+                .setNegativeButton("Batal", null).show();
+    }
+
+    void arsipBerlabel() {
+        EditText kolom = kolomDialog(null, "Label arsip (mis. v1.2 stabil)");
+        kolom.setContentDescription("Label arsip build");
+        new AlertDialog.Builder(this).setTitle("Arsip Hasil Build Berlabel")
+                .setView(kolom)
+                .setPositiveButton("Unduh & Arsipkan", (d, w) -> {
+                    String label = kolom.getText().toString().trim()
+                            .replaceAll("[^A-Za-z0-9._-]", "_");
+                    if (label.isEmpty()) label = "tanpa_label";
+                    final String labelAkhir = label;
+                    toastPanjang("Mengunduh artefak terbaru...");
+                    latar(() -> {
+                        List<Artefak> daftar = daftarArtefak();
+                        Artefak pilihan = null;
+                        if (daftar != null)
+                            for (Artefak a : daftar)
+                                if (!a.kedaluwarsa) { pilihan = a; break; }
+                        if (pilihan == null || pilihan.urlUnduh.isEmpty())
+                            return "Tidak ada artefak untuk diarsipkan.";
+                        File apk = unduhArtefakApk(pilihan);
+                        if (apk == null) return "Gagal mengunduh artefak.";
+                        File dir = new File(Environment.getExternalStoragePublicDirectory(
+                                Environment.DIRECTORY_DOWNLOADS), "PLA_Arsip");
+                        dir.mkdirs();
+                        File tujuan = new File(dir, repoName + "_" + labelAkhir + ".apk");
+                        try (InputStream in = new FileInputStream(apk);
+                             FileOutputStream out = new FileOutputStream(tujuan)) {
+                            byte[] buf = new byte[16384];
+                            int n;
+                            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                        } catch (Exception e) {
+                            return "Gagal mengunduh artefak.";
+                        }
+                        return "Arsip tersimpan: " + tujuan.getAbsolutePath();
+                    }, pesan -> toastPanjang(pesan));
+                })
+                .setNegativeButton("Batal", null).show();
+    }
+
+    void drafLuring() {
+        android.content.SharedPreferences prefs =
+                getSharedPreferences("offline_draft", MODE_PRIVATE);
+        String kunci = "draft_" + repoOwner + "_" + repoName;
+        EditText kolom = new EditText(this);
+        kolom.setText(prefs.getString(kunci, ""));
+        kolom.setHint("Draf luring: catatan rilis / rencana versi. Tersimpan OTOMATIS di HP ini saat mengetik, tanpa internet.");
+        kolom.setContentDescription("Draf luring proyek");
+        kolom.setMinLines(5);
+        WarnaAksen.terapkan(this, kolom);
+        kolom.addTextChangedListener(new TextWatcher() {
+            public void afterTextChanged(Editable s) {
+                prefs.edit().putString(kunci, s == null ? "" : s.toString()).apply();
+            }
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            public void onTextChanged(CharSequence s, int a, int b, int c) {}
+        });
+        new AlertDialog.Builder(this).setTitle("Mode Draf Luring — " + repoName)
+                .setMessage("Draf tersimpan otomatis di perangkat dan dipulihkan saat dibuka lagi, walau tanpa internet.")
+                .setView(kolom)
+                .setPositiveButton("Terapkan ke Catatan Rilis", (d, w) -> {
+                    pendingCatatan = kolom.getText().toString();
+                    toastPanjang("Draf dimuat sebagai catatan rilis. Buka menu 12 untuk membuat rilisnya.");
+                })
+                .setNegativeButton("Tutup", null).show();
+    }
+
+    void auditKeamanan() {
+        Ui.toast(this, "Mengaudit keamanan proyek...");
+        latar(() -> {
+            String info = GitHubApi.infoRepo(this, repoOwner, repoName);
+            String secrets = GitHubApi.teksSecrets(this, repoOwner, repoName);
+            int jumlahSecret = 0;
+            for (String baris : secrets.split("\n"))
+                if (baris.startsWith("•") && !baris.contains("belum ada")) jumlahSecret++;
+            List<String> izin = new ArrayList<>();
+            String b64 = isiBerkasBase64("app/src/main/AndroidManifest.xml");
+            if (b64 != null) {
+                java.util.regex.Matcher m = java.util.regex.Pattern
+                        .compile("android.permission.[A-Z_]+")
+                        .matcher(teksDariBase64(b64));
+                while (m.find())
+                    if (!izin.contains(m.group())) izin.add(m.group());
+            }
+            List<String> sensitif = new ArrayList<>();
+            for (String p : izin)
+                if (p.contains("LOCATION") || p.contains("CAMERA") || p.contains("RECORD")
+                        || p.contains("SMS") || p.contains("CONTACTS"))
+                    sensitif.add(p);
+            StringBuilder daftarIzin = new StringBuilder();
+            for (String p : izin) {
+                if (daftarIzin.length() > 0) daftarIzin.append("\n");
+                daftarIzin.append("• ").append(p);
+            }
+            return "AUDIT KEAMANAN — " + repoName + "\n\n" + info
+                    + "\n\nRahasia (secrets) terdaftar: " + jumlahSecret
+                    + " nama (nilai tidak pernah terbaca)."
+                    + "\n\nIzin di manifest (" + izin.size() + "):\n" + daftarIzin
+                    + "\n\nIzin sensitif yang perlu alasan jelas: "
+                    + (sensitif.isEmpty() ? "tidak ada" : gabung(sensitif, ", "))
+                    + "\n\nSaran: simpan token hanya di Secrets GitHub, aktifkan rilis bertahap (menu 12 saluran Draf/Uji Coba) untuk proyek penting.";
+        }, teks -> dialogTeks("Audit Keamanan Proyek", teks));
+    }
+
+    void cariTeksProyek() {
+        EditText kolom = kolomDialog(null, "Teks yang dicari di seluruh proyek");
+        kolom.setContentDescription("Teks pencarian proyek");
+        new AlertDialog.Builder(this).setTitle("Cari Teks di Seluruh Proyek")
+                .setView(kolom)
+                .setPositiveButton("Cari", (d, w) -> {
+                    String q = kolom.getText().toString().trim();
+                    if (q.isEmpty()) return;
+                    Ui.toast(this, "Mencari \"" + q + "\"...");
+                    latar(() -> {
+                        try {
+                            GitHubApi.Hasil h = GitHubApi.get(this,
+                                    "/search/code?q=" + GitHubApi.kueri(
+                                            q + " repo:" + repoOwner + "/" + repoName)
+                                            + "&per_page=30");
+                            if (!h.ok()) return null;
+                            List<String> hasil = new ArrayList<>();
+                            for (String o : GitHubApi.objekArray(
+                                    GitHubApi.ambilMentah(h.isi, "items")))
+                                hasil.add(GitHubApi.ambilString(o, "path"));
+                            return hasil;
+                        } catch (Exception e) { return null; }
+                    }, hasil -> {
+                        if (hasil == null || hasil.isEmpty()) {
+                            toastPanjang("Tidak ditemukan (atau pencarian kode belum terindeks GitHub).");
+                            return;
+                        }
+                        new AlertDialog.Builder(this)
+                                .setTitle("Ditemukan di " + hasil.size() + " berkas")
+                                .setItems(hasil.toArray(new String[0]),
+                                        (d2, w2) -> tampilEditorKode(hasil.get(w2)))
+                                .setNegativeButton("Tutup", null).show();
+                    });
+                })
+                .setNegativeButton("Batal", null).show();
+    }
+
+    void statistikProyek() {
+        Ui.toast(this, "Menghitung statistik...");
+        latar(() -> {
+            StringBuilder sb = new StringBuilder();
+            try {
+                GitHubApi.Hasil bahasa = GitHubApi.get(this, jalurRepo() + "/languages");
+                if (bahasa.ok()) {
+                    java.util.regex.Matcher m = java.util.regex.Pattern
+                            .compile("\"([^\"]+)\"\\s*:\\s*(\\d+)").matcher(bahasa.isi);
+                    List<String[]> daftar = new ArrayList<>();
+                    long total = 0;
+                    while (m.find()) {
+                        long nilai = Long.parseLong(m.group(2));
+                        daftar.add(new String[]{m.group(1), String.valueOf(nilai)});
+                        total += nilai;
+                    }
+                    if (total < 1) total = 1;
+                    sb.append("Bahasa:\n");
+                    for (String[] x : daftar)
+                        sb.append("• ").append(x[0]).append(": ")
+                                .append(Long.parseLong(x[1]) * 100 / total).append("%\n");
+                }
+                GitHubApi.Hasil pohon = GitHubApi.get(this,
+                        jalurRepo() + "/git/trees/HEAD?recursive=1");
+                if (pohon.ok()) {
+                    int berkas = 0, folder = 0;
+                    for (String o : GitHubApi.objekArray(
+                            GitHubApi.ambilMentah(pohon.isi, "tree"))) {
+                        if ("blob".equals(GitHubApi.ambilString(o, "type"))) berkas++;
+                        else folder++;
+                    }
+                    sb.append("\nBerkas: ").append(berkas)
+                            .append(", Folder: ").append(folder).append("\n");
+                }
+                int commit = 0;
+                try {
+                    GitHubApi.Hasil h = GitHubApi.get(this,
+                            jalurRepo() + "/commits?per_page=30");
+                    if (h.ok()) commit = GitHubApi.objekArray(h.isi).size();
+                } catch (Exception ignored) {}
+                sb.append("Commit (maks 100 terakhir): ").append(commit).append("\n");
+                List<Rilis> rilis = daftarRilisRinci();
+                sb.append("Rilis: ").append(rilis == null ? 0 : rilis.size()).append("\n");
+                List<Artefak> artefak = daftarArtefak();
+                sb.append("Artefak build tersimpan: ")
+                        .append(artefak == null ? 0 : artefak.size()).append("\n");
+            } catch (Exception e) {
+                sb.append("Error: ").append(e.getMessage());
+            }
+            return sb.toString();
+        }, teks -> dialogTeks("Statistik Proyek — " + repoName, teks));
+    }
+
+    void pengingatRilis() {
+        String[] pilihan = {"Besok", "3 hari lagi", "7 hari lagi"};
+        new AlertDialog.Builder(this).setTitle("Pengingat Jadwal Rilis")
+                .setItems(pilihan, (d, w) -> {
+                    int hari = new int[]{1, 3, 7}[w];
+                    long picu = System.currentTimeMillis() + hari * 24 * 3600000L;
+                    pasangAlarm(picu, "com.pla.manajer.REMIND_RELEASE",
+                            ("remind" + repoOwner + repoName).hashCode());
+                    toastPanjang("Pengingat rilis dipasang " + hari
+                            + " hari lagi untuk " + repoName + ".");
+                }).show();
+    }
+
+    void salinPengaturan() {
+        EditText kolom = kolomDialog(null, "Repo tujuan (format: pemilik/nama-repo)");
+        kolom.setContentDescription("Repo tujuan salin pengaturan");
+        new AlertDialog.Builder(this).setTitle("Salin Pengaturan Proyek")
+                .setView(kolom)
+                .setPositiveButton("Salin", (d, w) -> {
+                    String[] bagian = kolom.getText().toString().trim().split("/");
+                    if (bagian.length != 2) {
+                        Ui.toast(this, "Format harus pemilik/nama-repo.");
+                        return;
+                    }
+                    toastPanjang("Menyalin workflow & build.gradle...");
+                    latar(() -> {
+                        int ok = 0;
+                        for (String path : new String[]{".github/workflows/build.yml",
+                                "app/build.gradle", "gradle.properties"}) {
+                            String isiB64 = isiBerkasBase64(path);
+                            if (isiB64 == null) continue;
+                            if (GitHubApi.upsertBerkas(this, bagian[0], bagian[1], path,
+                                    isiB64, "Salin pengaturan dari "
+                                            + repoOwner + "/" + repoName))
+                                ok++;
+                        }
+                        return ok;
+                    }, ok -> toastPanjang("Selesai: " + ok
+                            + " berkas pengaturan tersalin ke " + bagian[1] + "."));
+                })
+                .setNegativeButton("Batal", null).show();
+    }
+
+    void pilihBerkasSunting() {
+        Ui.toast(this, "Memuat daftar berkas...");
+        latar(() -> daftarIsiRepo(""), daftar -> {
+            if (daftar == null || daftar.isEmpty()) {
+                Ui.toast(this, "Tidak ada berkas.");
+                return;
+            }
+            List<BerkasRepo> berkasSaja = new ArrayList<>();
+            for (BerkasRepo f : daftar)
+                if ("file".equals(f.jenis)) berkasSaja.add(f);
+            String[] label = new String[berkasSaja.size()];
+            for (int i = 0; i < berkasSaja.size(); i++) label[i] = berkasSaja.get(i).nama;
+            new AlertDialog.Builder(this).setTitle("Pilih Berkas untuk Disunting")
+                    .setItems(label, (d, w) -> tampilEditorKode(berkasSaja.get(w).path))
+                    .setNegativeButton("Batal", null).show();
+        });
+    }
+
+    /** Layar Sunting Kode Langsung persis lama: judul path, status,
+     *  nomor baris, kolom kode, Simpan, Kembali. */
+    void tampilEditorKode(String path) {
+        layarKini = "kode";
+        isi.removeAllViews();
+        Ui.judul(this, isi, path);
+        TextView status = Ui.teks(this, isi, "Memuat berkas...");
+        LinearLayout baris = new LinearLayout(this);
+        baris.setOrientation(LinearLayout.HORIZONTAL);
+        isi.addView(baris, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(360)));
+        TextView nomorBaris = new TextView(this);
+        nomorBaris.setText("1");
+        nomorBaris.setGravity(android.view.Gravity.TOP | android.view.Gravity.END);
+        baris.addView(nomorBaris, new LinearLayout.LayoutParams(
+                dp(48), ViewGroup.LayoutParams.MATCH_PARENT));
+        EditText kolomKode = new EditText(this);
+        kolomKode.setContentDescription("Isi kode berkas");
+        kolomKode.setGravity(android.view.Gravity.TOP | android.view.Gravity.START);
+        kolomKode.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        WarnaAksen.terapkan(this, kolomKode);
+        baris.addView(kolomKode, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        Button simpan = Ui.tombol(this, isi, "Simpan", v -> {
+            String teks = kolomKode.getText().toString();
+            status.setText("Menyimpan...");
+            latar(() -> GitHubApi.upsertBerkas(this, repoOwner, repoName, path,
+                    GitHubApi.base64(teks.getBytes(StandardCharsets.UTF_8)),
+                    "Sunting langsung dari PLA Manajer: " + path), ok -> {
+                status.setText(Boolean.TRUE.equals(ok) ? "Tersimpan." : "Gagal menyimpan.");
+                toastPanjang(Boolean.TRUE.equals(ok)
+                        ? path + " tersimpan ke GitHub."
+                        : "Gagal menyimpan " + path + ".");
+                if (Boolean.TRUE.equals(ok)) tampilUtama();
+            });
+        });
+        simpan.setContentDescription("Simpan berkas ke GitHub");
+        Button kembali = Ui.tombol(this, isi, "Kembali", v -> tampilUtama());
+        kembali.setContentDescription("Kembali");
+        latar(() -> isiBerkasBase64(path), b64 -> {
+            if (!"kode".equals(layarKini)) return;
+            if (b64 == null) {
+                status.setText("Gagal memuat berkas.");
+                toastPanjang("Gagal memuat " + path);
+                return;
+            }
+            String teks = teksDariBase64(b64);
+            kolomKode.setText(teks);
+            perbaruiNomorBaris(nomorBaris, teks);
+            status.setText("Siap disunting: " + teks.split("\n", -1).length + " baris");
+            kolomKode.addTextChangedListener(new TextWatcher() {
+                public void afterTextChanged(Editable s) {
+                    perbaruiNomorBaris(nomorBaris, s == null ? "" : s.toString());
+                }
+                public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+                public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            });
+        });
+    }
+
+    void perbaruiNomorBaris(TextView nomor, String teks) {
+        int jumlah = 1;
+        for (int i = 0; i < teks.length(); i++)
+            if (teks.charAt(i) == '\n') jumlah++;
+        StringBuilder sb = new StringBuilder();
+        for (int i = 1; i <= jumlah; i++) {
+            if (i > 1) sb.append("\n");
+            sb.append(i);
+        }
+        nomor.setText(sb.toString());
+    }
+
+    // ---------- menu 39: PIN proyek global persis lama ----------
+    void dialogPin() {
+        android.content.SharedPreferences prefs =
+                getSharedPreferences("project_pin", MODE_PRIVATE);
+        String hash = prefs.getString("pin_hash", null);
+        boolean adaPin = hash != null && !hash.isEmpty();
+        EditText kolom = new EditText(this);
+        kolom.setHint(adaPin ? "PIN baru (atau kosongkan lewat tombol Hapus)"
+                : "Buat PIN proyek (angka/huruf)");
+        kolom.setContentDescription("PIN proyek");
+        kolom.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        WarnaAksen.terapkan(this, kolom);
+        AlertDialog.Builder b = new AlertDialog.Builder(this)
+                .setTitle("Kunci Proyek dengan PIN")
+                .setMessage(adaPin
+                        ? "Proyek ini SUDAH terkunci PIN. PIN diminta setiap membuka halaman repo ini."
+                        : "Pasang PIN agar halaman proyek ini tidak bisa dibuka sembarang orang.")
+                .setView(kolom)
+                .setPositiveButton("Simpan PIN", (d, w) -> {
+                    String pin = kolom.getText().toString();
+                    if (pin.length() >= 4) {
+                        prefs.edit().putString("pin_hash", MesinProyek.hashPin(pin))
+                                .apply();
+                        Ui.toast(this, "PIN proyek dipasang.");
+                    } else {
+                        Ui.toast(this, "PIN minimal 4 karakter.");
+                    }
+                })
+                .setNegativeButton("Batal", null);
+        if (adaPin)
+            b.setNeutralButton("Hapus PIN", (d, w) -> {
+                prefs.edit().remove("pin_hash").apply();
+                Ui.toast(this, "PIN proyek dihapus.");
+            });
+        b.show();
+    }
+
+    void periksaPinProyek() {
+        android.content.SharedPreferences prefs =
+                getSharedPreferences("project_pin", MODE_PRIVATE);
+        String hash = prefs.getString("pin_hash", null);
+        if (hash == null || hash.isEmpty()) return;
+        EditText kolom = new EditText(this);
+        kolom.setHint("Masukkan PIN proyek");
+        kolom.setContentDescription("Masukkan PIN proyek");
+        kolom.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        WarnaAksen.terapkan(this, kolom);
+        new AlertDialog.Builder(this).setTitle("Proyek Terkunci")
+                .setMessage("Masukkan PIN untuk membuka proyek " + repoName + ".")
+                .setView(kolom)
+                .setCancelable(false)
+                .setPositiveButton("Buka", (d, w) -> {
+                    if (!MesinProyek.hashPin(kolom.getText().toString()).equals(hash)) {
+                        toastPanjang("PIN salah. Halaman ditutup.");
+                        finish();
+                    }
+                })
+                .setNegativeButton("Tutup", (d, w) -> finish())
+                .show();
+    }
+
+    // ---------- menu 40: unggah folder proyek ----------
+    void pemilihFolderUnggah() {
+        File akarProyek = new File(Environment.getExternalStorageDirectory(),
+                "PlaProjects");
+        List<File> proyek = new ArrayList<>();
+        if (akarProyek.isDirectory()) {
+            File[] anak = akarProyek.listFiles();
+            if (anak != null)
+                for (File f : anak) if (f.isDirectory()) proyek.add(f);
+            proyek.sort((a, b) -> a.getName().toLowerCase(Locale.US)
+                    .compareTo(b.getName().toLowerCase(Locale.US)));
+        }
+        List<String> label = new ArrayList<>();
+        List<Runnable> aksi = new ArrayList<>();
+        for (File p : proyek) {
+            label.add("Proyek: " + p.getName());
+            final File folder = p;
+            aksi.add(() -> konfirmasiUnggahFolder(folder));
+        }
+        label.add("Telusuri Memori Internal…");
+        aksi.add(() -> {
+            File r = Environment.getExternalStorageDirectory();
+            telusuriFolder(r, r);
+        });
+        File sd = Penyimpanan.akarSd(this);
+        if (sd != null) {
+            label.add("Telusuri Kartu SD…");
+            aksi.add(() -> telusuriFolder(sd, sd));
+        }
+        new AlertDialog.Builder(this).setTitle("Pilih Folder Proyek")
+                .setItems(label.toArray(new String[0]),
+                        (d, w) -> { if (w < aksi.size()) aksi.get(w).run(); })
+                .setNegativeButton("Batal", null).show();
+    }
+
+    void telusuriFolder(File dir, File akar) {
+        List<String> label = new ArrayList<>();
+        List<Runnable> aksi = new ArrayList<>();
+        label.add("Pilih folder ini (" + dir.getName() + ")");
+        aksi.add(() -> konfirmasiUnggahFolder(dir));
+        File induk = dir.getParentFile();
+        if (induk != null && !dir.getAbsolutePath().equals(akar.getAbsolutePath())
+                && dir.getAbsolutePath().startsWith(akar.getAbsolutePath())) {
+            label.add("Naik ke folder atas (" + induk.getName() + ")");
+            aksi.add(() -> telusuriFolder(induk, akar));
+        }
+        List<File> sub = new ArrayList<>();
+        File[] anak = dir.listFiles();
+        if (anak != null)
+            for (File f : anak)
+                if (f.isDirectory() && !f.getName().equals(".git")) sub.add(f);
+        sub.sort((a, b) -> a.getName().toLowerCase(Locale.US)
+                .compareTo(b.getName().toLowerCase(Locale.US)));
+        for (File s : sub) {
+            label.add(s.getName());
+            final File folder = s;
+            aksi.add(() -> telusuriFolder(folder, akar));
+        }
+        new AlertDialog.Builder(this).setTitle("Telusuri Folder: " + dir.getName())
+                .setItems(label.toArray(new String[0]),
+                        (d, w) -> { if (w < aksi.size()) aksi.get(w).run(); })
+                .setNegativeButton("Batal", null).show();
+    }
+
+    void kumpulkanBerkas(File folder, File kini, List<String[]> hasil) {
+        File[] anak = kini.listFiles();
+        if (anak == null) return;
         for (File f : anak) {
             if (f.isDirectory()) {
-                String n = f.getName();
-                if (n.equals(".git") || n.equals("build") || n.equals(".gradle")) continue;
-                kumpulkanBerkas(f, hasil);
-            } else hasil.add(f);
+                if (!f.getName().equals(".git")) kumpulkanBerkas(folder, f, hasil);
+            } else if (f.isFile()) {
+                String rel = folder.toURI().relativize(f.toURI()).getPath();
+                if (rel != null && !rel.isEmpty())
+                    hasil.add(new String[]{rel, f.getAbsolutePath()});
+            }
         }
+    }
+
+    void konfirmasiUnggahFolder(File folder) {
+        Ui.toast(this, "Memindai isi folder...");
+        latar(() -> {
+            List<String[]> entri = new ArrayList<>();
+            if (!folder.getName().equals(".git"))
+                kumpulkanBerkas(folder, folder, entri);
+            entri.sort((a, b) -> a[0].toLowerCase(Locale.US)
+                    .compareTo(b[0].toLowerCase(Locale.US)));
+            return entri;
+        }, entri -> {
+            if (entri.isEmpty()) {
+                toastPanjang("Folder kosong atau hanya berisi folder .git. Tidak ada berkas untuk diunggah.");
+                return;
+            }
+            new AlertDialog.Builder(this).setTitle("Unggah Folder Proyek")
+                    .setMessage("Folder: " + folder.getName()
+                            + "\nLokasi: " + folder.getAbsolutePath()
+                            + "\n\n" + entri.size() + " berkas akan diunggah ke repo "
+                            + repoOwner + "/" + repoName
+                            + ". Berkas dengan jalur yang sama di repo akan diperbarui. Isi folder .git dilewati.")
+                    .setPositiveButton("Unggah",
+                            (d, w) -> unggahEntriFolder(folder.getName(), entri))
+                    .setNegativeButton("Batal", null).show();
+        });
+    }
+
+    void unggahEntriFolder(String namaFolder, List<String[]> entri) {
+        unggahBerhenti = false;
+        LinearLayout wadah = new LinearLayout(this);
+        wadah.setOrientation(LinearLayout.VERTICAL);
+        wadah.setPadding(dp(28), dp(16), dp(28), dp(4));
+        teksKemajuanUnggah = new TextView(this);
+        teksKemajuanUnggah.setText("Menyiapkan unggahan…");
+        teksKemajuanUnggah.setTextSize(15);
+        teksKemajuanUnggah.setContentDescription("Kemajuan unggahan");
+        wadah.addView(teksKemajuanUnggah, penuh());
+        bilahKemajuanUnggah = new ProgressBar(this, null,
+                android.R.attr.progressBarStyleHorizontal);
+        bilahKemajuanUnggah.setMax(100);
+        bilahKemajuanUnggah.setProgress(0);
+        bilahKemajuanUnggah.setContentDescription("Bilah kemajuan unggahan");
+        LinearLayout.LayoutParams lp = penuh();
+        lp.topMargin = dp(12);
+        wadah.addView(bilahKemajuanUnggah, lp);
+        dialogUnggah = new AlertDialog.Builder(this)
+                .setTitle("Mengunggah folder " + namaFolder)
+                .setView(wadah)
+                .setPositiveButton("Sembunyikan", (d, w) -> { /* tetap jalan */ })
+                .setNegativeButton("Berhenti", (d, w) -> unggahBerhenti = true)
+                .setCancelable(false).create();
+        dialogUnggah.show();
+        new Thread(() -> {
+            int ok = 0;
+            List<String> gagal = new ArrayList<>();
+            boolean berhenti = false;
+            for (int i = 0; i < entri.size(); i++) {
+                if (unggahBerhenti) { berhenti = true; break; }
+                String rel = entri.get(i)[0];
+                File berkas = new File(entri.get(i)[1]);
+                final int nomor = i + 1;
+                final int persen = entri.isEmpty() ? 0 : (i * 100) / entri.size();
+                runOnUiThread(() -> {
+                    if (teksKemajuanUnggah != null) {
+                        teksKemajuanUnggah.setText("Berkas " + nomor + " dari "
+                                + entri.size() + ": " + rel + "\nKe: " + repoOwner
+                                + "/" + repoName + " (" + persen + "%)");
+                        String namaSaja = rel.contains("/")
+                                ? rel.substring(rel.lastIndexOf('/') + 1) : rel;
+                        teksKemajuanUnggah.announceForAccessibility(
+                                "Berkas " + nomor + " dari " + entri.size()
+                                        + ": " + namaSaja);
+                    }
+                    if (bilahKemajuanUnggah != null)
+                        bilahKemajuanUnggah.setProgress(persen);
+                });
+                if (berkas.length() > 1000000L) {
+                    gagal.add(rel + " — berkas terlalu besar (batas unggah sekitar 1 MB per berkas)");
+                    continue;
+                }
+                byte[] data;
+                try (InputStream in = new FileInputStream(berkas);
+                     ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                    data = out.toByteArray();
+                } catch (Exception e) {
+                    gagal.add(rel + " — berkas tidak bisa dibaca");
+                    continue;
+                }
+                boolean berhasil = GitHubApi.upsertBerkas(this, repoOwner, repoName,
+                        rel, GitHubApi.base64(data), "Unggah folder proyek dari aplikasi");
+                if (berhasil) ok++;
+                else gagal.add(rel + " — gagal terhubung ke GitHub (periksa internet atau izin token)");
+            }
+            final int okAkhir = ok;
+            final boolean berhentiAkhir = berhenti;
+            runOnUiThread(() -> {
+                if (dialogUnggah != null) {
+                    try { dialogUnggah.dismiss(); } catch (Exception ignored) {}
+                    dialogUnggah = null;
+                }
+                teksKemajuanUnggah = null;
+                bilahKemajuanUnggah = null;
+                if (isFinishing()) return;
+                StringBuilder sb = new StringBuilder();
+                sb.append("Berhasil diunggah: ").append(okAkhir).append(" dari ")
+                        .append(entri.size()).append(" berkas ke repo ")
+                        .append(repoOwner).append("/").append(repoName).append(".");
+                if (berhentiAkhir)
+                    sb.append("\nUnggahan dihentikan olehmu. Berkas yang sudah terunggah tetap tinggal di repo.");
+                if (!gagal.isEmpty()) {
+                    sb.append("\n\nGagal/dilewati (").append(gagal.size()).append("):");
+                    for (int i = 0; i < Math.min(12, gagal.size()); i++)
+                        sb.append("\n• ").append(gagal.get(i));
+                    if (gagal.size() > 12)
+                        sb.append("\n• …dan ").append(gagal.size() - 12)
+                                .append(" berkas lainnya");
+                }
+                new AlertDialog.Builder(this)
+                        .setTitle(berhentiAkhir ? "Unggahan Dihentikan" : "Unggahan Selesai")
+                        .setMessage(sb.toString())
+                        .setPositiveButton("Tutup", null).show();
+                toastPanjang("Unggah folder: " + okAkhir + " berhasil, "
+                        + gagal.size() + " gagal.");
+                if (!berhentiAkhir && gagal.isEmpty() && okAkhir > 0)
+                    Ui.nadaSelesai(this); // titik bunyi lama: unggah folder bersih
+            });
+        }).start();
     }
 }

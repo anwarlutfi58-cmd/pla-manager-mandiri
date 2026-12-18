@@ -14,6 +14,8 @@ import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
+import android.media.AudioPlaybackConfiguration;
+import android.media.MediaPlayer;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
@@ -41,9 +43,9 @@ import java.util.Set;
 
 /**
  * Layar Pemisah Suara per aplikasi, urutan persis pla-Manager lama.
- * Saklar induknya ada di Pengaturan ("Aktifkan Pemisah Suara", prefs
- * "pemisah_aktif", dikerjakan agen utama); di layar ini tidak ada saklar
- * induk, hanya centang "Pisahkan suara aplikasi" yang bawaan mati.
+ * Saklar utama "Pisahkan suara aplikasi" tersimpan di prefs
+ * "pemisah_aktif" dan bekerja langsung dari layar ini, tanpa gerbang
+ * Pengaturan.
  *
  * Mode lanjutan ini butuh Android 12 ke atas; di bawah itu diumumkan jujur
  * dan penolong tidak dijalankan.
@@ -58,10 +60,13 @@ public class PemisahSuaraActivity extends Activity {
     private Button bSpeaker, bHeadset;
     private boolean pisahMenyala = false;
     private boolean abaikanCentang = false;
+    private boolean pemilihTerbuka = false;
+    private boolean pairingMenungguIzin = false;
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        pisahMenyala = Ui.prefs(this).getBoolean("pemisah_aktif", false);
         muatRute();
         bangunLayar();
     }
@@ -108,8 +113,10 @@ public class PemisahSuaraActivity extends Activity {
     // -------------------------------------------------------------- layar
 
     private void bangunLayar() {
+        pemilihTerbuka = false;
         LinearLayout isi = new LinearLayout(this);
-        Ui.judul(this, isi, "Pemisah Suara");
+        TextView judul = Ui.judul(this, isi, "Pemisah Suara");
+        judul.setContentDescription("Layar Pemisah Suara");
 
         boolean lanjutan = Build.VERSION.SDK_INT >= 31;
         if (!lanjutan) {
@@ -127,14 +134,16 @@ public class PemisahSuaraActivity extends Activity {
                         + (on ? "tercentang" : "tidak tercentang"));
                 if (abaikanCentang) return;
                 pisahMenyala = on;
+                // Saklar utama tersimpan, tanpa gerbang Pengaturan.
+                Ui.prefs(this).edit().putBoolean("pemisah_aktif", on).apply();
                 segarkanStatusKoneksi(false);
-                if (on) nyalakan(); else matikan();
+                if (on) tanyaFokusGandaLaluNyalakan(); else matikan();
             });
         }
 
         // Keluaran pemutar aplikasi ini sendiri; tersimpan di prefs
         // "pemisah_keluaran_sendiri" (sistem/speaker/bluetooth) untuk
-        // diterapkan pemutar (setPreferredDevice) oleh agen utama.
+        // diterapkan PemutarService (setPreferredDevice) tiap lagu.
         RadioGroup grupRadio = new RadioGroup(this);
         grupRadio.setOrientation(LinearLayout.VERTICAL);
         String[] labelRadio = {"Ikuti Sistem (bawaan)", "Speaker HP", "Bluetooth"};
@@ -158,6 +167,7 @@ public class PemisahSuaraActivity extends Activity {
                 return;
             Ui.prefs(this).edit()
                     .putString("pemisah_keluaran_sendiri", nilaiRadio[id - 1]).apply();
+            terapkanKeluaranPemutar(nilaiRadio[id - 1]);
             String label = id == 1 ? "Ikuti Sistem" : labelRadio[id - 1];
             Toast.makeText(this, "Keluaran pemutar musik: " + label,
                     Toast.LENGTH_SHORT).show();
@@ -221,6 +231,64 @@ public class PemisahSuaraActivity extends Activity {
         Ui.tombol(this, isi, "Kembali", v -> finish());
         setContentView(Ui.layar(this, isi));
         segarkanStatusKoneksi(true);
+    }
+
+    /** Terapkan pilihan keluaran ke pemutar yang sedang jalan sekarang.
+     *  PemutarService menerapkan prefs yang sama tiap lagu mulai/
+     *  berganti dan tiap lanjut dari jeda. */
+    private void terapkanKeluaranPemutar(String nilai) {
+        if (Build.VERSION.SDK_INT < 28) return;
+        try {
+            MediaPlayer player = PemutarService.player;
+            if (player == null) return;
+            if ("sistem".equals(nilai)) {
+                player.setPreferredDevice(null);
+                return;
+            }
+            AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+            AudioDeviceInfo tujuan = null;
+            for (AudioDeviceInfo d
+                    : am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+                int t = d.getType();
+                if ("speaker".equals(nilai)
+                        && t == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) tujuan = d;
+                if ("bluetooth".equals(nilai)
+                        && (t == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+                        || t == AudioDeviceInfo.TYPE_BLE_HEADSET
+                        || t == AudioDeviceInfo.TYPE_HEARING_AID)) tujuan = d;
+            }
+            player.setPreferredDevice(tujuan);
+        } catch (Exception ignored) { }
+    }
+
+    /** Dialog Fokus Audio Ganda sekali saat pertama menyalakan. */
+    private void tanyaFokusGandaLaluNyalakan() {
+        int jawab = Ui.prefs(this).getInt("pemisah_multifocus", 0);
+        if (jawab != 0) { nyalakan(); return; }
+        new AlertDialog.Builder(this)
+                .setTitle("Fokus Audio Ganda")
+                .setMessage("Agar pesan suara atau video di aplikasi lain "
+                        + "tidak menghentikan musik yang sedang diputar di "
+                        + "Bluetooth, Android punya pengaturan bernama fokus "
+                        + "audio ganda (beberapa aplikasi boleh bersuara "
+                        + "bersamaan). Pembantu pemisah suara bisa "
+                        + "menyalakannya untuk Anda. Panggilan telepon tetap "
+                        + "menjeda semuanya. Nyalakan fokus audio ganda?")
+                .setPositiveButton("Setuju", (d, w) -> {
+                    Ui.prefs(this).edit().putInt("pemisah_multifocus", 1).apply();
+                    nyalakan();
+                })
+                .setNegativeButton("Tidak", (d, w) -> {
+                    Ui.prefs(this).edit().putInt("pemisah_multifocus", 2).apply();
+                    nyalakan();
+                })
+                .setCancelable(false)
+                .show();
+    }
+
+    public void onBackPressed() {
+        if (pemilihTerbuka) bangunLayar();
+        else super.onBackPressed();
     }
 
     /** Ringkasan kelompok persis lama: "N aplikasi: nama, nama, dan
@@ -290,10 +358,9 @@ public class PemisahSuaraActivity extends Activity {
 
     /** Dialog cadangan "Sambungkan ADB (Cadangan)" persis lama:
      *  langkah, kolom kode, kolom port, keadaan, Pasangkan/Batal.
-     *  Mesin pairing yang ada (AdbMandiri.cobaKodePairing) menemukan
-     *  port pairingnya sendiri lewat mDNS; kolom port manual
-     *  ditampilkan persis lama dan dicatat, tetapi mesin yang ada
-     *  tidak menerima port dari luar. */
+     *  Port hasil temuan mDNS didahulukan, port manual kolom dipakai
+     *  bila temuan kosong (persis lama), keduanya diteruskan ke
+     *  AdbMandiri.cobaKodePairing(c, kode, host, port, hasil). */
     private void dialogCadangan() {
         LinearLayout wadah = new LinearLayout(this);
         wadah.setOrientation(LinearLayout.VERTICAL);
@@ -334,8 +401,11 @@ public class PemisahSuaraActivity extends Activity {
         keadaan.setTextSize(13);
         wadah.addView(keadaan);
         // Port pairing dicari mesin yang ada; tampilkan bila ketemu.
+        final String[] hostTemuan = {null};
+        final int[] portTemuan = {-1};
         AdbMandiri.temukanPort(this, true, (ok, host, port, pesan) ->
                 runOnUiThread(() -> {
+                    if (ok) { hostTemuan[0] = host; portTemuan[0] = port; }
                     String t = ok
                             ? "Jendela penyambungan ditemukan (port " + port
                                     + "). Ketik kodenya, lalu ketuk Pasangkan."
@@ -363,10 +433,40 @@ public class PemisahSuaraActivity extends Activity {
                         keadaan.setContentDescription(t);
                         return;
                     }
+                    String portManual = kolomPort.getText().toString().trim();
+                    int portManualNilai = -1;
+                    if (!portManual.isEmpty()) {
+                        try { portManualNilai = Integer.parseInt(portManual); }
+                        catch (Exception ignored) { }
+                        if (portManualNilai < 1 || portManualNilai > 65535) {
+                            String t = "Nomor port harus angka 1 sampai "
+                                    + "65535 seperti di jendela kode.";
+                            keadaan.setText(t);
+                            keadaan.setContentDescription(t);
+                            return;
+                        }
+                        Ui.prefs(this).edit()
+                                .putInt("adb_port_manual", portManualNilai).apply();
+                    }
+                    // Persis lama: port temuan didahulukan, manual cadangan,
+                    // host temuan atau 127.0.0.1.
+                    int portPakai = portTemuan[0] > 0
+                            ? portTemuan[0] : portManualNilai;
+                    if (portPakai <= 0) {
+                        String t = "Port belum ditemukan. Biarkan jendela kode "
+                                + "terbuka, atau ketik nomor portnya secara manual.";
+                        keadaan.setText(t);
+                        keadaan.setContentDescription(t);
+                        return;
+                    }
+                    String hostPakai = hostTemuan[0] != null
+                            && !hostTemuan[0].isEmpty()
+                            ? hostTemuan[0] : "127.0.0.1";
                     String t = "Sedang memasangkan…";
                     keadaan.setText(t);
                     keadaan.setContentDescription(t);
-                    AdbMandiri.cobaKodePairing(this, kode, (ok, pesan) ->
+                    AdbMandiri.cobaKodePairing(this, kode, hostPakai, portPakai,
+                            (ok, pesan) ->
                             runOnUiThread(() -> {
                                 if (ok) {
                                     Ui.nadaSelesai(this);
@@ -410,9 +510,9 @@ public class PemisahSuaraActivity extends Activity {
             else Toast.makeText(this, "Aplikasi Shizuku tidak bisa dibuka.",
                     Toast.LENGTH_SHORT).show();
         } else {
-            Toast.makeText(this, "Shizuku tidak terpasang di HP ini. Tidak "
-                    + "apa-apa — jalan utama mode ini adalah ADB bawaan, "
-                    + "Shizuku hanya cadangan.", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "Shizuku: tidak terpasang. Tidak apa-apa "
+                    + "— jalan utama mode ini adalah ADB bawaan, Shizuku "
+                    + "hanya cadangan.", Toast.LENGTH_LONG).show();
         }
         segarkanStatusKoneksi(false);
     }
@@ -447,8 +547,6 @@ public class PemisahSuaraActivity extends Activity {
                     + " aplikasi di speaker HP, "
                     + rute.daftar(MesinRute.HEADSET).size()
                     + " aplikasi di Bluetooth / headset kabel.";
-        if (!Ui.prefs(this).getBoolean("pemisah_aktif", false))
-            pisah += " Pemisah Suara belum diaktifkan di Pengaturan.";
         aturTeks(statusPisah, pisah);
 
         String namaBt = namaBluetoothTersambung();
@@ -544,7 +642,7 @@ public class PemisahSuaraActivity extends Activity {
         Set<Integer> uidTerlihat = new HashSet<>();
         for (ResolveInfo ri : pm.queryIntentActivities(maksud, 0)) {
             ApplicationInfo ai = ri.activityInfo.applicationInfo;
-            if (ai.packageName.equals(getPackageName())) continue; // aplikasi ini sendiri dilewati
+            // Aplikasi sendiri ikut daftar, persis lama.
             if (!uidTerlihat.add(ai.uid)) continue;                // satu baris per uid
             CharSequence label = pm.getApplicationLabel(ai);
             hasil.add(new AplikasiPilihan(ai.uid,
@@ -571,21 +669,38 @@ public class PemisahSuaraActivity extends Activity {
      *  Mencentang di sini mengeluarkan aplikasi itu dari kelompok lain. */
     private void bukaPemilih(String kelompok) {
         boolean speaker = MesinRute.SPEAKER.equals(kelompok);
+        pemilihTerbuka = true;
         LinearLayout isi = new LinearLayout(this);
-        Ui.judul(this, isi, speaker ? "Aplikasi di speaker HP"
+        TextView judul = Ui.judul(this, isi, speaker
+                ? "Aplikasi di speaker HP"
                 : "Aplikasi di Bluetooth / headset kabel");
+        judul.setContentDescription(speaker
+                ? "Pilih aplikasi di speaker HP"
+                : "Pilih aplikasi di Bluetooth / headset kabel");
+        TextView jumlah = Ui.teks(this, isi, "");
+        Runnable segarkanJumlah = () -> {
+            String t = rute.daftar(kelompok).size()
+                    + " aplikasi dipilih di kelompok ini.";
+            jumlah.setText(t);
+            jumlah.setContentDescription(t);
+        };
+        segarkanJumlah.run();
         TextView info = Ui.teks(this, isi, "");
-        Ui.tombol(this, isi, "Selesai", v -> bangunLayar());
+        String tempat = speaker ? "di speaker HP"
+                : "di Bluetooth / headset kabel";
         for (AplikasiPilihan ap : daftarAplikasi()) {
             CheckBox c = Ui.centang(this, isi, ap.nama);
             boolean masuk = kelompok.equals(rute.kelompok(ap.uid));
             c.setChecked(masuk);
-            c.setContentDescription(ap.nama + (masuk ? ", tercentang" : ", tidak tercentang"));
+            c.setContentDescription(ap.nama + ", " + tempat
+                    + (masuk ? ", tercentang" : ", tidak tercentang"));
             c.setOnCheckedChangeListener((v, on) -> {
-                v.setContentDescription(ap.nama + (on ? ", tercentang" : ", tidak tercentang"));
-                if (on) rute.tetapkan(ap.uid, kelompok);   // keluar dari kelompok lain
+                v.setContentDescription(ap.nama + ", " + tempat
+                        + (on ? ", tercentang" : ", tidak tercentang"));
+                if (on) rute.tetapkan(ap.uid, kelompok);
                 else rute.hapus(ap.uid);
                 simpanRute();
+                segarkanJumlah.run();
                 String pesan = ap.nama + (on
                         ? (speaker ? " masuk kelompok speaker HP."
                                    : " masuk kelompok Bluetooth / headset kabel.")
@@ -594,9 +709,10 @@ public class PemisahSuaraActivity extends Activity {
                 info.announceForAccessibility(pesan);
             });
         }
-        Ui.tombol(this, isi, "Selesai", v -> bangunLayar());
+        Button kembali = Ui.tombol(this, isi, "Kembali", v -> bangunLayar());
+        kembali.setContentDescription("Kembali ke layar Pemisah Suara");
         setContentView(Ui.layar(this, isi));
-        status = null; // layar utama dibangun ulang saat Selesai
+        status = null;
         statusPisah = statusBluetooth = statusAdb = statusShizuku = null;
         bSpeaker = bHeadset = bAdb = null;
     }
@@ -608,15 +724,11 @@ public class PemisahSuaraActivity extends Activity {
         if (cPisah != null) cPisah.setChecked(false);
         abaikanCentang = false;
         pisahMenyala = false;
+        Ui.prefs(this).edit().putBoolean("pemisah_aktif", false).apply();
         umumkan(pesan);
     }
 
     private void nyalakan() {
-        if (!Ui.prefs(this).getBoolean("pemisah_aktif", false)) {
-            gagalNyalakan("Pemisah Suara belum diaktifkan di Pengaturan, "
-                    + "nyalakan dulu saklar Aktifkan Pemisah Suara di sana.");
-            return;
-        }
         if (Build.VERSION.SDK_INT < 31) {
             gagalNyalakan("Mode lanjutan ini butuh Android 12 ke atas; HP ini Android "
                     + Build.VERSION.RELEASE + ", rute per aplikasi belum bisa dijalankan.");
@@ -671,12 +783,43 @@ public class PemisahSuaraActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 33
                 && checkSelfPermission("android.permission.POST_NOTIFICATIONS")
                         != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 71);
+            pairingMenungguIzin = true;
+            Toast.makeText(this, "Alur sambungan ini mengisi kode lewat "
+                    + "notifikasi, jadi aplikasi perlu izin notifikasi. "
+                    + "Izinkan pada permintaan yang muncul, lalu alur "
+                    + "dilanjutkan otomatis.", Toast.LENGTH_LONG).show();
+            requestPermissions(
+                    new String[]{"android.permission.POST_NOTIFICATIONS"}, 71);
+            return;
         }
+        lanjutPairing();
+    }
+
+    public void onRequestPermissionsResult(int req, String[] izin, int[] hasil) {
+        super.onRequestPermissionsResult(req, izin, hasil);
+        if (req != 71 || !pairingMenungguIzin) return;
+        pairingMenungguIzin = false;
+        if (hasil.length > 0 && hasil[0] == PackageManager.PERMISSION_GRANTED) {
+            lanjutPairing();
+        } else {
+            Toast.makeText(this, "Izin notifikasi belum diberikan, jadi "
+                    + "kolom kode di notifikasi tidak bisa tampil. Sebagai "
+                    + "cadangan, kode diisi di dalam aplikasi — tetapi "
+                    + "ingat, keluar dari jendela kode di Debugging Nirkabel "
+                    + "biasanya membatalkan penyambungan.",
+                    Toast.LENGTH_LONG).show();
+            dialogCadangan();
+        }
+    }
+
+    private void lanjutPairing() {
         AdbMandiri.tampilkanNotifikasiPairing(this);
-        umumkan("Notifikasi kode pairing sudah diposting. Buka Pengaturan "
-                + "Pengembang, pilih pairing dengan kode, lalu isi 6 angkanya "
-                + "di notifikasi itu.");
+        Toast.makeText(this, "Notifikasi berisi kolom kode sudah dipasang. "
+                + "Sekarang dibuka Pengaturan Pengembang: buka Debugging "
+                + "Nirkabel, nyalakan, tampilkan kode penyambungan, lalu "
+                + "tarik tirai notifikasi dan ketik kodenya di notifikasi "
+                + "PLA Manajer — jangan keluar dari layar kode itu.",
+                Toast.LENGTH_LONG).show();
         bukaPengaturanPengembang();
     }
 
@@ -689,7 +832,9 @@ public class PemisahSuaraActivity extends Activity {
                 umumkan("Pengaturan Pengembang tidak terbuka langsung, "
                         + "Pengaturan biasa yang dibuka.");
             } catch (Exception e2) {
-                umumkan("Pengaturan tidak bisa dibuka dari sini.");
+                Toast.makeText(this,
+                        "Pengaturan Pengembang tidak bisa dibuka di HP ini.",
+                        Toast.LENGTH_LONG).show();
             }
         }
     }
@@ -697,27 +842,96 @@ public class PemisahSuaraActivity extends Activity {
     // --------------------------------------------------------------- status
 
     private void periksaStatusAplikasi() {
-        MesinRute.Status st = bacaStatus();
         StringBuilder sb = new StringBuilder();
         if (rute.kosong()) {
             sb.append("Belum ada aplikasi di kelompok mana pun.");
-        } else if (st == null || st.pid <= 0) {
-            sb.append("Penolong tidak jalan, rute belum terpasang untuk aplikasi mana pun.");
-        } else {
-            boolean segar = System.currentTimeMillis() - st.waktu <= 15000;
-            sb.append(segar ? "Penolong jalan, pid " + st.pid + ". "
-                            : "Laporan penolong sudah lama, pid " + st.pid + ". ");
-            if (!st.galat.isEmpty()) sb.append("Galat: ").append(st.galat).append(' ');
-            for (int uid : rute.daftar(MesinRute.SPEAKER))
-                sb.append(namaDariUid(uid)).append(" di speaker HP: ")
-                        .append(st.terpasang(uid, MesinRute.SPEAKER)
-                                ? "rute terpasang. " : "rute belum terpasang. ");
-            for (int uid : rute.daftar(MesinRute.HEADSET))
-                sb.append(namaDariUid(uid)).append(" di Bluetooth / headset kabel: ")
-                        .append(st.terpasang(uid, MesinRute.HEADSET)
-                                ? "rute terpasang. " : "rute belum terpasang. ");
+            umumkan(sb.toString());
+            return;
+        }
+        java.util.Map<Integer, Integer> perangkatPerUid =
+                perangkatAktifPerUid();
+        boolean headsetKabel = adaHeadsetKabel();
+        for (int uid : rute.daftar(MesinRute.SPEAKER))
+            sb.append(barisStatus(uid, "target speaker HP", 2,
+                    perangkatPerUid)).append("\n");
+        for (int uid : rute.daftar(MesinRute.HEADSET)) {
+            int target = headsetKabel ? 3 : 8;
+            sb.append(barisStatus(uid, "target Bluetooth/headset kabel",
+                    target, perangkatPerUid)).append("\n");
         }
         umumkan(sb.toString().trim());
+    }
+
+    private String barisStatus(int uid, String targetLabel, int tipeTarget,
+            java.util.Map<Integer, Integer> perangkatPerUid) {
+        String nama = namaDariUid(uid);
+        Integer tipe = perangkatPerUid.get(uid);
+        if (tipe == null)
+            return "- " + nama + " (" + targetLabel
+                    + "): sedang tidak memutar suara.";
+        String perangkat = namaPerangkat(tipe);
+        boolean sesuai = tipe == tipeTarget
+                || (tipeTarget == 3 && (tipe == 3 || tipe == 4))
+                || (tipeTarget == 8 && (tipe == 8 || tipe == 26 || tipe == 27));
+        return "- " + nama + " (" + targetLabel + "): sedang diputar di "
+                + perangkat + "."
+                + (sesuai ? " Sesuai."
+                        : " TIDAK SESUAI — hentikan lalu putar ulang "
+                                + "aplikasinya.");
+    }
+
+    /** uid -> tipe perangkat keluaran sebenarnya dari konfigurasi
+     *  pemutaran aktif Android. */
+    private java.util.Map<Integer, Integer> perangkatAktifPerUid() {
+        java.util.Map<Integer, Integer> hasil = new java.util.HashMap<>();
+        if (Build.VERSION.SDK_INT < 26) return hasil;
+        try {
+            AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+            for (AudioPlaybackConfiguration cfg
+                    : am.getActivePlaybackConfigurations()) {
+                int uid = -1;
+                int tipe = -1;
+                try {
+                    uid = (Integer) cfg.getClass().getMethod("getClientUid")
+                            .invoke(cfg);
+                } catch (Exception ignored) { }
+                try {
+                    Object dev = cfg.getClass()
+                            .getMethod("getAudioDeviceInfo").invoke(cfg);
+                    if (dev instanceof AudioDeviceInfo)
+                        tipe = ((AudioDeviceInfo) dev).getType();
+                } catch (Exception ignored) { }
+                if (uid > 0) hasil.put(uid, tipe);
+            }
+        } catch (Exception ignored) { }
+        return hasil;
+    }
+
+    private boolean adaHeadsetKabel() {
+        try {
+            AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+            for (AudioDeviceInfo d
+                    : am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+                int t = d.getType();
+                if (t == AudioDeviceInfo.TYPE_WIRED_HEADSET
+                        || t == AudioDeviceInfo.TYPE_WIRED_HEADPHONES
+                        || t == AudioDeviceInfo.TYPE_USB_HEADSET) return true;
+            }
+        } catch (Exception ignored) { }
+        return false;
+    }
+
+    private static String namaPerangkat(int tipe) {
+        switch (tipe) {
+            case 1: return "speaker telinga";
+            case 2: return "speaker HP";
+            case 3: case 4: return "headset kabel";
+            case 7: return "Bluetooth jalur panggilan";
+            case 8: case 26: case 27: return "speaker Bluetooth";
+            case 11: case 22: return "perangkat USB";
+            case -1: return "perangkat tidak terbaca";
+            default: return "perangkat tipe " + tipe;
+        }
     }
 
     // ------------------------------------------------------------- receiver

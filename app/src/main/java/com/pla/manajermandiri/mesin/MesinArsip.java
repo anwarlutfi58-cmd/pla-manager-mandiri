@@ -16,10 +16,13 @@ import java.util.zip.ZipEntry;
  * TAR.GZ/TGZ, dan GZ tunggal — menu "Ekstrak Arsip" pla-Manager
  * lama untuk berkas .rar/.7z/.tar/.gz. TAR dibaca sendiri blok
  * 512 byte (ustar + awalan + nama panjang GNU 'L' + pax path).
- * Jalur keluar folder tujuan (../) ditolak demi keamanan.
- * RAR/7z: format tertutup berpaten/kompleks; dicoba sebagai ZIP
- * (sebagian berkas salah nama), bila bukan, galat jelas dilempar
- * supaya layar menampilkannya apa adanya.
+ * Ekstrak menggabung ke folder tujuan dan menimpa berkas yang sudah
+ * ada (persis lama, tanpa nama unik), tetapi jalur keluar folder
+ * tujuan (../, zip-slip) ditolak demi keamanan. Nol berkas
+ * terekstrak adalah galat, supaya pemanggil tidak membunyikan nada
+ * sukses. RAR/7z asli (dikenali dari tanda tangannya) jujur belum
+ * didukung; berkas .rar/.7z yang ternyata ZIP salah nama tetap
+ * diekstrak sebagai ZIP.
  */
 public final class MesinArsip {
     private MesinArsip() {}
@@ -30,12 +33,18 @@ public final class MesinArsip {
         tujuan.mkdirs();
         if (nama.endsWith(".tar.gz") || nama.endsWith(".tgz")) {
             try (InputStream in = new GZIPInputStream(new FileInputStream(arsip))) {
-                return ekstrakTar(in, tujuan);
+                int n = ekstrakTar(in, tujuan);
+                if (n == 0)
+                    throw new IOException("Arsip TAR tidak berisi berkas.");
+                return n;
             }
         }
         if (nama.endsWith(".tar")) {
             try (InputStream in = new FileInputStream(arsip)) {
-                return ekstrakTar(in, tujuan);
+                int n = ekstrakTar(in, tujuan);
+                if (n == 0)
+                    throw new IOException("Arsip TAR tidak berisi berkas.");
+                return n;
             }
         }
         if (nama.endsWith(".gz")) {
@@ -48,13 +57,24 @@ public final class MesinArsip {
             }
             return 1;
         }
+        // RAR/7z asli: jujur belum didukung, jangan pura-pura berhasil.
+        String jenisAsli = jenisRar7z(arsip);
+        if (jenisAsli != null)
+            throw new IOException("Arsip " + jenisAsli
+                    + " asli belum bisa diekstrak mesin mandiri.");
         // ZIP, dan percobaan terakhir untuk .rar/.7z salah nama.
         int n = 0;
         try (ZipInputStream z = new ZipInputStream(new FileInputStream(arsip))) {
             ZipEntry e;
             while ((e = z.getNextEntry()) != null) {
-                if (e.isDirectory()) continue;
+                if (e.isDirectory()) {
+                    berkasAman(tujuan, e.getName()).mkdirs();
+                    continue;
+                }
+                if (e.getName().isEmpty()) continue;
                 File keluar = berkasAman(tujuan, e.getName());
+                if (keluar.getCanonicalPath().equals(tujuan.getCanonicalPath()))
+                    continue;
                 keluar.getParentFile().mkdirs();
                 try (OutputStream out = new FileOutputStream(keluar)) {
                     salin(z, out, -1);
@@ -66,6 +86,28 @@ public final class MesinArsip {
             throw new IOException("Arsip ini bukan ZIP/TAR/GZ yang bisa diekstrak "
                     + "mesin mandiri (RAR/7z asli belum didukung).");
         return n;
+    }
+
+    /** "RAR"/"7z" bila tanda tangan berkas memang format itu, else null. */
+    static String jenisRar7z(File arsip) {
+        byte[] kepala = new byte[8];
+        int baca = 0;
+        try (InputStream in = new FileInputStream(arsip)) {
+            int n;
+            while (baca < kepala.length && (n = in.read(kepala, baca,
+                    kepala.length - baca)) > 0) baca += n;
+        } catch (IOException e) {
+            return null;
+        }
+        // RAR: 52 61 72 21 1A 07 00 / 01 00
+        if (baca >= 7 && kepala[0] == 0x52 && kepala[1] == 0x61
+                && kepala[2] == 0x72 && kepala[3] == 0x21
+                && kepala[4] == 0x1A && kepala[5] == 0x07) return "RAR";
+        // 7z: 37 7A BC AF 27 1C
+        if (baca >= 6 && kepala[0] == 0x37 && kepala[1] == 0x7A
+                && kepala[2] == (byte) 0xBC && kepala[3] == (byte) 0xAF
+                && kepala[4] == 0x27 && kepala[5] == 0x1C) return "7z";
+        return null;
     }
 
     static int ekstrakTar(InputStream in, File tujuan) throws IOException {
