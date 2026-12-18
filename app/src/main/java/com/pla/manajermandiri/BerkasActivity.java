@@ -27,7 +27,9 @@ public class BerkasActivity extends Activity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         kategori = getIntent().getStringExtra("kategori");
-        folder = Environment.getExternalStorageDirectory();
+        String pathAwal = getIntent().getStringExtra("path");
+        folder = pathAwal != null ? new File(pathAwal)
+                : Environment.getExternalStorageDirectory();
         isi = new LinearLayout(this);
         setContentView(Ui.layar(this, isi));
         tampil();

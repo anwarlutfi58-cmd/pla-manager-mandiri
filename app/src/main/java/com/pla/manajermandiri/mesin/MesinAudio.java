@@ -4,6 +4,23 @@ package com.pla.manajermandiri.mesin;
 public final class MesinAudio {
     private MesinAudio() {}
 
+    /** Ubah sample rate stereo interpolasi lurus. */
+    public static float[] resample(float[] in, int fsDari, int fsKe) {
+        if (fsDari == fsKe) return in;
+        int sampel = in.length / 2;
+        int keluar = (int) ((long) sampel * fsKe / fsDari);
+        float[] out = new float[keluar * 2];
+        for (int i = 0; i < keluar; i++) {
+            double pos = (double) i * fsDari / fsKe;
+            int a = Math.min(sampel - 1, (int) pos);
+            int b = Math.min(sampel - 1, a + 1);
+            double t = pos - a;
+            out[i * 2] = (float) (in[a * 2] * (1 - t) + in[b * 2] * t);
+            out[i * 2 + 1] = (float) (in[a * 2 + 1] * (1 - t) + in[b * 2 + 1] * t);
+        }
+        return out;
+    }
+
     public static float[] volume(float[] in, double db) {
         double g = Math.pow(10, db / 20.0);
         float[] out = new float[in.length];

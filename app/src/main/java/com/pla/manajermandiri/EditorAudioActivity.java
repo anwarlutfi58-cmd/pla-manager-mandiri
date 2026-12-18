@@ -20,6 +20,8 @@ public class EditorAudioActivity extends Activity {
     EditText kVolume, kBass, kPitch, kTempo, kPotongAwal, kPotongAkhir;
     EditText[] kEq = new EditText[5], kXoF = new EditText[4], kXoV = new EditText[4];
     volatile boolean memutar = false;
+    int bitrateMp3 = 192;
+    Button tombolBitrateMp3;
     Thread utasPutar;
 
     protected void onCreate(Bundle b) {
@@ -63,6 +65,15 @@ public class EditorAudioActivity extends Activity {
         Ui.tombol(this, isi, "Berhenti", v -> memutar = false);
         Ui.tombol(this, isi, "Ekspor WAV 16-bit", v -> ekspor("wav"));
         Ui.tombol(this, isi, "Ekspor M4A", v -> ekspor("m4a"));
+        tombolBitrateMp3 = Ui.tombol(this, isi, "Bitrate MP3: 192 kbps", v -> {
+            int[] pilihan = {128, 160, 192, 224, 256, 320};
+            int kini = 0;
+            for (int i = 0; i < pilihan.length; i++) if (pilihan[i] == bitrateMp3) kini = i;
+            bitrateMp3 = pilihan[(kini + 1) % pilihan.length];
+            tombolBitrateMp3.setText("Bitrate MP3: " + bitrateMp3 + " kbps");
+            tombolBitrateMp3.setContentDescription("Bitrate MP3: " + bitrateMp3 + " kbps");
+        });
+        Ui.tombol(this, isi, "Ekspor MP3", v -> ekspor("mp3"));
         setContentView(Ui.layar(this, isi));
     }
     protected void onActivityResult(int req, int res, Intent data) {
@@ -151,7 +162,13 @@ public class EditorAudioActivity extends Activity {
                 File tujuan = new File(folder, "hasil-edit." + format);
                 if (format.equals("wav"))
                     Files.write(tujuan.toPath(), MesinBerkas.tulisWav(hasil, fs, 16));
-                else DekoderAudio.encodeM4a(hasil, fs, 192000, tujuan);
+                else if (format.equals("mp3")) {
+                    int fsMp3 = (fs == 32000 || fs == 44100 || fs == 48000) ? fs : 44100;
+                    float[] pcmMp3 = fsMp3 == fs ? hasil : MesinAudio.resample(hasil, fs, fsMp3);
+                    byte[] mp3 = MesinMp3.enkode(pcmMp3, fsMp3, bitrateMp3);
+                    if (mp3.length == 0) throw new IOException("Hasil MP3 kosong");
+                    Files.write(tujuan.toPath(), mp3);
+                } else DekoderAudio.encodeM4a(hasil, fs, 192000, tujuan);
                 long ukuran = tujuan.length();
                 runOnUiThread(() -> {
                     Ui.toast(this, "Tersimpan " + tujuan.getAbsolutePath() + ", " + ukuran + " byte");

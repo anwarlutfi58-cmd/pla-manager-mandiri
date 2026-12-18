@@ -111,6 +111,61 @@ public final class UjiMesin {
         cek(MesinBerkas.putar90(px, 10, 10).length == 100, "foto putar 90");
         cek(MesinBerkas.potongTengah(px, 10, 10, 50).length == 25, "foto potong tengah 50 persen");
         cek(MesinBerkas.ubahUkuran(px, 10, 10, 5, 5).length == 25, "foto ubah ukuran");
+        // MP3 encoder sendiri: header, bitrate, durasi, ukuran berisi
+        byte[] mp3 = MesinMp3.enkode(a440, fs, 192);
+        MesinMp3.Info infoMp3 = MesinMp3.periksa(mp3);
+        cek(mp3.length > 20000 && infoMp3.kbps == 192 && infoMp3.fs == fs
+                && Math.abs(infoMp3.detik - 1.0) < 0.05,
+                "MP3 192kbps tertulis " + mp3.length + " byte durasi " + infoMp3.detik);
+        byte[] mp3kecil = MesinMp3.enkode(a440, fs, 128);
+        cek(mp3kecil.length < mp3.length, "MP3 128kbps lebih kecil dari 192kbps");
+        // Resample untuk MP3
+        cek(Math.abs(MesinAudio.resample(a440, fs, 48000).length - 48000 * 2) < 4,
+                "resample 44100 ke 48000");
+        // TXT ke PDF berwatermark + gabung + kata sandi
+        MesinPdf.Opsi opsiPdf = new MesinPdf.Opsi();
+        opsiPdf.tandaAir = "PIJAT LUTFI ANWAR";
+        opsiPdf.nomorHalaman = true;
+        opsiPdf.penulis = "Lutfi Anwar";
+        byte[] pdfWm = MesinPdf.buatPdfSatu("Daftar Harga", "Pijat satu jam enam puluh ribu.", opsiPdf);
+        String mentahPdf = new String(pdfWm, StandardCharsets.ISO_8859_1);
+        cek(mentahPdf.contains("(PIJAT LUTFI ANWAR) Tj"), "tanda air diagonal tertulis");
+        cek(mentahPdf.contains("(Halaman 1 dari 1)"), "footer Halaman X dari Y");
+        cek(mentahPdf.contains("Lutfi Anwar"), "metadata penulis tertulis");
+        java.util.List<MesinPdf.Dokumen> duaDok = java.util.Arrays.asList(
+                new MesinPdf.Dokumen("Satu", "Isi dokumen satu."),
+                new MesinPdf.Dokumen("Dua", "Isi dokumen dua."));
+        cek(MesinPdf.hitungHalaman(duaDok, opsiPdf) == 2, "gabung dua dokumen dua halaman");
+        MesinPdf.Opsi opsiSandi = new MesinPdf.Opsi();
+        opsiSandi.kataSandi = "rahasia123";
+        byte[] pdfSandi = MesinPdf.buatPdfSatu("Rahasia", "Isi rahasia.", opsiSandi);
+        String mentahSandi = new String(pdfSandi, StandardCharsets.ISO_8859_1);
+        cek(mentahSandi.contains("/Encrypt") && !mentahSandi.contains("Isi rahasia"),
+                "PDF kata sandi terenkripsi, isi tidak terbaca mentah");
+        // Pemisah suara: peta rute satu aplikasi satu kelompok, bt+wired sekaligus
+        MesinRute rute = new MesinRute();
+        rute.tetapkan(10001, MesinRute.SPEAKER);
+        rute.tetapkan(10002, MesinRute.HEADSET);
+        rute.tetapkan(10001, MesinRute.HEADSET);
+        String teksPeta = rute.keTeksPeta();
+        cek(teksPeta.contains("bt:10001") && teksPeta.contains("wired:10001")
+                && !teksPeta.contains("speaker:10001"),
+                "peta rute konflik pindah kelompok, bt dan wired sekaligus");
+        MesinRute ruteBaca = MesinRute.parsePeta(teksPeta);
+        cek(ruteBaca.jumlah() == 2 && MesinRute.HEADSET.equals(ruteBaca.kelompok(10002)),
+                "peta rute bolak-balik");
+        // Pembuat aplikasi: template proyek, workflow, PIN
+        java.util.Map<String, String> templateAndroid =
+                MesinProyek.strukturTemplate("Android", "Aplikasi Uji");
+        cek(templateAndroid.containsKey("app/build.gradle.kts")
+                && templateAndroid.toString().contains("assembleRelease"),
+                "template Android berisi gradle dan workflow bangun APK");
+        cek(MesinProyek.workflowYaml("Aplikasi Uji").contains("assembleRelease"),
+                "workflow YAML berisi assembleRelease");
+        String hashPin = MesinProyek.hashPin("123456", "garam-uji");
+        cek(MesinProyek.pinCocok("123456", "garam-uji", hashPin)
+                && !MesinProyek.pinCocok("654321", "garam-uji", hashPin),
+                "PIN proyek cocok dan salah ditolak");
         System.out.println("SEMUA UJI MESIN LULUS: " + lulus);
     }
 }
