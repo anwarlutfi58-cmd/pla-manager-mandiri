@@ -11,8 +11,9 @@ import java.util.List;
  * Satu instance dipakai untuk satu arsip: keadaan kamus, tabel Huffman,
  * riwayat jarak, dan program saringan persisten antarberkas
  * solid. Blok PPM didekode model PPM yang sama dengan PPMd
- * 7z; saringan Itanium RAR4 belum terbukti dan ditolak jujur
- * menyebut variannya.
+ * 7z, termasuk escape ganti blok/EscChar harfiah/akhir/saringan/
+ * match/RLE; saringan VM standar (Delta/E8/E8E9/Itanium/RGB/
+ * Audio) dikenali dari panjang+CRC bytecode-nya.
  * untuk arsip solid. Untuk arsip tidak solid, buat instance baru atau
  * panggil {@link #aturUlang()} sebelum berkas pertama.
  *
@@ -315,7 +316,7 @@ public final class DekoderRar4 {
                     kodeSaringan[i] = (byte) simbolPpm();
                 penguraiSaringan.parseSaringan(pertama, kodeSaringan,
                         wilayahSaringan, registerSaringan,
-                        jenisSaringan);
+                        jenisSaringan, posisiBerkas);
                 siramTertunda(false);
                 break;
             }
@@ -468,6 +469,10 @@ public final class DekoderRar4 {
             for (int i = 0; i < wilayahSaringan.size(); i++) {
                 long[] w = wilayahSaringan.get(i);
                 if (w[0] + w[1] <= tertundaAwal + tertundaPanjang) {
+                    if (w[0] < tertundaAwal)
+                        throw new IOException("Wilayah saringan RAR "
+                                + "mulai sebelum data yang sudah "
+                                + "dikeluarkan; arsip rusak.");
                     int awal = (int) (w[0] - tertundaAwal);
                     SaringanRar4.terapkan(jenisSaringan.get(i), tertunda, awal,
                             (int) w[1], w[0], registerSaringan.get(i));
@@ -504,7 +509,7 @@ public final class DekoderRar4 {
     }
 
     private void bacaSaringan() throws IOException {
-        penguraiSaringan.baca(bit, wilayahSaringan, registerSaringan, jenisSaringan);
+        penguraiSaringan.baca(bit, wilayahSaringan, registerSaringan, jenisSaringan, posisiBerkas);
         siramTertunda(false);
     }
 }

@@ -104,10 +104,16 @@ abstract class BerkasZipSalin extends BerkasMenu {
     }
 
     void ekstrakSatu(File f, boolean arsip) {
-        ekstrakDenganSandi(f, arsip, null);
+        ekstrakDenganSandi(f, arsip, null, null);
     }
 
-    void ekstrakDenganSandi(File f, boolean arsip, char[] sandi) {
+    /** Dialog minta berkas volume berikutnya; di BerkasZipVolume. */
+    abstract void dialogVolumeBerikutnya(File f, boolean arsip,
+            char[] sandi, Map<String, File> volumePilihan,
+            MesinArsipRar7z.PerluVolumeBerikutnya perlu);
+
+    void ekstrakDenganSandi(File f, boolean arsip, char[] sandi,
+            Map<String, File> volumePilihan) {
         notifBerkas("Ekstrak", f.getName(), 3000);
         latar.execute(() -> {
             File tujuan = new File(f.getParentFile(), namaTanpaEkstensi(f.getName()));
@@ -115,11 +121,15 @@ abstract class BerkasZipSalin extends BerkasMenu {
             String galat = null;
             boolean perluSandi = false;
             boolean sandiSalah = false;
+            MesinArsipRar7z.PerluVolumeBerikutnya perluVolume = null;
             try {
-                jumlah = arsip ? MesinArsip.ekstrak(f, tujuan, sandi)
+                jumlah = arsip ? MesinArsip.ekstrak(f, tujuan, sandi,
+                                volumePilihan)
                         : MesinBerkas.ekstrakZip(f, tujuan);
                 if (jumlah <= 0)
                     galat = "Arsip tidak berisi berkas yang bisa diekstrak.";
+            } catch (MesinArsipRar7z.PerluVolumeBerikutnya e) {
+                perluVolume = e;
             } catch (MesinArsipRar7z.PerluSandiException e) {
                 perluSandi = true;
             } catch (MesinArsipRar7z.SandiSalahException e) {
@@ -134,11 +144,22 @@ abstract class BerkasZipSalin extends BerkasMenu {
             final int jumlahAkhir = jumlah;
             final boolean perluSandiAkhir = perluSandi;
             final boolean sandiSalahAkhir = sandiSalah;
+            final MesinArsipRar7z.PerluVolumeBerikutnya perluVolumeAkhir =
+                    perluVolume;
             runOnUiThread(() -> {
+                if (perluVolumeAkhir != null) {
+                    // Volume berikutnya tidak ada di folder yang
+                    // sama: minta Bos memilih berkas bagian itu,
+                    // lalu ekstrak dilanjutkan dengan pilihan itu.
+                    dialogVolumeBerikutnya(f, arsip, sandi,
+                            volumePilihan, perluVolumeAkhir);
+                    return;
+                }
                 if (perluSandiAkhir || sandiSalahAkhir) {
                     // Arsip 7z AES terkunci: tanya kata sandi, nada
                     // ekstrak hanya sesudah benar-benar berhasil.
-                    dialogSandiArsip(f, arsip, sandiSalahAkhir
+                    dialogSandiArsip(f, arsip, volumePilihan,
+                            sandiSalahAkhir
                             ? "Kata sandi salah \u2014 arsip ini belum bisa "
                                     + "dibuka. Coba lagi, atau batalkan."
                             : null);
@@ -165,7 +186,8 @@ abstract class BerkasZipSalin extends BerkasMenu {
         });
     }
 
-    void dialogSandiArsip(File f, boolean arsip, String pesanGalat) {
+    void dialogSandiArsip(File f, boolean arsip,
+            Map<String, File> volumePilihan, String pesanGalat) {
         EditText kolom = new EditText(this);
         kolom.setHint("Kata sandi arsip");
         kolom.setContentDescription("Kata sandi untuk membuka arsip ini");
@@ -177,7 +199,8 @@ abstract class BerkasZipSalin extends BerkasMenu {
                 .setView(kolom)
                 .setPositiveButton("Ekstrak", (d, w) ->
                         ekstrakDenganSandi(f, arsip,
-                                kolom.getText().toString().toCharArray()))
+                                kolom.getText().toString().toCharArray(),
+                                volumePilihan))
                 .setNegativeButton("Batal", (d, w) -> {
                     notifBerkas("Ekstrak dibatalkan",
                             "Arsip terkunci kata sandi, belum diekstrak.",

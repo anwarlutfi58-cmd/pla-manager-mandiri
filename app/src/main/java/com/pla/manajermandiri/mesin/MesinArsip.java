@@ -6,6 +6,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.Map;
 import java.nio.charset.StandardCharsets;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.ZipInputStream;
@@ -21,8 +22,9 @@ import java.util.zip.ZipEntry;
  * tujuan (../, zip-slip) ditolak demi keamanan. Nol berkas
  * terekstrak adalah galat, supaya pemanggil tidak membunyikan nada
  * sukses. RAR/7z asli (dikenali dari tanda tangannya) diteruskan
- * ke MesinArsipRar7z (termasuk terkompresi dan 7z AES berkunci
- * sandi); berkas .rar/.7z yang ternyata ZIP salah nama tetap
+ * ke MesinArsipRar7z (termasuk terkompresi, multi-volume, dan
+ * 7z AES berkunci sandi); berkas .rar/.7z yang ternyata ZIP
+ * salah nama tetap
  * diekstrak sebagai ZIP.
  */
 public final class MesinArsip {
@@ -40,6 +42,16 @@ public final class MesinArsip {
      */
     public static int ekstrak(File arsip, File tujuan, char[] sandi)
             throws IOException {
+        return ekstrak(arsip, tujuan, sandi, null);
+    }
+
+    /**
+     * Ekstrak dengan kata sandi dan berkas volume pilihan pengguna
+     * untuk RAR multi-volume (lihat
+     * MesinArsipRar7z.PerluVolumeBerikutnya).
+     */
+    public static int ekstrak(File arsip, File tujuan, char[] sandi,
+            Map<String, File> volumePilihan) throws IOException {
         String nama = arsip.getName().toLowerCase(java.util.Locale.US);
         tujuan.mkdirs();
         if (nama.endsWith(".tar.gz") || nama.endsWith(".tgz")) {
@@ -71,7 +83,8 @@ public final class MesinArsip {
         // RAR/7z asli: mesin RAR/7z mandiri (terkompresi + AES sandi).
         String jenisAsli = jenisRar7z(arsip);
         if (jenisAsli != null)
-            return MesinArsipRar7z.ekstrak(arsip, tujuan, sandi);
+            return MesinArsipRar7z.ekstrak(arsip, tujuan, sandi,
+                    volumePilihan);
         // ZIP, dan percobaan terakhir untuk .rar/.7z salah nama.
         int n = 0;
         try (ZipInputStream z = new ZipInputStream(new FileInputStream(arsip))) {

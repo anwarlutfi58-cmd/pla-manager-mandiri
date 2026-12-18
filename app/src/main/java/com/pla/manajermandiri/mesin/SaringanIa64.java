@@ -13,10 +13,20 @@ import java.io.OutputStream;
  * (imm20 di bit 13-32 instruksi, bit tanda di bit 36, alamat
  * digeser 4); di sini alamat itu dikurangi posisi bundel
  * dalam aliran folder menjadi alamat relatif kembali.
+ * Syarat bit 9-11 nol itu perilaku penyandi 7z sendiri,
+ * terbukti fixture 7-Zip nyata (UjiSisaArsip
+ * FIXTURE_7Z_IA64_TEPI): pola bit 9-11 1-7 tidak dikonversi
+ * penyandi, sedangkan qp/bit 6-8/bit 12/bit 33-35 apa pun
+ * tetap dikonversi, imm21 utuh termasuk bit tanda (tanda
+ * bisa berbalik karena limpahan imm20), dan bundel penuh
+ * terakhir pun dikonversi. Ini berbeda dari saringan
+ * Itanium RAR4 yang mengonversi apa pun bit 9-11, hanya
+ * imm20, dan melewati bundel penuh terakhir; jangan
+ * samakan keduanya.
  * Ekor akhir kurang dari 16 byte diteruskan apa adanya.
  * Sifat penyandi harus kosong.
  */
-final class SaringanIa64 extends MesinArsipRar7z.Saringan {
+final class SaringanIa64 extends Saringan7z {
     // Mask slot cabang per template 0-31 (bit slot = 1<<slot).
     private static final int[] MASK_SLOT = {
             0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,

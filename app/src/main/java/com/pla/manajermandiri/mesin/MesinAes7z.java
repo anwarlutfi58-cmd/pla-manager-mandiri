@@ -174,16 +174,28 @@ public final class MesinAes7z {
         System.arraycopy(sifat, awalSalt + ukuranSalt, iv, 0, ukuranIv);
         byte[] kunci = turunkanKunci(sandi, salt, numCyclesPower);
         try {
+            return aliranDekripsiAes(masuk, kunci, iv);
+        } finally {
+            Arrays.fill(kunci, (byte) 0);
+        }
+    }
+
+    /**
+     * Bungkus aliran terenkripsi AES-CBC (kunci 16/24/32 byte)
+     * menjadi aliran hasil dekripsi tanpa bantalan. Dipakai
+     * bersama oleh 7z AES dan enkripsi RAR.
+     */
+    static InputStream aliranDekripsiAes(InputStream masuk, byte[] kunci,
+            byte[] iv) throws IOException {
+        try {
             Cipher cipher = Cipher.getInstance("AES/CBC/NoPadding");
             cipher.init(Cipher.DECRYPT_MODE,
                     new SecretKeySpec(kunci, "AES"),
                     new IvParameterSpec(iv));
             return new AliranDekripsi(masuk, cipher);
         } catch (GeneralSecurityException e) {
-            throw new IOException("AES-256-CBC tidak tersedia untuk "
-                    + "membuka arsip 7z.");
-        } finally {
-            Arrays.fill(kunci, (byte) 0);
+            throw new IOException("AES-CBC tidak tersedia untuk "
+                    + "membuka arsip terenkripsi.");
         }
     }
 }

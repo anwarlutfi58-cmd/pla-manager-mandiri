@@ -168,9 +168,12 @@ final class SaringanRar4 {
      * dipilih: (0,0,0), (1,0,0), (-1,0,0), (1,-1,0), (-1,1,0),
      * (0,1,-1), (0,-1,1). Arah m dinilai Dif[m] = jumlah
      * |8*e - arah[m]| selama blok, e = negatif residual bertanda (residual 128 memberi e=128), dan
-     * arah dengan Dif terkecil diterapkan; Dif lalu dinolkan.
-     * Terbukti byte-per-byte pada audio1/2/4, audio-m5, audio-a
-     * dan arsip terkendali.
+     * arah dengan Dif terkecil diterapkan hanya bila jumlah
+     * K1+K2+K3 sesudahnya di antara -17 dan 16; Dif lalu
+     * dinolkan. Terbukti byte-per-byte pada audio1/2/4,
+     * audio-m5, audio-a, arsip terkendali, dan teks 64K kanal 2
+     * paksa -mc2a+ (tanpa batas jumlah K itu divergensi mulai
+     * sampel 5761 kanal 1).
      */
     private static void audio(byte[] data, int awal, int panjang, int kanal)
             throws IOException {
@@ -202,7 +205,13 @@ final class SaringanRar4 {
                     for (int m = 1; m < 7; m++) {
                         if (dif[m] < dif[terbaik]) terbaik = m;
                     }
-                    for (int j = 0; j < 3; j++) k[j] += arah[terbaik][j];
+                    int jumlahBaru = k[0] + k[1] + k[2]
+                            + arah[terbaik][0] + arah[terbaik][1]
+                            + arah[terbaik][2];
+                    if (jumlahBaru >= -17 && jumlahBaru <= 16) {
+                        for (int j = 0; j < 3; j++)
+                            k[j] += arah[terbaik][j];
+                    }
                     dif = new int[7];
                 }
                 int d = (byte) (ch - charTerakhir);
@@ -214,14 +223,64 @@ final class SaringanRar4 {
         }
     }
 
+    // Mask slot cabang IA-64 per template 0-31 (bit slot = 1<<slot).
+    private static final int[] MASK_SLOT_IA64 = {
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            4, 4, 6, 6, 0, 0, 7, 7, 4, 4, 0, 0, 4, 4, 0, 0};
+
     /**
-     * Itanium: belum ada sampel uji dari rar 6.24. Implementasi ini
-     * mengikuti bentuk umum saringan IA-64 (bundel 16 byte, instruksi
-     * branch) sejauh diingat, tetapi BELUM terbukti; lihat laporan.
+     * Itanium (IA-64): data per bundel 16 byte, 5 bit template di
+     * awal bundel menentukan slot cabang (slot 41 bit mulai bit 5,
+     * 46, 87). Pada slot cabang beropcode mayor 5 (bit lain apa
+     * pun; terbukti varian qp/bit6-12/bit33-36/tanda semua
+     * dikonversi penyandi), penyandi menambahkan posisi bundel
+     * di dalam berkas (digeser 4) ke bidang imm20 (bit 13-32
+     * instruksi) saja;
+     * bit tanda di bit 36 tidak disentuh. Di sini posisi bundel
+     * itu dikurangkan kembali dari imm20 (modulo 2^20). Bundel
+     * penuh terakhir wilayah tidak diubah penyandi, jadi di sini
+     * juga dilewati; ekor kurang dari 16 byte apa adanya.
+     * Terbukti byte-per-byte pada fixture rar 5.91 -ma4 -mci+
+     * (lihat UjiSisaArsip FIXTURE_RAR4_ITANIUM).
      */
-    private static void itanium(byte[] data, int awal, int panjang, long posisiBerkas)
-            throws IOException {
-        throw new IOException("RAR4 dengan saringan Itanium (IA-64) "
-                    + "belum bisa diekstrak mesin mandiri.");
+    private static void itanium(byte[] data, int awal, int panjang,
+                                long posisiBerkas) {
+        for (int geser = 0; geser + 16 < panjang; geser += 16) {
+            int mask = MASK_SLOT_IA64[data[awal + geser] & 0x1f];
+            if (mask == 0) continue;
+            long posisiBundel = posisiBerkas + geser;
+            for (int slot = 0; slot < 3; slot++) {
+                if ((mask & (1 << slot)) == 0) continue;
+                int mulai = 5 + 41 * slot;
+                long instruksi = bacaBit(data, awal + geser, mulai, 41);
+                if ((instruksi >>> 37) != 5) continue;
+                int imm20 = (int) ((instruksi >>> 13) & 0xfffff);
+                int relatif = (int) (imm20 - (posisiBundel >> 4))
+                        & 0xfffff;
+                tulisBit(data, awal + geser, mulai + 13, 20, relatif);
+            }
+        }
+    }
+
+    private static long bacaBit(byte[] data, int awalBundel, int mulai,
+                                int jumlah) {
+        long nilai = 0;
+        for (int i = jumlah - 1; i >= 0; i--) {
+            int bit = mulai + i;
+            nilai = (nilai << 1)
+                    | ((data[awalBundel + (bit >> 3)] >> (bit & 7)) & 1);
+        }
+        return nilai;
+    }
+
+    private static void tulisBit(byte[] data, int awalBundel, int mulai,
+                                 int jumlah, long nilai) {
+        for (int i = 0; i < jumlah; i++) {
+            int bit = mulai + i;
+            if (((nilai >> i) & 1) != 0)
+                data[awalBundel + (bit >> 3)] |= (byte) (1 << (bit & 7));
+            else
+                data[awalBundel + (bit >> 3)] &= (byte) ~(1 << (bit & 7));
+        }
     }
 }

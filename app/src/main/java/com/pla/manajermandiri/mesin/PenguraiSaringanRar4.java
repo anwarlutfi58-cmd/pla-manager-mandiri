@@ -13,14 +13,21 @@ final class PenguraiSaringanRar4 {
     final Map<Integer, Integer> programSaringan = new HashMap<>();
     int programTerakhir = -1;
     long panjangBlokSaringanLama;
+    // Panjang wilayah terakhir per nomor program: pengumuman
+    // tanpa bidang panjang memakai panjang terakhir program
+    // itu sendiri, bukan program sebelumnya (terbukti fixture
+    // teks+audio rar 6.24: wilayah audio 458752 memakai ulang
+    // 65536 dari wilayah audio sebelumnya, bukan 1280 delta).
+    final Map<Integer, Long> panjangLamaPerProgram = new HashMap<>();
 
     void aturUlang() {
         programSaringan.clear();
         programTerakhir = -1;
         panjangBlokSaringanLama = 0;
+        panjangLamaPerProgram.clear();
     }
 
-    void baca(PembacaBitRar4 bit, java.util.List<long[]> wilayahSaringan, java.util.List<int[]> registerSaringan, java.util.List<Integer> jenisSaringan) throws IOException {
+    void baca(PembacaBitRar4 bit, java.util.List<long[]> wilayahSaringan, java.util.List<int[]> registerSaringan, java.util.List<Integer> jenisSaringan, long posisiPengumuman) throws IOException {
         int pertama = bit.baca(8);
         int panjangKode = (pertama & 7) + 1;
         if (panjangKode == 7) panjangKode = bit.baca(8) + 7;
@@ -30,18 +37,33 @@ final class PenguraiSaringanRar4 {
         }
         byte[] kode = new byte[panjangKode];
         for (int i = 0; i < panjangKode; i++) kode[i] = (byte) bit.baca(8);
-        parseSaringan(pertama, kode, wilayahSaringan, registerSaringan, jenisSaringan);
+        parseSaringan(pertama, kode, wilayahSaringan, registerSaringan, jenisSaringan, posisiPengumuman);
     }
 
-    void parseSaringan(int pertama, byte[] kode, java.util.List<long[]> wilayahSaringan, java.util.List<int[]> registerSaringan, java.util.List<Integer> jenisSaringan) throws IOException {
+    void parseSaringan(int pertama, byte[] kode, java.util.List<long[]> wilayahSaringan, java.util.List<int[]> registerSaringan, java.util.List<Integer> jenisSaringan, long posisiPengumuman) throws IOException {
         PembacaBitRar4 b = new PembacaBitRar4(new ByteArrayInputStream(kode), kode.length);
         int nomorSaringan = -1;
         if ((pertama & 0x80) != 0) nomorSaringan = bacaDataVm(b);
         long mulai = bacaDataVm(b);
         if ((pertama & 0x40) != 0) mulai += 258;
+        // Mulai tertulis relatif terhadap posisi berkas saat
+        // pengumuman dibaca, bukan mutlak: pengumuman di batas
+        // kamus 65536/4194304 menulis mulai 0 untuk wilayah yang
+        // mulai tepat di posisi itu, dan pengumuman LZ md64k di
+        // posisi 196608 menulis 12032 untuk wilayah 208640
+        // (terbukti fixture rar 6.24). Pengumuman awal berkas di
+        // posisi 0 tidak berubah.
+        mulai += posisiPengumuman;
         long panjang;
-        if ((pertama & 0x20) != 0) panjang = bacaDataVm(b);
-        else panjang = panjangBlokSaringanLama;
+        if ((pertama & 0x20) != 0) {
+            panjang = bacaDataVm(b);
+        } else {
+            int kunci = (pertama & 0x80) != 0
+                    ? (nomorSaringan == 0 ? 1 : nomorSaringan)
+                    : programTerakhir;
+            Long lama = panjangLamaPerProgram.get(kunci);
+            panjang = lama != null ? lama : panjangBlokSaringanLama;
+        }
         int[] register = new int[0];
         if ((pertama & 0x10) != 0) {
             int mask = b.baca(7);
@@ -87,6 +109,17 @@ final class PenguraiSaringanRar4 {
         }
         if (panjang < 0 || mulai < 0) throw new IOException("Wilayah saringan RAR rusak");
         panjangBlokSaringanLama = panjang;
+        panjangLamaPerProgram.put(nomorProgram, panjang);
+        // Wilayah baru yang mulai sebelum wilayah pending
+        // sebelumnya berakhir memotong wilayah lama itu: penyandi
+        // mengumumkan ulang saringan dari batas blok berikutnya
+        // dan ekor wilayah lama tidak pernah diterapkan (terbukti
+        // pada fixture Itanium+Delta rar 5.91, wilayah tumpang
+        // tindih di batas 65536).
+        for (long[] w : wilayahSaringan) {
+            if (mulai >= w[0] && mulai < w[0] + w[1])
+                w[1] = mulai - w[0];
+        }
         wilayahSaringan.add(new long[]{mulai, panjang});
         registerSaringan.add(register);
         jenisSaringan.add(jenis);
