@@ -65,6 +65,8 @@ public class CloudActivity extends Activity {
         kepala.addView(btnKembali);
         tvJudul = new TextView(this);
         tvJudul.setText("Cloud");
+        tvJudul.setContentDescription("Cloud");
+        setTitle("Cloud");
         tvJudul.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
         tvJudul.setTypeface(Typeface.DEFAULT_BOLD);
         kepala.addView(tvJudul, new LinearLayout.LayoutParams(
@@ -276,6 +278,8 @@ public class CloudActivity extends Activity {
         web.setVisibility(View.VISIBLE);
         btnMuatUlang.setVisibility(View.VISIBLE);
         tvJudul.setText(nama);
+        tvJudul.setContentDescription(nama);
+        setTitle(nama);
         tvStatus.setText("Memuat " + nama + "...");
         barisStatus.setVisibility(View.VISIBLE);
         web.loadUrl(url);
@@ -293,6 +297,8 @@ public class CloudActivity extends Activity {
             barisStatus.setVisibility(View.GONE);
             gulungDaftar.setVisibility(View.VISIBLE);
             tvJudul.setText("Cloud");
+            tvJudul.setContentDescription("Cloud");
+            setTitle("Cloud");
             return;
         }
         finish();

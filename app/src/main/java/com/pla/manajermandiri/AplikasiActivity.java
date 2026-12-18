@@ -112,6 +112,7 @@ public class AplikasiActivity extends Activity {
         kepala.setPadding(dp(12), dp(8), dp(12), dp(8));
         tvHitungan = new TextView(this);
         tvHitungan.setText("0 aplikasi");
+        tvHitungan.setContentDescription("0 aplikasi");
         tvHitungan.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         tvHitungan.setTypeface(Typeface.DEFAULT_BOLD);
         kepala.addView(tvHitungan, new LinearLayout.LayoutParams(
@@ -370,6 +371,7 @@ public class AplikasiActivity extends Activity {
     private void tampilkanDaftar() {
         List<ApplicationInfo> daftar = tab == 1 ? diunduh : semua;
         tvHitungan.setText(daftar.size() + " aplikasi terinstal");
+        tvHitungan.setContentDescription(tvHitungan.getText());
         wadahDaftar.removeAllViews();
         PackageManager pm = getPackageManager();
         for (ApplicationInfo a : daftar) {

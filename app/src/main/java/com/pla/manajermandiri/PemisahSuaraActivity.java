@@ -115,6 +115,7 @@ public class PemisahSuaraActivity extends Activity {
     private void bangunLayar() {
         pemilihTerbuka = false;
         LinearLayout isi = new LinearLayout(this);
+        setTitle("Pemisah Suara");
         TextView judul = Ui.judul(this, isi, "Pemisah Suara");
         judul.setContentDescription("Layar Pemisah Suara");
 
@@ -677,6 +678,7 @@ public class PemisahSuaraActivity extends Activity {
         judul.setContentDescription(speaker
                 ? "Pilih aplikasi di speaker HP"
                 : "Pilih aplikasi di Bluetooth / headset kabel");
+        setTitle(judul.getText());
         TextView jumlah = Ui.teks(this, isi, "");
         Runnable segarkanJumlah = () -> {
             String t = rute.daftar(kelompok).size()

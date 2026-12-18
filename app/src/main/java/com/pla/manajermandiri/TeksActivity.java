@@ -123,6 +123,7 @@ public class TeksActivity extends Activity {
         bilah.addView(btnKembali);
         tvNama = new TextView(this);
         tvNama.setText(namaBerkas);
+        tvNama.setContentDescription(namaBerkas);
         tvNama.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
         tvNama.setTypeface(Typeface.DEFAULT_BOLD);
         tvNama.setSingleLine(true);

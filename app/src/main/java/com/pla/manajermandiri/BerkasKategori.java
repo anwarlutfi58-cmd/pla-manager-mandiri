@@ -1,0 +1,243 @@
+package com.pla.manajermandiri;
+
+import android.app.*;
+import android.content.*;
+import android.database.Cursor;
+import android.net.Uri;
+import android.os.*;
+import android.provider.MediaStore;
+import android.text.*;
+import android.view.*;
+import android.webkit.MimeTypeMap;
+import android.widget.*;
+import com.pla.manajermandiri.mesin.*;
+import java.io.*;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.zip.*;
+
+/** Bagian kategori media layar Berkas: muat akar/folder kategori, saring,
+ * kueri MediaStore, buka butir kategori. Ubah kategori hanya di berkas ini. */
+abstract class BerkasKategori extends BerkasPenjelajah {
+    // ===== Muat kategori =====
+
+    String kunciCacheMedia() {
+        return kategori + "|" + sembunyiTitik() + "|" + tersembunyi().hashCode();
+    }
+
+    void muatAkarKategori() {
+        folderKategori = null;
+        tutupModeTandai();
+        cariKategori = "";
+        kolomCari.setText("");
+        gambarKepala();
+        final int gen = ++generasi;
+        latar.execute(() -> {
+            List<File> cache = cacheMedia.get(kunciCacheMedia());
+            if (cache != null && gen == generasi && !isFinishing())
+                runOnUiThread(() -> { semuaMedia = cache; bangunAkarKategori(); });
+            List<File> segar = kueriSemuaMedia();
+            cacheMedia.put(kunciCacheMedia(), segar);
+            if (gen != generasi || isFinishing()) return;
+            runOnUiThread(() -> {
+                if (segar != cache) { semuaMedia = segar; bangunAkarKategori(); }
+            });
+        });
+    }
+
+    void bangunAkarKategori() {
+        final int gen = ++generasi;
+        List<File> sumber = semuaMedia;
+        latar.execute(() -> {
+            Map<String, File> peta = new LinkedHashMap<>();
+            Map<String, Integer> hitungan = new HashMap<>();
+            Map<String, Long> terbaru = new HashMap<>(), ukuran = new HashMap<>();
+            boolean titik = sembunyiTitik();
+            Set<String> sembunyi = tersembunyi();
+            for (File f : sumber) {
+                File induk = f.getParentFile();
+                if (induk == null) continue;
+                if (titik && jalurBertitik(f.getAbsolutePath())) continue;
+                if (MesinDaftar.tersembunyiOlehPengguna(f.getAbsolutePath(), sembunyi)) continue;
+                String kunci = induk.getAbsolutePath();
+                if (!peta.containsKey(kunci)) peta.put(kunci, induk);
+                hitungan.put(kunci, hitungan.getOrDefault(kunci, 0) + 1);
+                if (f.lastModified() > terbaru.getOrDefault(kunci, 0L))
+                    terbaru.put(kunci, f.lastModified());
+                ukuran.put(kunci, ukuran.getOrDefault(kunci, 0L) + f.length());
+            }
+            List<File> folder = new ArrayList<>(peta.values());
+            folder.sort((a, b) -> a.getName().toLowerCase(Locale.US)
+                    .compareTo(b.getName().toLowerCase(Locale.US)));
+            if (gen != generasi || isFinishing()) return;
+            runOnUiThread(() -> {
+                folderTerbaru.clear(); folderTerbaru.putAll(terbaru);
+                folderUkuran.clear(); folderUkuran.putAll(ukuran);
+                jumlahAnak.clear(); jumlahAnak.putAll(hitungan);
+                butirKini = folder;
+                halamanTampil = 1;
+                gambarKepala();
+                terapkanSaringKategori();
+            });
+        });
+    }
+
+    void muatFolderKategori(File dir) {
+        folderKategori = dir;
+        tutupModeTandai();
+        cariKategori = "";
+        kolomCari.setText("");
+        gambarKepala();
+        final int gen = ++generasi;
+        latar.execute(() -> {
+            boolean titik = sembunyiTitik();
+            Set<String> sembunyi = tersembunyi();
+            List<File> isi = new ArrayList<>();
+            for (File f : semuaMedia) {
+                File induk = f.getParentFile();
+                if (induk == null || !induk.getAbsolutePath().equals(dir.getAbsolutePath()))
+                    continue;
+                if (titik && jalurBertitik(f.getAbsolutePath())) continue;
+                if (MesinDaftar.tersembunyiOlehPengguna(f.getAbsolutePath(), sembunyi)) continue;
+                isi.add(f);
+            }
+            if (gen != generasi || isFinishing()) return;
+            runOnUiThread(() -> {
+                butirKini = isi;
+                jumlahAnak.clear();
+                halamanTampil = 1;
+                gambarKepala();
+                terapkanSaringKategori();
+            });
+        });
+    }
+
+    void terapkanSaringKategori() {
+        String q = cariKategori.toLowerCase(Locale.US);
+        List<File> tersaring = new ArrayList<>();
+        for (File f : butirKini)
+            if (q.isEmpty() || f.getName().toLowerCase(Locale.US).contains(q))
+                tersaring.add(f);
+        if (folderKategori == null) {
+            List<String> jalur = new ArrayList<>();
+            Map<String, File> perJalur = new HashMap<>();
+            for (File f : tersaring) {
+                jalur.add(f.getAbsolutePath());
+                perJalur.put(f.getAbsolutePath(), f);
+            }
+            MesinDaftar.urutkanFolderAsal(jalur, folderTerbaru, folderUkuran, modeUrut());
+            butirTersaringKategori = new ArrayList<>();
+            for (String p : jalur) butirTersaringKategori.add(perJalur.get(p));
+        } else {
+            MesinDaftar.urutkan(tersaring, modeUrut(), false);
+            butirTersaringKategori = tersaring;
+        }
+        halamanTampil = 1;
+        gambarDaftar();
+    }
+
+    void segarkanKategori() {
+        tutupModeTandai();
+        if (folderKategori != null) muatFolderKategori(folderKategori);
+        else muatAkarKategori();
+    }
+
+    List<File> kueriSemuaMedia() {
+        List<File> hasil = new ArrayList<>();
+        try {
+            Uri uri;
+            Set<String> saringEkstensi = null;
+            switch (kategori) {
+                case "gambar": uri = MediaStore.Images.Media.EXTERNAL_CONTENT_URI; break;
+                case "audio": uri = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI; break;
+                case "video": uri = MediaStore.Video.Media.EXTERNAL_CONTENT_URI; break;
+                default:
+                    uri = MediaStore.Files.getContentUri("external");
+                    saringEkstensi = MesinDaftar.EKSTENSI_HALAMAN_DOKUMEN;
+                    break;
+            }
+            boolean titik = sembunyiTitik();
+            Set<String> sembunyi = tersembunyi();
+            boolean adaRel = Build.VERSION.SDK_INT >= 29;
+            List<String> proyeksi = new ArrayList<>(Arrays.asList(
+                    MediaStore.MediaColumns.DATA, MediaStore.MediaColumns.DISPLAY_NAME,
+                    MediaStore.MediaColumns.SIZE));
+            if (adaRel) proyeksi.add(MediaStore.MediaColumns.RELATIVE_PATH);
+            String seleksi = null;
+            if (titik) {
+                String nama = MediaStore.MediaColumns.DISPLAY_NAME;
+                StringBuilder sb = new StringBuilder(
+                        "(" + nama + " IS NULL OR " + nama + " NOT LIKE '.%')");
+                if (adaRel) {
+                    String rel = MediaStore.MediaColumns.RELATIVE_PATH;
+                    sb.append(" AND (").append(rel).append(" IS NULL OR ").append(rel)
+                            .append(" NOT LIKE '.%')");
+                    sb.append(" AND (").append(rel).append(" IS NULL OR ").append(rel)
+                            .append(" NOT LIKE '%/.%')");
+                } else {
+                    String data = MediaStore.MediaColumns.DATA;
+                    sb.append(" AND (").append(data).append(" IS NULL OR ").append(data)
+                            .append(" NOT LIKE '%/.%')");
+                }
+                seleksi = sb.toString();
+            }
+            try (Cursor c = getContentResolver().query(uri,
+                    proyeksi.toArray(new String[0]), seleksi, null, null)) {
+                if (c != null) {
+                    int idxData = c.getColumnIndex(MediaStore.MediaColumns.DATA);
+                    int idxNama = c.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME);
+                    int idxUkuran = c.getColumnIndex(MediaStore.MediaColumns.SIZE);
+                    int idxRel = adaRel ? c.getColumnIndex(
+                            MediaStore.MediaColumns.RELATIVE_PATH) : -1;
+                    while (c.moveToNext()) {
+                        String path = idxData >= 0 ? c.getString(idxData) : null;
+                        long ukuran = idxUkuran >= 0 ? c.getLong(idxUkuran) : 0;
+                        if (path == null || path.isEmpty() || ukuran <= 0) continue;
+                        String nama = idxNama >= 0 ? c.getString(idxNama) : "";
+                        if (saringEkstensi != null
+                                && !saringEkstensi.contains(
+                                        MesinDaftar.ekstensiNama(nama))) continue;
+                        if (MesinPenyimpanan.jalurAplikasiDikecualikan(path)) continue;
+                        String rel = idxRel >= 0 ? c.getString(idxRel) : null;
+                        if (titik && MesinPenyimpanan.barisTersembunyi(nama, rel, path))
+                            continue;
+                        if (MesinDaftar.tersembunyiOlehPengguna(path, sembunyi)) continue;
+                        hasil.add(new File(path));
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        hasil.removeIf(f -> !f.exists());
+        return hasil;
+    }
+
+    void bukaKategori(File f) {
+        if (f.isDirectory()) { muatFolderKategori(f); return; }
+        String ext = ekstensi(f);
+        if (EXT_AUDIO.contains(ext)) {
+            putarLewatMini(f);
+        } else if (EXT_GAMBAR.contains(ext)) {
+            bukaEditor(EditorFotoActivity.class, f);
+        } else if (ext.equals("pdf")) {
+            startActivity(new Intent(this, PdfReaderActivity.class)
+                    .putExtra("path", f.getAbsolutePath()));
+        } else {
+            bukaEksternalKategori(f);
+        }
+    }
+
+    void bukaEksternalKategori(File f) {
+        try {
+            Uri uri = Ui.uriBerkas(this, f);
+            String mime = MimeTypeMap.getSingleton()
+                    .getMimeTypeFromExtension(ekstensi(f));
+            if (mime == null) mime = "*/*";
+            Intent i = new Intent(Intent.ACTION_VIEW);
+            i.setDataAndType(uri, mime);
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(i, "Buka dengan"));
+        } catch (Exception e) {
+            Ui.toast(this, "Gagal buka file");
+        }
+    }
+}

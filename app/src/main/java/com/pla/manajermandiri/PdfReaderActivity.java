@@ -81,6 +81,7 @@ public class PdfReaderActivity extends Activity {
 
         tvJudul = new TextView(this);
         tvJudul.setText("PLA PDF");
+        tvJudul.setContentDescription("PLA PDF");
         tvJudul.setTextSize(18);
         tvJudul.setTypeface(Typeface.DEFAULT_BOLD);
         isi.addView(tvJudul);
@@ -193,6 +194,7 @@ public class PdfReaderActivity extends Activity {
             berkas = new File(path);
             namaBerkas = berkas.getName();
             tvJudul.setText(namaBerkas);
+            tvJudul.setContentDescription(namaBerkas);
             muat("");
             return;
         }
@@ -215,6 +217,7 @@ public class PdfReaderActivity extends Activity {
                     berkas = salinan;
                     namaBerkas = salinan.getName().replaceFirst("^pla_pdf_", "");
                     tvJudul.setText(namaBerkas);
+                    tvJudul.setContentDescription(namaBerkas);
                     muat("");
                 });
             }).start();

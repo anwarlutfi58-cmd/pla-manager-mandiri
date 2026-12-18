@@ -123,6 +123,7 @@ public class PengaturanActivity extends Activity {
         isi.removeAllViews();
         fabKembali.setContentDescription("Kembali");
         fabKembali.setOnClickListener(v -> finish());
+        setTitle("Pengaturan Sistem");
         Ui.judul(this, isi, "Pengaturan Sistem");
         Ui.teks(this, isi, "Pilih menu. Setiap menu membuka halamannya sendiri berisi pengaturannya.");
         menu("Tampilan Beranda",
@@ -163,6 +164,7 @@ public class PengaturanActivity extends Activity {
         isi.removeAllViews();
         fabKembali.setContentDescription("Kembali ke daftar menu Pengaturan");
         fabKembali.setOnClickListener(v -> menuUtama());
+        setTitle(judul);
         TextView t = Ui.judul(this, isi, judul);
         t.setContentDescription("Menu " + judul);
         return t;

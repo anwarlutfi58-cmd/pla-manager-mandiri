@@ -57,8 +57,10 @@ public class EqualizerActivity extends Activity {
             707, 883, 1100, 1380, 1720, 2150, 2690, 3360, 4200, 5250, 6560, 8200,
             10250, 12810, 16010, 20000};
     static final String[] NAMA_WAY = {"Subwoofer", "Bass", "Menengah", "Tinggi"};
-    static final int[] WAY_BAWAH = {20, 60, 300, 1000};
-    static final int[] WAY_ATAS = {120, 250, 950, 20000};
+    // Rentang koreksi Bos 18 Des 2026: 1W 20-75, 2W 80-250,
+    // 3W 300-4500, 4W 5000-20000 Hz.
+    static final int[] WAY_BAWAH = {20, 80, 300, 5000};
+    static final int[] WAY_ATAS = {75, 250, 4500, 20000};
 
     TextView status, labelBass;
     Switch saklar;
@@ -359,6 +361,7 @@ public class EqualizerActivity extends Activity {
                 ? jepit(p.getInt("eq_bass_boost", 0), 0, 1000) / 10
                 : jepit(p.getInt("eq_bass_persen", 0), 0, 100);
         for (int w = 0; w < 4; w++) {
+            // Nilai tersimpan lama di luar rentang persen dijepit.
             frekWay[w] = jepit(p.getInt("eq_xo_frek_" + w, 0), 0, 100);
             volWay[w] = jepit(p.getInt("eq_xo_vol_" + w, 0), 0, 200);
         }
@@ -402,6 +405,9 @@ public class EqualizerActivity extends Activity {
         labelBass.setContentDescription(t);
     }
 
+    /** Titik Hz lurus dari persen: 0% batas bawah, 100% batas atas
+     *  (1W 20% = 31 Hz, 44% = 44 Hz; 3W 100% = 4500 Hz;
+     *  4W 0% = 5000 Hz, 100% = 20000 Hz). */
     int hzWay(int way) {
         return WAY_BAWAH[way] + (int) Math.round(
                 (WAY_ATAS[way] - WAY_BAWAH[way]) * frekWay[way] / 100.0);
@@ -461,23 +467,36 @@ public class EqualizerActivity extends Activity {
                 Toast.LENGTH_LONG).show();
     }
 
+    /** Redaman kosinus 1 ke 0 untuk x 0 ke 1: turunan nol di kedua
+     *  ujung, jadi tepi wilayah turun landai, tidak kasar berjurang. */
+    static double redamKosinus(double x) {
+        if (x <= 0) return 1;
+        if (x >= 1) return 0;
+        return 0.5 * (1 + Math.cos(Math.PI * x));
+    }
+
     /** Bobot crossover satu way pada satu frekuensi, model kenop
-     *  analog lama: penuh dari awal wilayah sampai titik Hz terpilih,
-     *  menipis di tepinya. Volume persen menjadi dB: 100% = +6 dB. */
+     *  analog: penuh dari awal wilayah sampai titik Hz terpilih,
+     *  menipis kosinus di tepinya (bawah 0,35 oktaf; atas 1 oktaf
+     *  untuk 1W supaya 31 Hz empuk halus dan 44 Hz bergetar penuh
+     *  tanpa menggeser karakter ke 80 Hz ke atas, 0,65 oktaf untuk
+     *  way lain). Volume persen menjadi dB: 100% = +6 dB. */
     double gainCrossoverDi(int frekHz) {
         double g = 0;
+        int frek = Math.max(1, frekHz);
         for (int w = 0; w < 4; w++) {
             if (volWay[w] == 0) continue;
             int bawah = WAY_BAWAH[w];
             int titik = hzWay(w);
             double bobot;
-            if (frekHz < bawah)
-                bobot = 1.0 - Math.log((double) bawah / frekHz) / Math.log(1.2);
-            else if (frekHz <= titik)
+            if (frek >= bawah && frek <= titik)
                 bobot = 1.0;
+            else if (frek < bawah)
+                bobot = redamKosinus(Math.log((double) bawah / frek)
+                        / Math.log(2) / 0.35);
             else
-                bobot = 1.0 - Math.log((double) frekHz / titik) / Math.log(1.2);
-            bobot = Math.max(0, Math.min(1, bobot));
+                bobot = redamKosinus(Math.log((double) frek / titik)
+                        / Math.log(2) / (w == 0 ? 1.0 : 0.65));
             g += volWay[w] * 0.06 * bobot;
         }
         return g;

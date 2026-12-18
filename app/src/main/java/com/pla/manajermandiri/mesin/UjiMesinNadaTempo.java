@@ -1,0 +1,217 @@
+package com.pla.manajermandiri.mesin;
+
+import java.io.*;
+import java.nio.file.*;
+import java.util.*;
+
+/** Uji nada/tempo phase vocoder terukur, multiband, de-esser, mastering.
+ * Dijalankan UjiMesin.main dengan urutan yang sama seperti semula;
+ * penghitung dan pembantu bersama di UjiMesin. */
+final class UjiMesinNadaTempo extends UjiMesin {
+    private UjiMesinNadaTempo() {}
+    static void jalankan() throws Exception {
+        // --- Nada/tempo phase vocoder: bukti terukur ---
+        // ukur: {frekuensi dominan Hz, artefak terkuat di luar harmonik
+        // nada harapan dalam dB terhadap nada harapan} kanal kiri,
+        // segmen tengah sinyal (Goertzel pindai berjendela Hann).
+        // Jendela Hann WAJIB: Goertzel polos = jendela persegi, bocor
+        // spektralnya sendiri -49,4 dB pada sinus murni sempurna
+        // 493,88 Hz (sidelobe di 530 Hz, tepat di luar zona harmonik
+        // +-35 Hz) sehingga artefak sungguhan mustahil terukur di
+        // bawah -50 dB; itulah angka -49,64 dB yang dulu menggagalkan
+        // uji ini, bukan artefak mesinnya (berjendela Hann terukur
+        // -99,8 dB untuk nada +2). Ambang -50 dB tidak dilonggarkan.
+        java.util.function.BiFunction<float[], Double, double[]> ntUkur =
+                (sinyal, fHarap) -> {
+                    int ntMulai = sinyal.length / 4;
+                    float[] ntSeg = Arrays.copyOfRange(sinyal, ntMulai,
+                            ntMulai + sinyal.length / 2);
+                    int ntFrames = ntSeg.length / 2;
+                    for (int ntI = 0; ntI < ntFrames; ntI++) {
+                        double ntW = ntFrames > 1
+                                ? 0.5 - 0.5 * Math.cos(
+                                        2 * Math.PI * ntI / (ntFrames - 1))
+                                : 1;
+                        ntSeg[ntI * 2] *= ntW;
+                        ntSeg[ntI * 2 + 1] *= ntW;
+                    }
+                    double ntDom = 0, ntDomE = -1;
+                    for (double ntF = 30; ntF <= 2000; ntF += 2) {
+                        double ntE = MesinAudio.energiFrek(ntSeg, fs, ntF);
+                        if (ntE > ntDomE) { ntDomE = ntE; ntDom = ntF; }
+                    }
+                    for (double ntF = ntDom - 2; ntF <= ntDom + 2; ntF += 0.25) {
+                        double ntE = MesinAudio.energiFrek(ntSeg, fs, ntF);
+                        if (ntE > ntDomE) { ntDomE = ntE; ntDom = ntF; }
+                    }
+                    double ntAcuan = MesinAudio.energiFrek(ntSeg, fs, fHarap);
+                    double ntArt = 0;
+                    for (double ntF = 30; ntF <= 4000; ntF += 4) {
+                        boolean ntHarmonik = false;
+                        for (int ntH = 1; ntH * fHarap < 4200; ntH++)
+                            if (Math.abs(ntF - ntH * fHarap) <= 35)
+                                ntHarmonik = true;
+                        if (!ntHarmonik)
+                            ntArt = Math.max(ntArt,
+                                    MesinAudio.energiFrek(ntSeg, fs, ntF));
+                    }
+                    return new double[]{ntDom,
+                            20 * Math.log10(ntArt / Math.max(1e-12, ntAcuan))};
+                };
+        float[] nt440 = nada(fs, 440, 1, 0.5);
+        // +2 semitone: 440 -> 493,88 Hz, durasi tetap, bersih, level utuh
+        float[] ntNaik2 = MesinAudio.pitch(nt440, fs, 2);
+        double[] ntU2 = ntUkur.apply(ntNaik2, 493.88);
+        cek(Math.abs(ntU2[0] - 493.88) <= 3 && ntNaik2.length == nt440.length,
+                "nada +2 semitone 440 ke " + ntU2[0] + " Hz (target 493,88) durasi tetap");
+        cek(ntU2[1] < -50,
+                "nada +2 artefak di luar harmonik " + ntU2[1] + " dB");
+        cek(MesinAudio.puncak(ntNaik2) <= MesinAudio.puncak(nt440) + 1e-6
+                        && Math.abs(MesinAudio.rms(ntNaik2)
+                                / MesinAudio.rms(nt440) - 1) < 0.1,
+                "nada +2 puncak tidak naik " + MesinAudio.puncak(ntNaik2)
+                        + " RMS terjaga " + MesinAudio.rms(ntNaik2));
+        // Posisi penggeser 60 = (60-50)/10 = +1 semitone -> 466,16 Hz
+        double[] ntU1 = ntUkur.apply(
+                MesinAudio.pitch(nt440, fs, (60 - 50) / 10.0), 466.16);
+        cek(Math.abs(ntU1[0] - 466.16) <= 3 && ntU1[1] < -50,
+                "posisi 60 = +1 semitone ke " + ntU1[0]
+                        + " Hz (target 466,16) artefak " + ntU1[1] + " dB");
+        // Ujung rentang editor -5/+5 semitone
+        double[] ntUm5 = ntUkur.apply(MesinAudio.pitch(nt440, fs, -5), 329.63);
+        double[] ntUp5 = ntUkur.apply(MesinAudio.pitch(nt440, fs, 5), 587.33);
+        cek(Math.abs(ntUm5[0] - 329.63) <= 3 && ntUm5[1] < -50,
+                "nada -5 semitone ke " + ntUm5[0] + " Hz artefak " + ntUm5[1] + " dB");
+        cek(Math.abs(ntUp5[0] - 587.33) <= 3 && ntUp5[1] < -50,
+                "nada +5 semitone ke " + ntUp5[0] + " Hz artefak " + ntUp5[1] + " dB");
+        // Nilai normal 50/50: tidak diolah sama sekali
+        cek(Arrays.equals(MesinAudio.pitch(nt440, fs, (50 - 50) / 10.0), nt440)
+                        && Arrays.equals(MesinAudio.nadaTempo(nt440, fs, 0, 1.0), nt440)
+                        && Arrays.equals(MesinAudio.tempo(nt440, fs, 100), nt440),
+                "nada/kecepatan normal 50/50 suara asli persis");
+        // Tempo 0,5x: durasi 2x, nada tetap 440; 1,5x: durasi 0,67x
+        float[] ntTempo50 = MesinAudio.tempo(nt440, fs, 50);
+        double[] ntUT50 = ntUkur.apply(ntTempo50, 440.0);
+        cek(Math.abs(ntTempo50.length - nt440.length * 2) <= 4
+                        && Math.abs(ntUT50[0] - 440) <= 3 && ntUT50[1] < -50,
+                "tempo 0,5x durasi 2x nada tetap " + ntUT50[0]
+                        + " Hz artefak " + ntUT50[1] + " dB");
+        float[] ntTempo150 = MesinAudio.tempo(nt440, fs, 150);
+        double[] ntUT150 = ntUkur.apply(ntTempo150, 440.0);
+        cek(Math.abs(ntTempo150.length / (double) nt440.length - 0.667) < 0.01
+                        && Math.abs(ntUT150[0] - 440) <= 3 && ntUT150[1] < -50,
+                "tempo 1,5x durasi 0,67x nada tetap " + ntUT150[0]
+                        + " Hz artefak " + ntUT150[1] + " dB");
+        // Nada + tempo bersamaan satu lintasan: +2 semitone, 1,25x
+        float[] ntGabung = MesinAudio.nadaTempo(nt440, fs, 2, 1.25);
+        double[] ntUG = ntUkur.apply(ntGabung, 493.88);
+        cek(Math.abs(ntGabung.length / (double) nt440.length - 0.8) < 0.01
+                        && Math.abs(ntUG[0] - 493.88) <= 3 && ntUG[1] < -50,
+                "nada+tempo +2 semitone 1,25x: " + ntUG[0]
+                        + " Hz durasi 0,8x artefak " + ntUG[1] + " dB");
+        // Multi-nada harmonik 220 Hz (8 harmonik) +2 semitone tetap bersih
+        float[] ntHarm = new float[fs * 2];
+        for (int ntI = 0; ntI < fs; ntI++) {
+            double ntV = 0;
+            for (int ntH = 1; ntH <= 8; ntH++)
+                ntV += 0.4 / ntH * Math.sin(2 * Math.PI * 220 * ntH * ntI / fs);
+            ntHarm[ntI * 2] = (float) ntV;
+            ntHarm[ntI * 2 + 1] = (float) ntV;
+        }
+        double[] ntUH = ntUkur.apply(MesinAudio.pitch(ntHarm, fs, 2), 246.94);
+        cek(Math.abs(ntUH[0] - 246.94) <= 3 && ntUH[1] < -50,
+                "multi-nada harmonik +2 semitone dominan " + ntUH[0]
+                        + " Hz artefak non-harmonik " + ntUH[1] + " dB");
+        // Akor 3 nada sama kuat: keseimbangan nada tidak dirusak formant
+        float[] ntAkor = new float[fs * 2];
+        double[] ntAkorF = {261.63, 329.63, 392.0};
+        for (int ntI = 0; ntI < fs; ntI++) {
+            double ntV = 0;
+            for (double ntF : ntAkorF)
+                ntV += 0.3 * Math.sin(2 * Math.PI * ntF * ntI / fs);
+            ntAkor[ntI * 2] = (float) ntV;
+            ntAkor[ntI * 2 + 1] = (float) ntV;
+        }
+        float[] ntAkorNaik = MesinAudio.pitch(ntAkor, fs, 2);
+        double ntAkorMaks = 0;
+        double[] ntAkorE = new double[3];
+        for (int ntI = 0; ntI < 3; ntI++) {
+            ntAkorE[ntI] = MesinAudio.energiFrek(ntAkorNaik, fs,
+                    ntAkorF[ntI] * Math.pow(2, 2 / 12.0));
+            ntAkorMaks = Math.max(ntAkorMaks, ntAkorE[ntI]);
+        }
+        cek(ntAkorE[0] / ntAkorMaks > 0.6 && ntAkorE[1] / ntAkorMaks > 0.6
+                        && ntAkorE[2] / ntAkorMaks > 0.6,
+                "akor +2 semitone keseimbangan terjaga "
+                        + (ntAkorE[0] / ntAkorMaks) + "/"
+                        + (ntAkorE[1] / ntAkorMaks) + "/"
+                        + (ntAkorE[2] / ntAkorMaks));
+        // Stereo beda isi: kiri 440 kanan 660, +2 semitone, tanpa bocor
+        float[] ntStereo = new float[fs * 2];
+        for (int ntI = 0; ntI < fs; ntI++) {
+            ntStereo[ntI * 2] = (float) (0.5 * Math.sin(2 * Math.PI * 440 * ntI / fs));
+            ntStereo[ntI * 2 + 1] = (float) (0.5 * Math.sin(2 * Math.PI * 660 * ntI / fs));
+        }
+        float[] ntStereoNaik = MesinAudio.pitch(ntStereo, fs, 2);
+        double[] ntUL = ntUkur.apply(ntStereoNaik, 493.88);
+        double[] ntUR = ntUkur.apply(MesinAudio.tukarKanal(ntStereoNaik), 740.83);
+        cek(Math.abs(ntUL[0] - 493.88) <= 3 && Math.abs(ntUR[0] - 740.83) <= 3
+                        && ntUL[1] < -50 && ntUR[1] < -50,
+                "stereo kiri " + ntUL[0] + " Hz kanan " + ntUR[0]
+                        + " Hz artefak " + ntUL[1] + "/" + ntUR[1] + " dB");
+        // Transient crisp: letupan 20 ms di 0,5 detik, tidak bocor
+        // sebelum serangan (pre-echo) pada nada maupun tempo.
+        float[] ntLetup = new float[fs * 2];
+        int ntPanjangLetup = (int) (0.02 * fs);
+        for (int ntI = 0; ntI < ntPanjangLetup; ntI++) {
+            double ntV = 0.8 * Math.sin(2 * Math.PI * 1000 * ntI / fs)
+                    * (0.5 - 0.5 * Math.cos(2 * Math.PI * ntI / ntPanjangLetup));
+            ntLetup[(fs / 2 + ntI) * 2] = (float) ntV;
+            ntLetup[(fs / 2 + ntI) * 2 + 1] = (float) ntV;
+        }
+        float[] ntLetupNada = MesinAudio.pitch(ntLetup, fs, 2);
+        double ntPraNada = 0;
+        for (int ntI = (int) (0.40 * fs); ntI < (int) (0.47 * fs); ntI++)
+            ntPraNada = Math.max(ntPraNada, Math.abs(ntLetupNada[ntI * 2]));
+        double ntPraNadaDb = 20 * Math.log10(
+                ntPraNada / Math.max(1e-12, MesinAudio.puncak(ntLetupNada)));
+        float[] ntLetupTempo = MesinAudio.tempo(ntLetup, fs, 50);
+        double ntPraTempo = 0;
+        for (int ntI = (int) (0.80 * fs); ntI < (int) (0.94 * fs); ntI++)
+            ntPraTempo = Math.max(ntPraTempo, Math.abs(ntLetupTempo[ntI * 2]));
+        double ntPraTempoDb = 20 * Math.log10(
+                ntPraTempo / Math.max(1e-12, MesinAudio.puncak(ntLetupTempo)));
+        cek(ntPraNadaDb < -40 && ntPraTempoDb < -40,
+                "transient crisp pre-echo nada " + ntPraNadaDb
+                        + " dB tempo 0,5x " + ntPraTempoDb + " dB");
+        // Multiband subtraktif: sinyal pelan di bawah ambang = asli persis
+        float[] ntPelan = nada(fs, 440, 1, 0.01);
+        float[] ntMb = MesinAudio.multibandIntensitas(ntPelan, fs, 50);
+        double ntMbBeda = 0;
+        for (int ntI = 0; ntI < ntPelan.length; ntI++)
+            ntMbBeda = Math.max(ntMbBeda, Math.abs(ntMb[ntI] - ntPelan[ntI]));
+        cek(ntMbBeda < 0.001,
+                "multiband tanpa kompresi rata persis beda maks " + ntMbBeda);
+        // De-esser: sibilan 6 kHz diturunkan, badan 440 Hz utuh
+        float[] ntSibilan = new float[fs * 2];
+        for (int ntI = 0; ntI < fs; ntI++) {
+            double ntV = 0.3 * Math.sin(2 * Math.PI * 440 * ntI / fs)
+                    + 0.5 * Math.sin(2 * Math.PI * 6000 * ntI / fs);
+            ntSibilan[ntI * 2] = (float) ntV;
+            ntSibilan[ntI * 2 + 1] = (float) ntV;
+        }
+        float[] ntDeEss = MesinAudio.deEsser(ntSibilan, fs);
+        double ntRasioSib = MesinAudio.energiFrek(ntDeEss, fs, 6000)
+                / MesinAudio.energiFrek(ntSibilan, fs, 6000);
+        double ntRasioBadan = MesinAudio.energiFrek(ntDeEss, fs, 440)
+                / MesinAudio.energiFrek(ntSibilan, fs, 440);
+        cek(ntRasioSib < 0.85 && ntRasioBadan > 0.7,
+                "de-esser sibilan turun ke " + ntRasioSib
+                        + " badan terjaga " + ntRasioBadan);
+        // Mastering tanpa tanh: langit-langit tidak pernah terlampaui
+        float[] ntMast = MesinAudio.mastering(nt440, -6, -1);
+        cek(MesinAudio.puncak(ntMast) <= Math.pow(10, -1 / 20.0) + 1e-6,
+                "mastering langit -1 dB persis puncak "
+                        + MesinAudio.puncak(ntMast));
+    }
+}

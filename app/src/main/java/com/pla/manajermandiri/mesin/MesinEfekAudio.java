@@ -1,0 +1,342 @@
+package com.pla.manajermandiri.mesin;
+
+/** Efek audio: eko, gema, phaser, robot, stereo, karaoke, desis, de-esser, chorus, 8D. */
+public final class MesinEfekAudio extends MesinAudioDasar {
+    private MesinEfekAudio() {}
+    /** Eko studio persis lama: 3 ketukan meluruh + lowpass 8500.
+     *  Delay/feedback nol = tidak bekerja. */
+    public static float[] ekoStudio(float[] in, int fs, int delayMs, double feedbackPersen) {
+        double fb = Math.max(0, Math.min(85, feedbackPersen)) / 100.0;
+        if (delayMs <= 0 || fb <= 0) return in;
+        int d = Math.max(50, Math.min(2000, delayMs));
+        int[] jeda = {d, d * 2, d * 3};
+        double[] kuat = {fb, fb * 0.62, fb * 0.38};
+        float[] out = new float[in.length];
+        for (int i = 0; i < in.length; i++) {
+            double v = in[i] * 0.85;
+            for (int k = 0; k < 3; k++) {
+                int tunda = jeda[k] * fs / 1000 * 2;
+                if (i >= tunda) v += in[i - tunda] * 0.9 * kuat[k];
+            }
+            out[i] = (float) v;
+        }
+        return MesinEqCrossover.lowPassFrek(out, fs, 8500);
+    }
+
+    /** Gema ruangan (Schroeder comb+allpass) dari spec lama:
+     *  ekor detik, predelay ms, lowpass ekor Hz, bobot basah. */
+    public static float[] gemaRuangan(float[] in, int fs, double ekorDetik,
+                                      int predelayMs, double lpHz, double basah) {
+        if (basah <= 0 || ekorDetik <= 0) return in;
+        int frames = in.length / 2;
+        int pre = Math.max(0, predelayMs * fs / 1000);
+        double skala = Math.max(0.3, Math.min(2.0, ekorDetik / 1.6));
+        int[] combMs = {29, 31, 37, 41, 43, 47};
+        float[][] combBuf = new float[combMs.length][];
+        int[] combPos = new int[combMs.length];
+        double[] combLp = new double[combMs.length];
+        double umpan = Math.max(0.55, Math.min(0.92, 0.62 + ekorDetik * 0.09));
+        double redam = Math.max(0.05, Math.min(0.9, 1 - lpHz / 12000.0));
+        for (int c = 0; c < combMs.length; c++)
+            combBuf[c] = new float[Math.max(16, (int) (combMs[c] * skala * fs / 1000))];
+        int[] apMs = {5, 1};
+        float[][] apBuf = new float[2][];
+        int[] apPos = new int[2];
+        for (int a = 0; a < 2; a++)
+            apBuf[a] = new float[Math.max(8, apMs[a] * fs / 1000)];
+        // Pita basah dibatasi 220-7200 Hz seperti tahap lama.
+        float[] sumber = MesinEqCrossover.lowPassFrek(MesinEqCrossover.highPassFrek(in, fs, 220), fs, 7200);
+        float[] out = new float[in.length];
+        for (int i = 0; i < frames; i++) {
+            double mono = i >= pre
+                    ? (sumber[(i - pre) * 2] + sumber[(i - pre) * 2 + 1]) / 2.0 : 0;
+            double jumlah = 0;
+            for (int c = 0; c < combMs.length; c++) {
+                float[] buf = combBuf[c];
+                double keluar = buf[combPos[c]];
+                combLp[c] = keluar * (1 - redam) + combLp[c] * redam;
+                buf[combPos[c]] = (float) (mono + combLp[c] * umpan);
+                combPos[c] = (combPos[c] + 1) % buf.length;
+                jumlah += keluar;
+            }
+            double v = jumlah / combMs.length;
+            for (int a = 0; a < 2; a++) {
+                float[] buf = apBuf[a];
+                double keluar = buf[apPos[a]];
+                double masuk = v;
+                v = keluar - 0.5 * masuk;
+                buf[apPos[a]] = (float) (masuk + 0.5 * keluar);
+                apPos[a] = (apPos[a] + 1) % buf.length;
+            }
+            out[i * 2] = (float) (in[i * 2] + v * basah);
+            out[i * 2 + 1] = (float) (in[i * 2 + 1] + v * basah * 0.94);
+        }
+        return out;
+    }
+
+    /** Phaser untuk Robot Voice lama (aphaser in_gain=0.4). */
+    public static float[] phaser(float[] in, int fs, double inGain) {
+        float[] out = new float[in.length];
+        double[] tahapL = new double[4], tahapR = new double[4];
+        for (int i = 0; i + 1 < in.length; i += 2) {
+            double t = (i / 2.0) / fs;
+            double frek = 400 + 350 * Math.sin(2 * Math.PI * 0.5 * t);
+            double koef = (1 - Math.tan(Math.PI * frek / fs))
+                    / (1 + Math.tan(Math.PI * frek / fs));
+            double xl = in[i] * inGain, xr = in[i + 1] * inGain;
+            for (int s = 0; s < 4; s++) {
+                double yl = -koef * xl + tahapL[s];
+                tahapL[s] = xl + koef * yl; xl = yl;
+                double yr = -koef * xr + tahapR[s];
+                tahapR[s] = xr + koef * yr; xr = yr;
+            }
+            out[i] = (float) (in[i] * 0.6 + xl * 0.8);
+            out[i + 1] = (float) (in[i + 1] * 0.6 + xr * 0.8);
+        }
+        return out;
+    }
+
+    public static float[] gema(float[] in, int fs, int tundaMs, double umpanBalik, double campuran) {
+        int d = Math.max(1, fs * tundaMs / 1000) * 2;
+        float[] out = new float[in.length];
+        float[] buf = new float[d];
+        int pos = 0;
+        for (int i = 0; i < in.length; i++) {
+            float echo = buf[pos];
+            out[i] = (float) (in[i] + echo * campuran);
+            buf[pos] = (float) (in[i] + echo * umpanBalik);
+            pos = (pos + 1) % d;
+        }
+        return out;
+    }
+
+    /** Pengubah suara robot: modulasi ring. */
+    public static float[] robot(float[] in, int fs, double frekHz) {
+        float[] out = new float[in.length];
+        for (int i = 0; i < in.length / 2; i++) {
+            double m = Math.sin(2 * Math.PI * frekHz * i / fs);
+            out[i * 2] = (float) (in[i * 2] * m);
+            out[i * 2 + 1] = (float) (in[i * 2 + 1] * m);
+        }
+        return out;
+    }
+
+    // ===== Alat-alat editor lama, mesin sendiri =====
+    public static float[] panning(float[] in, double posisi) { // -100..100
+        double p = Math.max(-1, Math.min(1, posisi / 100.0));
+        double gl = Math.sqrt((1 - p) / 2) * Math.sqrt(2), gr = Math.sqrt((1 + p) / 2) * Math.sqrt(2);
+        float[] out = new float[in.length];
+        for (int i = 0; i + 1 < in.length; i += 2) {
+            out[i] = (float) (in[i] * Math.min(1, gl));
+            out[i + 1] = (float) (in[i + 1] * Math.min(1, gr));
+        }
+        return out;
+    }
+
+    public static float[] pelebaranStereo(float[] in, double persen) {
+        double k = 1 + persen / 100.0;
+        float[] out = new float[in.length];
+        for (int i = 0; i + 1 < in.length; i += 2) {
+            double mid = (in[i] + in[i + 1]) / 2.0, side = (in[i] - in[i + 1]) / 2.0 * k;
+            out[i] = (float) (mid + side); out[i + 1] = (float) (mid - side);
+        }
+        return out;
+    }
+
+    public static float[] tukarKanal(float[] in) {
+        float[] out = new float[in.length];
+        for (int i = 0; i + 1 < in.length; i += 2) { out[i] = in[i + 1]; out[i + 1] = in[i]; }
+        return out;
+    }
+
+    /** Karaoke: kurangi vokal tengah (selisih kanal). */
+    public static float[] karaoke(float[] in) {
+        float[] out = new float[in.length];
+        for (int i = 0; i + 1 < in.length; i += 2) {
+            float d = (in[i] - in[i + 1]) / 2f;
+            out[i] = d; out[i + 1] = -d;
+        }
+        return out;
+    }
+
+    /** Eko: ulangan terpisah dari gema ruangan. */
+    public static float[] eko(float[] in, int fs, int tundaMs, double umpanBalikPersen) {
+        int tunda = Math.max(1, fs * tundaMs / 1000) * 2;
+        double fb = Math.max(0, Math.min(0.9, umpanBalikPersen / 100.0));
+        float[] out = new float[in.length];
+        for (int i = 0; i < in.length; i++) {
+            double v = in[i] + (i >= tunda ? out[i - tunda] * fb : 0);
+            out[i] = (float) v;
+        }
+        return out;
+    }
+
+    /** Kurangi desis spektral (afftdn nf=-20 lama): gerbang FFT per bin. */
+    public static float[] kurangiDesis(float[] in, int fs) {
+        return kurangiDesisSpektral(in, fs, -20);
+    }
+
+    /** De-esser DINAMIS (EQ dinamis): pita sibilan 5-8 kHz diturunkan
+     *  hanya saat sibilan menonjol di atas badan suara (<4 kHz).
+     *  Cara lama membandingkan sibilan hasil bandpass (tengah pita
+     *  hanya ~0,51x) terhadap sinyal penuh yang ikut memuat sibilan
+     *  itu sendiri, sehingga rasio hampir tak pernah melewati ambang
+     *  dan penekanan cuma ~7%; pengurangan bandpass dari sinyal asli
+     *  juga lemah di tepi pita karena geseran fasenya. Sekarang
+     *  detektor sibilan dikalibrasi x1,9, badan diukur terpisah lewat
+     *  lowpass 4 kHz, dan penekanan berupa peaking EQ 6,3 kHz Q0,9
+     *  sampai -12 dB. dB dihaluskan (serang 1 ms, lepas 40 ms) agar
+     *  tak ada artefak modulasi/zipper, dan kedua kanal memakai dB
+     *  yang sama (detektor terhubung) agar citra stereo tak bergeser.
+     *  Di bawah ambang rasio 0,5 sinyal lewat utuh (0 dB). */
+    public static float[] deEsser(float[] in, int fs) {
+        float[] sibilan = MesinEqCrossover.bandpass(in, fs, 5000, 8000);
+        float[] badan = MesinEqCrossover.lowPassFrek(in, fs, 4000);
+        float[] out = new float[in.length];
+        double envS = 0, envB = 0, db = 0;
+        double serang = Math.exp(-1.0 / (0.0007 * fs));
+        double lepas = Math.exp(-1.0 / (0.030 * fs));
+        double koefSerang = 1 - Math.exp(-1.0 / (0.001 * fs));
+        double koefLepas = 1 - Math.exp(-1.0 / (0.040 * fs));
+        // Koefisien peaking RBJ; hanya A yang berubah mengikuti dB.
+        double pusat = Math.min(6300, fs * 0.40);
+        double w = 2 * Math.PI * pusat / fs;
+        double alpha = Math.sin(w) / (2 * 0.9), cw = Math.cos(w);
+        Biquad kiri = new Biquad(), kanan = new Biquad();
+        for (int i = 0; i + 1 < in.length; i += 2) {
+            double ms = Math.max(Math.abs(sibilan[i]), Math.abs(sibilan[i + 1]));
+            double mb = Math.max(Math.abs(badan[i]), Math.abs(badan[i + 1]));
+            envS = ms > envS ? serang * envS + (1 - serang) * ms
+                    : lepas * envS + (1 - lepas) * ms;
+            envB = mb > envB ? serang * envB + (1 - serang) * mb
+                    : lepas * envB + (1 - lepas) * mb;
+            double sibKal = 1.9 * envS;
+            double rasio = sibKal / Math.max(envB, 1e-4);
+            double target = 0;
+            if (rasio > 0.5) {
+                double reduksi = Math.min(12,
+                        1.2 * 20 * Math.log10(rasio / 0.5));
+                // Gerbang halus: desis sangat pelan tidak dikejar.
+                double faktor = Math.max(0,
+                        Math.min(1, (sibKal - 0.01) / 0.02));
+                target = -reduksi * faktor;
+            }
+            db += (target - db) * (target < db ? koefSerang : koefLepas);
+            double a = Math.pow(10, db / 40), a0 = 1 + alpha / a;
+            kiri.b0 = kanan.b0 = (1 + alpha * a) / a0;
+            kiri.b1 = kanan.b1 = -2 * cw / a0;
+            kiri.b2 = kanan.b2 = (1 - alpha * a) / a0;
+            kiri.a1 = kanan.a1 = -2 * cw / a0;
+            kiri.a2 = kanan.a2 = (1 - alpha / a) / a0;
+            out[i] = kiri.proses(in[i]);
+            out[i + 1] = kanan.proses(in[i + 1]);
+        }
+        if (in.length % 2 == 1) out[in.length - 1] = in[in.length - 1];
+        return out;
+    }
+
+    /** Hapus hening panjang di awal/akhir dan tengah > 1 detik. */
+    public static float[] hapusHening(float[] in, int fs) {
+        int sampel = in.length / 2, blok = Math.max(1, fs / 10);
+        java.util.List<Float> out = new java.util.ArrayList<>();
+        int hening = 0;
+        for (int b = 0; b * blok < sampel; b++) {
+            double m = 0;
+            int mulai = b * blok, akhir = Math.min(sampel, mulai + blok);
+            for (int i = mulai; i < akhir; i++)
+                m = Math.max(m, Math.max(Math.abs(in[i * 2]), Math.abs(in[i * 2 + 1])));
+            if (m < 0.003) { hening++; if (hening > 10) continue; }
+            else hening = 0;
+            for (int i = mulai; i < akhir; i++) { out.add(in[i * 2]); out.add(in[i * 2 + 1]); }
+        }
+        float[] hasil = new float[out.size()];
+        for (int i = 0; i < out.size(); i++) hasil[i] = out.get(i);
+        return hasil;
+    }
+
+    /** 8D: suara berputar kiri-kanan. */
+    public static float[] delapanD(float[] in, int fs, double hz) {
+        float[] out = new float[in.length];
+        for (int i = 0; i + 1 < in.length; i += 2) {
+            double t = (i / 2.0) / fs;
+            double p = Math.sin(2 * Math.PI * hz * t);
+            out[i] = (float) (in[i] * (0.5 + 0.5 * (1 - p) / 1) * 0.9);
+            out[i + 1] = (float) (in[i + 1] * (0.5 + 0.5 * (1 + p) / 1) * 0.9);
+        }
+        return out;
+    }
+
+    /** Chorus lembut: salinan tertunda berayun dicampur. */
+    public static float[] chorus(float[] in, int fs) {
+        float[] out = new float[in.length];
+        for (int i = 0; i + 1 < in.length; i += 2) {
+            double t = (i / 2.0) / fs;
+            int tunda = (int) ((0.015 + 0.007 * Math.sin(2 * Math.PI * 0.8 * t)) * fs) * 2;
+            float cl = i >= tunda ? in[i - tunda] : 0;
+            float cr = i + 1 >= tunda ? in[i + 1 - tunda] : 0;
+            out[i] = in[i] * 0.7f + cl * 0.3f;
+            out[i + 1] = in[i + 1] * 0.7f + cr * 0.3f;
+        }
+        return out;
+    }
+
+    /** Gerbang spektral: bin di bawah lantai derau diturunkan lembut. */
+    public static float[] kurangiDesisSpektral(float[] in, int fs, double lantaiDb) {
+        int frames = in.length / 2;
+        int n = 2048, hop = n / 2;
+        float[] out = new float[in.length];
+        double[] jendela = new double[n];
+        for (int i = 0; i < n; i++)
+            jendela[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (n - 1));
+        double lantai = Math.pow(10, lantaiDb / 20.0);
+        for (int kanal = 0; kanal < 2; kanal++) {
+            double[] akumulasi = new double[frames];
+            double[] bobotJendela = new double[frames];
+            // Perkiraan derau per bin dari persentil rendah magnitudo.
+            java.util.List<double[]> semuaMag = new java.util.ArrayList<>();
+            for (int mulai = 0; mulai < frames; mulai += hop) {
+                double[] re = new double[n], im = new double[n];
+                for (int i = 0; i < n && mulai + i < frames; i++)
+                    re[i] = in[(mulai + i) * 2 + kanal] * jendela[i];
+                fft(re, im, false);
+                double[] mag = new double[n / 2];
+                for (int k = 0; k < n / 2; k++)
+                    mag[k] = Math.hypot(re[k], im[k]);
+                semuaMag.add(mag);
+            }
+            double[] derau = new double[n / 2];
+            for (int k = 0; k < n / 2; k++) {
+                double[] kolom = new double[semuaMag.size()];
+                for (int b = 0; b < semuaMag.size(); b++) kolom[b] = semuaMag.get(b)[k];
+                java.util.Arrays.sort(kolom);
+                derau[k] = kolom.length == 0 ? 0
+                        : kolom[Math.min(kolom.length - 1, kolom.length / 5)];
+            }
+            int blokKe = 0;
+            for (int mulai = 0; mulai < frames; mulai += hop, blokKe++) {
+                double[] re = new double[n], im = new double[n];
+                for (int i = 0; i < n && mulai + i < frames; i++)
+                    re[i] = in[(mulai + i) * 2 + kanal] * jendela[i];
+                fft(re, im, false);
+                for (int k = 0; k < n; k++) {
+                    int kk = Math.min(k, n - k);
+                    double mag = Math.hypot(re[k], im[k]);
+                    double ambang = Math.max(derau[Math.min(kk, n / 2 - 1)] * 2.0,
+                            lantai * n / 8);
+                    double g = mag <= ambang ? 0.12
+                            : Math.max(0.12, 1 - ambang / mag);
+                    re[k] *= g; im[k] *= g;
+                }
+                fft(re, im, true);
+                for (int i = 0; i < n && mulai + i < frames; i++) {
+                    akumulasi[mulai + i] += re[i] * jendela[i];
+                    bobotJendela[mulai + i] += jendela[i] * jendela[i];
+                }
+            }
+            for (int i = 0; i < frames; i++)
+                out[i * 2 + kanal] = bobotJendela[i] > 1e-6
+                        ? (float) (akumulasi[i] / bobotJendela[i]) : in[i * 2 + kanal];
+        }
+        return out;
+    }
+}

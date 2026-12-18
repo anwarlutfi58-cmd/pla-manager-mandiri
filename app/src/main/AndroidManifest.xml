@@ -64,8 +64,15 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
+        <!-- Label tiap activity = nama layarnya persis pla-Manager lama
+             (manifest lama / judul di layar lama). Label ini menjadi
+             judul jendela yang diumumkan TalkBack saat layar dibuka,
+             jadi bukan lagi nama aplikasi "Pla Manajer" di semua layar.
+             Layar dinamis (Berkas, RepoDetail, Pengaturan, Pemisah
+             Suara, Cloud) memperbarui judulnya lewat setTitle(). -->
         <activity
             android:name=".MainActivity"
+            android:label="PLA Manajer"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -73,19 +80,19 @@
             </intent-filter>
         </activity>
 
-        <activity android:name=".BerkasActivity" android:exported="false" />
-        <activity android:name=".TeksActivity" android:exported="false" />
-        <activity android:name=".PengaturanActivity" android:exported="false" />
-        <activity android:name=".FavoritActivity" android:exported="false" />
-        <activity android:name=".SampahActivity" android:exported="false" />
-        <activity android:name=".EqualizerActivity" android:exported="false" />
-        <activity android:name=".EditorAudioActivity" android:exported="false" />
-        <activity android:name=".EditorFotoActivity" android:exported="false" />
-        <activity android:name=".EditorVideoActivity" android:exported="false" />
-        <activity android:name=".PdfActivity" android:exported="false" />
-        <activity android:name=".PdfReaderActivity" android:exported="false" />
-        <activity android:name=".PembuatActivity" android:exported="false" />
-        <activity android:name=".AplikasiActivity" android:exported="false" />
+        <activity android:name=".BerkasActivity" android:label="Penyimpanan Internal" android:exported="false" />
+        <activity android:name=".TeksActivity" android:label="PLA Teks" android:exported="false" />
+        <activity android:name=".PengaturanActivity" android:label="Pengaturan Sistem" android:exported="false" />
+        <activity android:name=".FavoritActivity" android:label="Favorit" android:exported="false" />
+        <activity android:name=".SampahActivity" android:label="Sampah" android:exported="false" />
+        <activity android:name=".EqualizerActivity" android:label="Equalizer 32 Band (Global)" android:exported="false" />
+        <activity android:name=".EditorAudioActivity" android:label="PLA Audio" android:exported="false" />
+        <activity android:name=".EditorFotoActivity" android:label="PLA Gambar" android:exported="false" />
+        <activity android:name=".EditorVideoActivity" android:label="PLA Video" android:exported="false" />
+        <activity android:name=".PdfActivity" android:label="PLA TXT ke PDF" android:exported="false" />
+        <activity android:name=".PdfReaderActivity" android:label="PLA PDF" android:exported="false" />
+        <activity android:name=".PembuatActivity" android:label="PLA GitHub" android:exported="false" />
+        <activity android:name=".AplikasiActivity" android:label="Aplikasi" android:exported="false" />
         <activity
             android:name=".BukaAudioActivity"
             android:exported="true"
@@ -98,14 +105,15 @@
                 <data android:mimeType="audio/*" />
             </intent-filter>
         </activity>
-        <activity android:name=".PengubahSuaraActivity" android:exported="false" />
-        <activity android:name=".RepoDetailActivity" android:exported="false" />
-        <activity android:name=".PemisahSuaraActivity" android:exported="false" />
-        <activity android:name=".CloudActivity" android:exported="false" />
-        <activity android:name=".ProyekActivity" android:exported="false" />
+        <activity android:name=".PengubahSuaraActivity" android:label="Pengubah Suara" android:exported="false" />
+        <activity android:name=".RepoDetailActivity" android:label="PLA GitHub" android:exported="false" />
+        <activity android:name=".PemisahSuaraActivity" android:label="Pemisah Suara" android:exported="false" />
+        <activity android:name=".CloudActivity" android:label="Cloud" android:exported="false" />
+        <activity android:name=".ProyekActivity" android:label="Manajer Proyek" android:exported="false" />
 
         <activity
             android:name=".PemutarActivity"
+            android:label="PLA Musik"
             android:exported="true"
             android:launchMode="singleTop">
             <intent-filter>
