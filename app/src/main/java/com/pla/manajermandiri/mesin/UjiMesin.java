@@ -285,7 +285,8 @@ public final class UjiMesin {
                             }
                         }}, null);
                 javax.net.ssl.SSLSocket ss = (javax.net.ssl.SSLSocket)
-                        konteks.getSocketFactory().createSocket(soketServer.accept(), null, true);
+                        konteks.getSocketFactory().createSocket(soketServer.accept(),
+                                "127.0.0.1", soketServer.getLocalPort(), true);
                 ss.setNeedClientAuth(true);
                 ss.startHandshake();
                 byte[] buf = new byte[64];
