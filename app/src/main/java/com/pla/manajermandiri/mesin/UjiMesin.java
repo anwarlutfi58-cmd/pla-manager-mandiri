@@ -822,12 +822,28 @@ public final class UjiMesin {
         // --- Nada/tempo phase vocoder: bukti terukur ---
         // ukur: {frekuensi dominan Hz, artefak terkuat di luar harmonik
         // nada harapan dalam dB terhadap nada harapan} kanal kiri,
-        // segmen tengah sinyal (Goertzel pindai).
+        // segmen tengah sinyal (Goertzel pindai berjendela Hann).
+        // Jendela Hann WAJIB: Goertzel polos = jendela persegi, bocor
+        // spektralnya sendiri -49,4 dB pada sinus murni sempurna
+        // 493,88 Hz (sidelobe di 530 Hz, tepat di luar zona harmonik
+        // +-35 Hz) sehingga artefak sungguhan mustahil terukur di
+        // bawah -50 dB; itulah angka -49,64 dB yang dulu menggagalkan
+        // uji ini, bukan artefak mesinnya (berjendela Hann terukur
+        // -99,8 dB untuk nada +2). Ambang -50 dB tidak dilonggarkan.
         java.util.function.BiFunction<float[], Double, double[]> ntUkur =
                 (sinyal, fHarap) -> {
                     int ntMulai = sinyal.length / 4;
                     float[] ntSeg = Arrays.copyOfRange(sinyal, ntMulai,
                             ntMulai + sinyal.length / 2);
+                    int ntFrames = ntSeg.length / 2;
+                    for (int ntI = 0; ntI < ntFrames; ntI++) {
+                        double ntW = ntFrames > 1
+                                ? 0.5 - 0.5 * Math.cos(
+                                        2 * Math.PI * ntI / (ntFrames - 1))
+                                : 1;
+                        ntSeg[ntI * 2] *= ntW;
+                        ntSeg[ntI * 2 + 1] *= ntW;
+                    }
                     double ntDom = 0, ntDomE = -1;
                     for (double ntF = 30; ntF <= 2000; ntF += 2) {
                         double ntE = MesinAudio.energiFrek(ntSeg, fs, ntF);

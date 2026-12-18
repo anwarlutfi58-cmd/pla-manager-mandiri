@@ -871,6 +871,23 @@ public final class MesinAudio {
         int salin = Math.min(panjang, panjangKeluar - mulaiPotong);
         if (salin > 0)
             System.arraycopy(out, mulaiPotong * 2, hasil, 0, salin * 2);
+        // Fade tepi satu hop (raised cosine): bingkai analisis di tepi
+        // terpotong lapis nol sehingga rekonstruksi di ujung melesat
+        // di atas puncak asli (terukur sinus 440 Hz nada +2: 0,572
+        // dari 0,5 di 65 sampel terakhir, 0,513 di awal) dan
+        // jagaPuncak lalu menurunkan SELURUH sinyal (RMS tinggal
+        // 0,87x). Fade anti-klik ini menahan lesatan tepi itu;
+        // sesudahnya puncak sisa 0,513 dan RMS terjaga 0,97x, isi
+        // tengah tidak tersentuh.
+        int fade = Math.min(hop, panjang / 4);
+        for (int i = 0; i < fade; i++) {
+            double g = 0.5 - 0.5 * Math.cos(Math.PI * i / fade);
+            hasil[i * 2] *= g;
+            hasil[i * 2 + 1] *= g;
+            int j = panjang - 1 - i;
+            hasil[j * 2] *= g;
+            hasil[j * 2 + 1] *= g;
+        }
         return hasil;
     }
 
