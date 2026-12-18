@@ -57,7 +57,11 @@ abstract class BerkasMenu extends BerkasMiniPemutar {
     }
 
     void menuBerkas(File f) {
+        // Opsi Lainnya dari bilah tandai bawah: isinya hanya pilihan lain
+        // yang belum ada di bilah bawah. Salin, Pindah, Ganti Nama, Hapus
+        // sudah ada di bilah bawah, tidak diulang di sini (Bos 15:24 WIB).
         List<String> opsi = opsiMenu(f);
+        opsi.removeAll(Arrays.asList("Salin", "Pindah", "Ganti Nama", "Hapus"));
         new AlertDialog.Builder(this).setTitle(f.getName())
                 .setItems(opsi.toArray(new String[0]),
                         (d, w) -> { aksiMenu(f, opsi.get(w)); tutupModeTandai(); gambarDaftar(); })
@@ -106,15 +110,30 @@ abstract class BerkasMenu extends BerkasMiniPemutar {
     }
 
     void salinSatuKePapan(File f, boolean pindah) {
+        salinKePapan(Collections.singletonList(f), pindah);
+    }
+
+    /** Salin/Pindah (satu berkas, banyak tanda, folder) masuk papan
+     * salinan tingkat aplikasi: pengguna lalu pergi sendiri memilih
+     * tujuan — Memori Telepon atau Kartu SD, masuk folder mana pun
+     * di dalamnya termasuk akar — dan ketuk Tempel di bilah bawah.
+     * Papan bertahan pindah layar/menu sampai ditempel atau Batalkan. */
+    void salinKePapan(List<File> berkas, boolean pindah) {
         papanSalin.clear();
-        papanSalin.add(f.getAbsolutePath());
+        for (File f : berkas) papanSalin.add(f.getAbsolutePath());
         papanPindah = pindah;
         perbaruiBilahTempel();
         String awalan = pindah ? "Siap pindah: " : "Disalin: ";
-        Ui.toast(this, kategoriMode()
-                ? awalan + f.getName()
-                        + ". Buka folder tujuan di Penjelajah Berkas, lalu ketuk Tempel."
-                : awalan + f.getName());
+        if (berkas.size() == 1) {
+            Ui.toast(this, kategoriMode()
+                    ? awalan + berkas.get(0).getName()
+                            + ". Buka folder tujuan di Penjelajah Berkas, lalu ketuk Tempel."
+                    : awalan + berkas.get(0).getName());
+        } else {
+            Ui.toastPanjang(this, awalan + berkas.size() + " berkas. "
+                    + "Buka folder tujuan di Memori Telepon atau Kartu SD, "
+                    + "lalu ketuk Tempel.");
+        }
     }
 
     void sembunyikanSatu(File f) {
@@ -180,7 +199,7 @@ abstract class BerkasMenu extends BerkasMiniPemutar {
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
                     | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
             startActivity(Intent.createChooser(i, "Bagikan File via"));
-            Ui.nadaSelesai(this);
+            Ui.nadaSelesai(this, Ui.NADA_KIRIM);
         } catch (Exception e) {
             Ui.toastPanjang(this, "Gagal membagikan: " + e.getMessage());
         }
@@ -202,7 +221,7 @@ abstract class BerkasMenu extends BerkasMiniPemutar {
             i.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivity(Intent.createChooser(i, "Bagikan via"));
-            Ui.nadaSelesai(this);
+            Ui.nadaSelesai(this, Ui.NADA_KIRIM);
         } catch (Exception e) {
             Ui.toast(this, "Gagal: " + e.getMessage());
         }
@@ -273,7 +292,7 @@ abstract class BerkasMenu extends BerkasMiniPemutar {
                             masukan.getText().toString());
                     if (f.renameTo(tujuan)) {
                         pindaiJalur(f.getAbsolutePath(), tujuan.getAbsolutePath());
-                        Ui.nadaSelesai(this);
+                        Ui.nadaSelesai(this, Ui.NADA_GANTI_NAMA);
                         muatFolder(folderKini);
                     } else Ui.toast(this, "Gagal rename");
                 })
@@ -291,7 +310,7 @@ abstract class BerkasMenu extends BerkasMiniPemutar {
                     if (!namaBaru.isEmpty() && f.renameTo(tujuan)) {
                         pindaiJalur(f.getAbsolutePath(), tujuan.getAbsolutePath());
                         Ui.toast(this, "Berhasil diganti");
-                        Ui.nadaSelesai(this);
+                        Ui.nadaSelesai(this, Ui.NADA_GANTI_NAMA);
                         segarkanKategori();
                     } else Ui.toast(this, "Gagal mengganti nama");
                 })
@@ -311,9 +330,12 @@ abstract class BerkasMenu extends BerkasMiniPemutar {
                 .setTitle("Hapus " + berkas.size() + " item?")
                 .setView(centang)
                 .setPositiveButton("Hapus", (d, w) -> {
+                    // Baris dicabut seketika; pindah/hapus disk di
+                    // latar antre sendiri, layar tidak menunggu.
+                    cabutBarisDariDaftar(berkas);
+                    tutupModeTandai();
                     if (centang.isChecked()) hapusKeSampah(berkas);
                     else hapusPermanenPenjelajah(berkas);
-                    tutupModeTandai();
                 })
                 .setNegativeButton("Batal", null)
                 .show();
@@ -321,42 +343,61 @@ abstract class BerkasMenu extends BerkasMiniPemutar {
 
     void hapusKeSampah(List<File> berkas) {
         notifBerkas("Menghapus", "Memindah ke Sampah...", 3000);
-        latar.execute(() -> {
+        latarHapus.execute(() -> {
             File folderSampah = new File(getFilesDir(), ".trash");
             folderSampah.mkdirs();
             Set<String> catatan = new HashSet<>(Ui.prefs(this)
                     .getStringSet("sampah_jalur", new HashSet<>()));
             Set<String> waktu = new HashSet<>(Ui.prefs(this)
                     .getStringSet("sampah_waktu", new HashSet<>()));
+            int gagal = 0;
             for (File f : berkas) {
                 long kini = System.currentTimeMillis();
                 File tujuan = new File(folderSampah, kini + "_" + f.getName());
                 pindahBerkas(f, tujuan);
+                if (f.exists() || !tujuan.exists()) { gagal++; continue; }
                 catatan.removeIf(s -> s.startsWith(tujuan.getName() + "\t"));
                 catatan.add(tujuan.getName() + "\t" + f.getAbsolutePath());
                 waktu.removeIf(s -> s.startsWith(tujuan.getName() + "\t"));
                 waktu.add(tujuan.getName() + "\t" + kini);
             }
+            final int gagalAkhir = gagal;
             Ui.prefs(this).edit()
                     .putStringSet("sampah_jalur", catatan)
                     .putStringSet("sampah_waktu", waktu)
                     .apply();
             runOnUiThread(() -> {
-                muatFolder(folderKini);
-                notifBerkas("Selesai", "Dipindah ke Sampah", 3000);
-                Ui.nadaSelesai(this);
+                // Sukses: baris sudah dicabut, tidak muat ulang
+                // folder. Gagal sebagian: muat ulang supaya jujur.
+                if (gagalAkhir > 0) {
+                    muatFolder(folderKini);
+                    Ui.toast(this, gagalAkhir
+                            + " berkas gagal dipindah ke Sampah");
+                } else {
+                    notifBerkas("Selesai", "Dipindah ke Sampah", 3000);
+                    Ui.nadaSelesai(this, Ui.NADA_HAPUS);
+                }
             });
         });
     }
 
     void hapusPermanenPenjelajah(List<File> berkas) {
         notifBerkas("Menghapus", "Menghapus permanen...", 3000);
-        latar.execute(() -> {
-            for (File f : berkas) hapusRekursif(f);
+        latarHapus.execute(() -> {
+            int gagal = 0;
+            for (File f : berkas) {
+                hapusRekursif(f);
+                if (f.exists()) gagal++;
+            }
+            final int gagalAkhir = gagal;
             runOnUiThread(() -> {
-                muatFolder(folderKini);
-                notifBerkas("Selesai", "Dihapus permanen", 3000);
-                Ui.nadaSelesai(this);
+                if (gagalAkhir > 0) {
+                    muatFolder(folderKini);
+                    Ui.toast(this, gagalAkhir + " berkas gagal dihapus");
+                } else {
+                    notifBerkas("Selesai", "Dihapus permanen", 3000);
+                    Ui.nadaSelesai(this, Ui.NADA_HAPUS);
+                }
             });
         });
     }
@@ -365,14 +406,28 @@ abstract class BerkasMenu extends BerkasMiniPemutar {
         new AlertDialog.Builder(this)
                 .setTitle("Hapus " + berkas.size() + " file?")
                 .setMessage("File akan dihapus permanen.")
-                .setPositiveButton("HAPUS", (d, w) -> latar.execute(() -> {
-                    for (File f : berkas) hapusRekursif(f);
-                    runOnUiThread(() -> {
-                        Ui.toast(this, berkas.size() + " file dihapus");
-                        Ui.nadaSelesai(this);
-                        segarkanKategori();
+                .setPositiveButton("HAPUS", (d, w) -> {
+                    cabutBarisDariDaftar(berkas);
+                    tutupModeTandai();
+                    latarHapus.execute(() -> {
+                        int gagal = 0;
+                        for (File f : berkas) {
+                            hapusRekursif(f);
+                            if (f.exists()) gagal++;
+                        }
+                        final int gagalAkhir = gagal;
+                        runOnUiThread(() -> {
+                            if (gagalAkhir > 0) {
+                                Ui.toast(this, gagalAkhir
+                                        + " file gagal dihapus");
+                                segarkanKategori();
+                            } else {
+                                Ui.toast(this, berkas.size() + " file dihapus");
+                                Ui.nadaSelesai(this, Ui.NADA_HAPUS);
+                            }
+                        });
                     });
-                }))
+                })
                 .setNegativeButton("Batal", null)
                 .show();
     }

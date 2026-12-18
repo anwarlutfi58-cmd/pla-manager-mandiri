@@ -118,7 +118,9 @@ abstract class PemisahSuaraLayar extends PemisahSuaraDasar {
                         + (on ? "tercentang" : "tidak tercentang"));
                 if (abaikanCentang) return;
                 pisahMenyala = on;
-                // Saklar utama tersimpan, tanpa gerbang Pengaturan.
+                // Saklar layanan saja: menyalakan/mematikan pemisahan.
+                // Tidak menghilangkan tombol Beranda — tombol hanya
+                // diatur saklar Pengaturan show_pemisah_on_home.
                 Ui.prefs(this).edit().putBoolean("pemisah_aktif", on).apply();
                 segarkanStatusKoneksi(false);
                 if (on) tanyaFokusGandaLaluNyalakan(); else matikan();

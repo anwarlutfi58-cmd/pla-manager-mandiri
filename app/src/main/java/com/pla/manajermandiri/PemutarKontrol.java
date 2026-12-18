@@ -33,6 +33,10 @@ import java.util.Locale;
  * Ubah bagian ini hanya di berkas ini; bagian lain tidak ikut berubah.
  * Kelas induk PemutarActivity, bukan layar/kelas tersendiri. */
 abstract class PemutarKontrol extends PemutarAntrean {
+    /** Cadangan saja: izin notifikasi/Bluetooth sudah terkumpul di
+     * halaman Izin Aplikasi di awal; bila sudah diberikan di sana,
+     * pemeriksaan di bawah tidak meminta apa pun lagi di sini.
+     * Permintaan ini hanya muncul bila izin dilewati di awal. */
     void mintaIzinSekali() {
         android.content.SharedPreferences p =
                 getSharedPreferences("PlaPrefs", MODE_PRIVATE);
@@ -118,6 +122,7 @@ abstract class PemutarKontrol extends PemutarAntrean {
             i.putExtra(Intent.EXTRA_STREAM, uri);
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivity(Intent.createChooser(i, "Bagikan Lagu via"));
+            Ui.nadaSelesai(this, Ui.NADA_KIRIM);
         } catch (Exception e) {
             Ui.toast(this, "Gagal: " + e.getMessage());
         }

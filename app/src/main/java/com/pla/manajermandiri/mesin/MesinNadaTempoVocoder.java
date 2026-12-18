@@ -11,6 +11,8 @@ abstract class MesinNadaTempoVocoder extends MesinNadaTempoFormant {
                               double faktorFormant) {
         int frames = in.length / 2;
         if (frames == 0) return new float[0];
+        R = MesinKolomSaklar.jepitAman(R, 0.05, 20.0, 1.0);
+        faktorFormant = MesinKolomSaklar.jepitAman(faktorFormant, 0.25, 4.0, 1.0);
         if (R == 1.0 && faktorFormant == 1.0) return in.clone();
         int n = fs > 60000 ? 8192 : (fs >= 32000 ? 4096 : 2048);
         int hop = n / 8;                 // tumpang tindih 87,5%

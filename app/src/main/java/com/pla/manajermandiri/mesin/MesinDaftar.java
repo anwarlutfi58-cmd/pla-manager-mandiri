@@ -266,6 +266,15 @@ public final class MesinDaftar {
         return false;
     }
 
+    /** Alih satu tanda: O(1), tanpa menyentuh daftar lain.
+     * Mengembalikan true bila kini ditandai. */
+    public static boolean alihTanda(Set<String> ditandai, String jalur) {
+        if (ditandai == null || jalur == null) return false;
+        if (ditandai.remove(jalur)) return false;
+        ditandai.add(jalur);
+        return true;
+    }
+
     /** Saklar Tandai Semua: semua terpilih -> kosong; selain itu semua. */
     public static Set<String> saklarTandaiSemua(List<String> semuaJalur,
                                                 Set<String> ditandaiKini) {

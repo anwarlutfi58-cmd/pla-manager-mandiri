@@ -26,6 +26,11 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
+    <!-- Akses khusus halaman Izin Aplikasi: tanpa deklarasi ini
+         halaman sistem Pasang APK / Pasang Nada Dering tidak bisa
+         memberikan aksesnya. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.WRITE_SETTINGS" />
     <!-- Shizuku: izin API yang dicari server Shizuku untuk
          mengirim binder ke provider .shizuku di bawah. -->
     <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />

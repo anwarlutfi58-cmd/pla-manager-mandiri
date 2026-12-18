@@ -128,18 +128,21 @@ abstract class UiTampilan {
             public void beforeTextChanged(CharSequence s, int st, int c, int af) {}
             public void onTextChanged(CharSequence s, int st, int b, int c) {}
             public void afterTextChanged(android.text.Editable s) {
-                try {
-                    double v = Double.parseDouble(s.toString().replace(',', '.'));
-                    if (berubah != null) berubah.accept(v);
-                } catch (Exception ignored) {}
+                // Kosong/tidak sah (minus saja, NaN, Infinity, angka
+                // raksasa) TIDAK diteruskan: nilai sah terakhir tetap
+                // berlaku, pratinjau tidak kosong/crash di tengah ketik.
+                Double v = com.pla.manajermandiri.mesin.MesinKolomSaklar
+                        .parseKolom(s.toString());
+                if (v != null && berubah != null) berubah.accept(v);
             }
         });
         isi.addView(e);
         return e;
     }
     public static double nilai(EditText e, double bawaan) {
-        try { return Double.parseDouble(e.getText().toString().replace(',', '.')); }
-        catch (Exception ex) { return bawaan; }
+        Double v = com.pla.manajermandiri.mesin.MesinKolomSaklar
+                .parseKolom(e.getText().toString());
+        return v != null ? v : bawaan;
     }
     public static void toast(Context c, String pesan) {
         Toast.makeText(c, pesan, Toast.LENGTH_SHORT).show();

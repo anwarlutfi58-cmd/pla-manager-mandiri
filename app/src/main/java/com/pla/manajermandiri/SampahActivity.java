@@ -157,19 +157,21 @@ public class SampahActivity extends Activity {
             Ui.teks(this, isi, nama);
             Ui.teks(this, isi, jalurAsal);
             Button pulih = Ui.tombol(this, isi, "Pulihkan", v -> pulihkan(f));
-            pulih.setContentDescription("Pulihkan");
+            // Label TalkBack menyebut berkasnya: tiap butir tombolnya
+            // sama, tanpa nama tidak bisa dibedakan.
+            pulih.setContentDescription("Pulihkan " + nama);
             Button hapus = Ui.tombol(this, isi, "Hapus", v -> {
                 new Thread(() -> {
                     hapusRekursif(f);
                     runOnUiThread(() -> {
                         hapusCatatan(f.getName());
                         Ui.toast(this, "Dihapus permanen");
-                        Ui.nadaSelesai(this);
+                        Ui.nadaSelesai(this, Ui.NADA_HAPUS);
                         tampil();
                     });
                 }).start();
             });
-            hapus.setContentDescription("Hapus");
+            hapus.setContentDescription("Hapus permanen " + nama);
         }
     }
 
@@ -186,7 +188,7 @@ public class SampahActivity extends Activity {
                 runOnUiThread(() -> {
                     hapusCatatan(f.getName());
                     Ui.toast(this, "Dipulihkan");
-                    Ui.nadaSelesai(this);
+                    Ui.nadaSelesai(this, Ui.NADA_SAMPAH);
                     tampil();
                 });
             } catch (Exception e) {

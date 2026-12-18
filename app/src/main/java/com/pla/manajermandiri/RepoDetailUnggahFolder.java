@@ -221,7 +221,7 @@ abstract class RepoDetailUnggahFolder extends RepoDetailEditorKode {
                 toastPanjang("Unggah folder: " + okAkhir + " berhasil, "
                         + gagal.size() + " gagal.");
                 if (!berhentiAkhir && gagal.isEmpty() && okAkhir > 0)
-                    Ui.nadaSelesai(this); // titik bunyi lama: unggah folder bersih
+                    Ui.nadaSelesai(this, Ui.NADA_REPO_UNGGAH); // titik bunyi lama: unggah folder bersih
             });
         }).start();
     }

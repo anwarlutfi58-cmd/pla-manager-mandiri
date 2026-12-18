@@ -24,12 +24,13 @@ import android.widget.Toast;
 /**
  * Equalizer 32 Band (Global) persis pla-Manager lama: judul, baris
  * status, saklar "Aktifkan Equalizer" + tombol "Segarkan" di atas,
- * "Bass Boost: N%" penggeser (maks 1000, persen = nilai/10),
- * "Crossover 4-Way" per way judul + penggeser "Frekuensi 1W
- * Subwoofer" persen (maks 100) dengan bacaan Hz + penggeser
- * "Volume 1W Subwoofer" persen (maks 200), pemisah "─── 32 Band
- * Frekuensi ───", 32 pita frekuensi penggeser dB (maks 30,
- * posisi = dB + 15). Semua penggeser persis pla-Manager lama. Keadaan tersimpan di prefs
+ * "Bass Boost: N%" kolom persen 0-100, "Crossover 4-Way" per way
+ * judul + kolom "Frekuensi 1W Subwoofer" persen 0-100 dengan
+ * bacaan persen+Hz + kolom "Volume 1W Subwoofer" persen 0-200,
+ * pemisah "─── 32 Band Frekuensi ───", 32 pita kolom nilai dB
+ * persis -15..+15. KOLOM, bukan penggeser (Bos 18 Des 2026:
+ * yang awalnya kolom jangan diganti penggeser); berlaku seketika
+ * saat diketik. Keadaan tersimpan di prefs
  * (saklar efek "eq_enabled" HANYA di sini; saklar Pengaturan
  * "show_equalizer_on_home" hanya tampil/sembunyi tombol Beranda);
  * Segarkan menolkan semua tanpa mengubah saklar. Tanpa centang

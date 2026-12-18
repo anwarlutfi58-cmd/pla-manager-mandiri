@@ -49,6 +49,15 @@ abstract class PengaturanIzin extends PengaturanTeks {
         TextView judul = halaman("Izin Aplikasi", "izin");
         judul.setContentDescription("Izin Aplikasi");
         fabKembali.setContentDescription("Kembali");
+        // Dibuka otomatis di awal: Selesai/Kembali menutup halaman
+        // kembali ke Beranda (persis lama), bukan ke menu Pengaturan.
+        // Dibuka dari Pengaturan: kembali ke menu Pengaturan.
+        final boolean dariAwal = getIntent() != null
+                && getIntent().getBooleanExtra("izin_awal", false);
+        if (dariAwal) fabKembali.setOnClickListener(v -> finish());
+        java.util.Set<String> daftar = new java.util.HashSet<>(
+                java.util.Arrays.asList(com.pla.manajermandiri.mesin
+                        .MesinKolomSaklar.daftarIzin(Build.VERSION.SDK_INT)));
         Ui.teks(this, isi, "Semua izin yang dibutuhkan PLA Manajer dikumpulkan di halaman ini, "
                 + "supaya tidak ada permintaan izin yang muncul tiba-tiba di tengah pemakaian. "
                 + "Berikan yang kamu mau sekarang, atau lewati dulu — izin yang dilewati tetap "
@@ -80,20 +89,20 @@ abstract class PengaturanIzin extends PengaturanTeks {
                                 Manifest.permission.WRITE_EXTERNAL_STORAGE};
                     requestPermissions(izin, 41);
                 });
-        if (Build.VERSION.SDK_INT >= 33)
+        if (daftar.contains("notifikasi"))
             butirIzin("Notifikasi",
                     "Menampilkan notifikasi pemutar musik, kolom kode penyambungan ADB, dan layanan yang sedang berjalan.",
                     () -> diberikan(Manifest.permission.POST_NOTIFICATIONS),
                     () -> requestPermissions(
                             new String[]{Manifest.permission.POST_NOTIFICATIONS}, 42));
-        if (Build.VERSION.SDK_INT >= 31)
+        if (daftar.contains("bluetooth"))
             butirIzin("Bluetooth",
                     "Menampilkan nama perangkat Bluetooth yang tersambung untuk keluaran suara pemutar dan Pemisah Suara.",
                     () -> diberikan(Manifest.permission.BLUETOOTH_CONNECT),
                     () -> requestPermissions(
                             new String[]{Manifest.permission.BLUETOOTH_CONNECT}, 43));
         judulBagian("Izin lewat halaman Pengaturan", null);
-        if (Build.VERSION.SDK_INT >= 30)
+        if (daftar.contains("semua_berkas"))
             butirIzin("Akses Semua Berkas",
                     "Membuka, memindah, menyalin, dan mengelola semua berkas di memori telepon dan kartu SD.",
                     () -> Environment.isExternalStorageManager(),
@@ -109,7 +118,7 @@ abstract class PengaturanIzin extends PengaturanTeks {
                             } catch (Exception ignored) {}
                         }
                     });
-        if (Build.VERSION.SDK_INT >= 26)
+        if (daftar.contains("pasang_apk"))
             butirIzin("Pasang Aplikasi dari Berkas APK",
                     "Memasang aplikasi saat kamu membuka berkas APK dari pengelola berkas.",
                     () -> getPackageManager().canRequestPackageInstalls(),
@@ -119,7 +128,7 @@ abstract class PengaturanIzin extends PengaturanTeks {
                                     Uri.parse("package:" + getPackageName())));
                         } catch (Exception ignored) {}
                     });
-        butirIzin("Pasang Nada Dering",
+        if (daftar.contains("nada-dering")) butirIzin("Pasang Nada Dering",
                 "Memasang hasil edit audio langsung sebagai nada dering utama HP.",
                 () -> Settings.System.canWrite(this),
                 () -> {
@@ -128,7 +137,8 @@ abstract class PengaturanIzin extends PengaturanTeks {
                                 Uri.parse("package:" + getPackageName())));
                     } catch (Exception ignored) {}
                 });
-        Button selesai = Ui.tombol(this, isi, "Selesai", v -> menuUtama());
+        Button selesai = Ui.tombol(this, isi, "Selesai",
+                v -> { if (dariAwal) finish(); else menuUtama(); });
         selesai.setMinHeight(dp(56));
         selesai.setContentDescription("Selesai. Tutup halaman izin aplikasi.");
     }

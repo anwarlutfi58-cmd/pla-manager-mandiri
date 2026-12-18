@@ -236,6 +236,93 @@ final class UjiMesinDaftar extends UjiMesin {
             double energi = Math.sqrt(re * re + im * im) / 4410;
             cek(energi > 500, "nada " + j[1] + " Hz berbunyi di " + (int) j[0] + " ms energi " + (int) energi);
         }
+
+        // --- Nada selesai berbeda per aktivitas ---
+        String[] wajib = {MesinSuara.SALIN, MesinSuara.PINDAH,
+            MesinSuara.GANTI_NAMA, MesinSuara.HAPUS, MesinSuara.KIRIM,
+            MesinSuara.BUAT, MesinSuara.EKSTRAK, MesinSuara.ZIP,
+            MesinSuara.EDITOR_AUDIO, MesinSuara.EDITOR_FOTO,
+            MesinSuara.EDITOR_VIDEO, MesinSuara.PDF,
+            MesinSuara.SEGARKAN, MesinSuara.PEMISAH,
+            MesinSuara.APLIKASI, MesinSuara.SAMPAH,
+            MesinSuara.REPO_UNDUH, MesinSuara.REPO_UNGGAH};
+        java.util.List<String> daftarJenis =
+                java.util.Arrays.asList(MesinSuara.DAFTAR_JENIS);
+        cek(daftarJenis.contains(MesinSuara.UMUM)
+                && daftarJenis.containsAll(java.util.Arrays.asList(wajib))
+                && new java.util.HashSet<>(daftarJenis).size()
+                        == daftarJenis.size(),
+                "daftar jenis nada lengkap tanpa dobel " + daftarJenis);
+        // Umum tetap arpeggio lama, sampel demi sampel; jenis asing
+        // dan null jatuh ke umum.
+        cek(java.util.Arrays.equals(nada, MesinSuara.pcmNada(MesinSuara.UMUM))
+                && java.util.Arrays.equals(nada, MesinSuara.pcmNada("asing"))
+                && java.util.Arrays.equals(nada, MesinSuara.pcmNada(null)),
+                "nada umum persis lama, jenis asing jatuh ke umum");
+        double[][] sidik = new double[MesinSuara.DAFTAR_JENIS.length][];
+        for (int k = 0; k < MesinSuara.DAFTAR_JENIS.length; k++) {
+            String jenis = MesinSuara.DAFTAR_JENIS[k];
+            short[] pcm = MesinSuara.pcmNada(jenis);
+            double detik = pcm.length / 44100.0;
+            double pk = 0, kuadrat = 0;
+            for (short v : pcm) {
+                pk = Math.max(pk, Math.abs(v / 32768.0));
+                kuadrat += (v / 32768.0) * (v / 32768.0);
+            }
+            double rms = Math.sqrt(kuadrat / Math.max(1, pcm.length));
+            cek(pcm.length > 0 && detik >= 0.4 && detik <= 1.1
+                    && pk > 0.6 && pk < 0.8 && rms > 0.03,
+                    "nada " + jenis + " durasi/puncak wajar: "
+                    + detik + " dtk, puncak " + pk + ", rms " + rms);
+            sidik[k] = sidikNada(pcm);
+        }
+        // Tiap jenis harus berbeda nyata dari semua jenis lain:
+        // kemiripan sidik (energi per jendela waktu x pita frekuensi)
+        // pasangan paling mirip pun harus rendah.
+        double miripMaks = 0;
+        String pasanganMaks = "";
+        for (int a = 0; a < sidik.length; a++)
+            for (int b = a + 1; b < sidik.length; b++) {
+                double cos = 0;
+                for (int i = 0; i < sidik[a].length; i++)
+                    cos += sidik[a][i] * sidik[b][i];
+                if (cos > miripMaks) {
+                    miripMaks = cos;
+                    pasanganMaks = MesinSuara.DAFTAR_JENIS[a] + "~"
+                            + MesinSuara.DAFTAR_JENIS[b];
+                }
+            }
+        cek(miripMaks < 0.85,
+                "semua nada jenis berbeda nyata, paling mirip "
+                + pasanganMaks + " kemiripan " + miripMaks);
+    }
+
+    /** Sidik bunyi: energi Goertzel 11 jendela 100 ms x 24 pita
+     * frekuensi log 200-2000 Hz, dinormalkan jadi vektor satuan.
+     * Dua melodi yang arah/ritme/tingginya beda menghasilkan sidik
+     * yang jauh; yang sama menghasilkan kemiripan 1. */
+    private static double[] sidikNada(short[] pcm) {
+        int jendela = 4410; // 100 ms
+        double[] sidik = new double[11 * 24];
+        for (int w = 0; w < 11; w++)
+            for (int pita = 0; pita < 24; pita++) {
+                double freq = 200 * Math.pow(10, pita / 23.0);
+                double re = 0, im = 0;
+                for (int i = 0; i < jendela; i++) {
+                    int idx = w * jendela + i;
+                    if (idx >= pcm.length) break;
+                    double ph = 2 * Math.PI * freq * i / 44100.0;
+                    re += pcm[idx] * Math.cos(ph);
+                    im -= pcm[idx] * Math.sin(ph);
+                }
+                sidik[w * 24 + pita] = Math.sqrt(re * re + im * im) / jendela;
+            }
+        double norm = 0;
+        for (double v : sidik) norm += v * v;
+        norm = Math.sqrt(norm);
+        if (norm > 0)
+            for (int i = 0; i < sidik.length; i++) sidik[i] /= norm;
+        return sidik;
     }
 
     /** Berkas contoh berukuran dan bertanggal pasti untuk uji urutan. */

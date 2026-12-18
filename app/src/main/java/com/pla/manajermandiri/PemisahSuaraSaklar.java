@@ -123,7 +123,7 @@ abstract class PemisahSuaraSaklar extends PemisahSuaraPemilih {
                             + "hidup, pid " + pidAkhir + ", "
                             + statusAkhir.ruteTerpasang.size()
                             + " rute terpasang.");
-                    Ui.nadaSelesai(this);
+                    Ui.nadaSelesai(this, Ui.NADA_PEMISAH);
                 } else {
                     umumkan("Jalur Shizuku belum berhasil, mencoba ADB "
                             + "bawaan.");
@@ -153,7 +153,7 @@ abstract class PemisahSuaraSaklar extends PemisahSuaraPemilih {
                     (berhasil, kabar) -> runOnUiThread(() -> {
                         if (berhasil) {
                             umumkan("Pemisah suara menyala. " + kabar);
-                            Ui.nadaSelesai(this);
+                            Ui.nadaSelesai(this, Ui.NADA_PEMISAH);
                         }
                         else gagalNyalakan(kabar);
                     }));

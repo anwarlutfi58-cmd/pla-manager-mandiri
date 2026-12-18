@@ -19,7 +19,7 @@ import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.widget.SeekBar;
+import android.widget.EditText;
 import android.widget.Switch;
 import android.widget.TextView;
 
@@ -53,30 +53,27 @@ abstract class PemutarPitaEq extends PemutarDialogEfek {
             label.setText(teksFrek + " : " + Math.round(level / 100.0) + " dB");
             label.setPadding(0, 16, 0, 0);
             wadah.addView(label);
-            SeekBar geser = new SeekBar(this);
-            geser.setMax(rentang[1] - rentang[0]);
-            geser.setProgress(level - rentang[0]);
-            geser.setEnabled(eqPemutarAktif());
-            geser.setContentDescription("Pita Equalizer Pemutar " + teksFrek
-                    + ", " + Math.round(level / 100.0) + " desibel");
             final int frekTetap = frek;
-            geser.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-                public void onProgressChanged(SeekBar sb, int p, boolean dariPengguna) {
-                    if (!dariPengguna) return;
-                    short lv = (short) (p + rentang[0]);
-                    try { if (eqPemutar != null) eqPemutar.setBandLevel(pita, lv); }
-                    catch (Throwable ignored) {}
-                    if (frekTetap > 0)
-                        Ui.prefs(PemutarPitaEq.this).edit()
-                                .putInt("player_eq_freq_" + frekTetap, lv).apply();
-                    label.setText(teksFrek + " : " + Math.round(lv / 100.0) + " dB");
-                    sb.setContentDescription("Pita Equalizer Pemutar " + teksFrek
-                            + ", " + Math.round(lv / 100.0) + " desibel");
-                }
-                public void onStartTrackingTouch(SeekBar sb) {}
-                public void onStopTrackingTouch(SeekBar sb) {}
-            });
-            wadah.addView(geser);
+            int dbAwal = (int) Math.round(level / 100.0);
+            int dbBawah = (int) Math.ceil(rentang[0] / 100.0);
+            int dbAtas = (int) Math.floor(rentang[1] / 100.0);
+            EditText kolom = kolomDialog(wadah, dbBawah, dbAtas, dbAwal,
+                    "Kolom Pita Equalizer Pemutar " + teksFrek
+                            + ", " + dbAwal + " desibel",
+                    db -> {
+                        short lv = (short) Math.max(rentang[0],
+                                Math.min(rentang[1], db * 100));
+                        try {
+                            if (eqPemutar != null)
+                                eqPemutar.setBandLevel(pita, lv);
+                        } catch (Throwable ignored) {}
+                        if (frekTetap > 0)
+                            Ui.prefs(PemutarPitaEq.this).edit()
+                                    .putInt("player_eq_freq_" + frekTetap, lv)
+                                    .apply();
+                        label.setText(teksFrek + " : " + db + " dB");
+                    });
+            kolom.setEnabled(eqPemutarAktif());
         }
     }
 }

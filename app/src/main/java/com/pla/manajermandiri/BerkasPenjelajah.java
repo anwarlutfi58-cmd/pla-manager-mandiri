@@ -145,7 +145,7 @@ abstract class BerkasPenjelajah extends BerkasKepalaDaftar {
                         Ui.toast(this, ditambah > 0
                                 ? "Disegarkan — " + ditambah + " berkas baru ditemukan"
                                 : "Disegarkan");
-                        Ui.nadaSelesai(this);
+                        Ui.nadaSelesai(this, Ui.NADA_SEGARKAN);
                     });
                 } finally {
                     runOnUiThread(() -> btnSegarkan.setEnabled(true));
@@ -167,7 +167,7 @@ abstract class BerkasPenjelajah extends BerkasKepalaDaftar {
                         Ui.toast(this, ditambah > 0
                                 ? "Disegarkan — " + ditambah + " berkas baru ditemukan"
                                 : "Disegarkan");
-                        Ui.nadaSelesai(this);
+                        Ui.nadaSelesai(this, Ui.NADA_SEGARKAN);
                     });
                 } finally {
                     runOnUiThread(() -> btnSegarkan.setEnabled(true));
@@ -189,7 +189,7 @@ abstract class BerkasPenjelajah extends BerkasKepalaDaftar {
                         runOnUiThread(() -> {
                             muatFolder(folderKini);
                             Ui.toast(this, "Dibuat: " + path);
-                            Ui.nadaSelesai(this);
+                            Ui.nadaSelesai(this, Ui.NADA_BUAT);
                         });
                     });
                 })

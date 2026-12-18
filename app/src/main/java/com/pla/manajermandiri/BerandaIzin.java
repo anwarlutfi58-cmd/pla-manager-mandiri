@@ -127,21 +127,64 @@ abstract class BerandaIzin extends BerandaKartuFitur {
         }
     }
 
-    /** Halaman Izin Aplikasi sekali pada pemasangan baru. */
+    /** Semua izin runtime terkumpul sudah diberikan? (berkas media,
+     * notifikasi Android 13+, Bluetooth Android 12+). */
+    boolean semuaIzinRuntimeDiberikan() {
+        boolean media;
+        if (Build.VERSION.SDK_INT >= 33)
+            media = checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES)
+                            == PackageManager.PERMISSION_GRANTED
+                    && checkSelfPermission(Manifest.permission.READ_MEDIA_AUDIO)
+                            == PackageManager.PERMISSION_GRANTED
+                    && checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO)
+                            == PackageManager.PERMISSION_GRANTED;
+        else if (Build.VERSION.SDK_INT >= 30)
+            media = checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE)
+                    == PackageManager.PERMISSION_GRANTED;
+        else
+            media = checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE)
+                            == PackageManager.PERMISSION_GRANTED
+                    && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                            == PackageManager.PERMISSION_GRANTED;
+        boolean notifikasi = Build.VERSION.SDK_INT < 33
+                || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                        == PackageManager.PERMISSION_GRANTED;
+        boolean bluetooth = Build.VERSION.SDK_INT < 31
+                || checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)
+                        == PackageManager.PERMISSION_GRANTED;
+        return media && notifikasi && bluetooth;
+    }
+
+    /** Halaman Izin Aplikasi terkumpul di awal, sekali: instal baru
+     * (waktu instal = waktu update, persis lama) selalu sekali;
+     * pemasangan lama yang naik versi dan izin runtime-nya belum
+     * terkumpul juga sekali di Beranda ini — penanda lama
+     * "izin_awal_selesai" terhabiskan diam-diam saat update sehingga
+     * halaman tidak pernah tampil dan izin (Bluetooth/notifikasi)
+     * baru muncul telat saat membuka pemutar. Penanda v2 menjaga
+     * halaman tidak tampil dua kali; bisa dilewati (Selesai/Kembali)
+     * dan dibuka lagi dari Pengaturan, menu Izin Aplikasi. Izin yang
+     * dilewati tetap diminta fiturnya saat dipakai (cadangan). */
     boolean mungkinTampilIzinPemasanganBaru() {
         SharedPreferences p = Ui.prefs(this);
-        if (p.getBoolean("izin_awal_selesai", false)) return false;
-        p.edit().putBoolean("izin_awal_selesai", true).apply();
+        boolean selesai = p.getBoolean("izin_awal_selesai_v2", false);
+        if (selesai) return false;
         boolean pemasanganBaru;
         try {
             android.content.pm.PackageInfo info =
                     getPackageManager().getPackageInfo(getPackageName(), 0);
-            pemasanganBaru = info.firstInstallTime == info.lastUpdateTime;
+            pemasanganBaru = com.pla.manajermandiri.mesin.MesinKolomSaklar
+                    .instalBaru(info.firstInstallTime, info.lastUpdateTime);
         } catch (Exception e) { pemasanganBaru = false; }
-        if (!pemasanganBaru) return false;
+        boolean tampil = com.pla.manajermandiri.mesin.MesinKolomSaklar
+                .tampilIzinAwal(selesai, pemasanganBaru,
+                        semuaIzinRuntimeDiberikan());
+        p.edit().putBoolean("izin_awal_selesai_v2", true).apply();
+        if (!tampil) return false;
         p.edit().putBoolean("izin_penyimpanan_diminta", true).apply();
         Intent i = new Intent(this, PengaturanActivity.class);
         i.putExtra("seksi", "izin");
+        i.putExtra("izin_awal", true);
         startActivity(i);
         return true;
     }

@@ -27,7 +27,7 @@ import java.util.Locale;
 abstract class EditorAudioDasarKeadaan extends Activity {
     // ---------- jembatan antar-bagian (isi di berkas bagiannya) ----------
     abstract void gambarTab(LinearLayout isi, int tab);
-    abstract EditorAudioProses.Hasil prosesPratinjau();
+    abstract void perbaruiParameterAliran();
     abstract float[] campur(float[] kering, float[] basah, double kuat);
     abstract float[] midSide(float[] in, double mid, double side);
     abstract float[] peakNormalize(float[] in, double targetDb);
@@ -43,7 +43,6 @@ abstract class EditorAudioDasarKeadaan extends Activity {
     abstract float[] autoTune(float[] in, int fs, double persen);
     abstract void pilihBerkas(int req);
     abstract void putarAtauJeda();
-    abstract void terapkanHasilBaru(EditorAudioProses.Hasil h);
     abstract void hentikanPutar();
     abstract void dialogEkspor();
     abstract int fsMp3(int laju);
@@ -69,9 +68,19 @@ abstract class EditorAudioDasarKeadaan extends Activity {
     boolean memuat = false;
 
     // ---------- state alat (bertahan saat pindah tab) ----------
-    final HashMap<String, Boolean> stateCentang = new HashMap<>();
+    // Dibaca utas proses pratinjau/ekspor, ditulis utas layar saat
+    // Bos mengetik kolom: harus aman antar-utas (HashMap biasa bisa
+    // rusak/berputar tak berujung bila diubah di tengah dibaca).
+    final java.util.concurrent.ConcurrentHashMap<String, Boolean>
+            stateCentang = new java.util.concurrent.ConcurrentHashMap<>();
 
-    final HashMap<String, Double> stateNilai = new HashMap<>();
+    final java.util.concurrent.ConcurrentHashMap<String, Double>
+            stateNilai = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** Satu proses berat luring dalam satu waktu (ekspor/nada
+     * dering). Pratinjau tidak lagi memakai ini: pratinjau aliran
+     * real time blok demi blok (MesinAliran). */
+    final Object kunciProses = new Object();
 
     int tabTerbuka = -1;
 
@@ -122,21 +131,12 @@ abstract class EditorAudioDasarKeadaan extends Activity {
 
     volatile boolean jeda = false;
 
-    volatile boolean kotor = true;
-
-    volatile float[] hasilPutar;
-
-    volatile int fsPutar = 44100;
-
-    volatile int posisiFrame = 0;
+    /** Aliran pratinjau real time yang sedang berbunyi. */
+    volatile com.pla.manajermandiri.mesin.MesinAliran aliran;
 
     volatile AudioTrack trek;
 
     volatile int generasi = 0;
-
-    final Object kunciPutar = new Object();
-
-    final Handler handler = new Handler(Looper.getMainLooper());
 
     Button tombolPutar;
 
@@ -211,22 +211,10 @@ abstract class EditorAudioDasarKeadaan extends Activity {
     /** Alat menyala hanya bila centang tab DAN centang alat menyala. */
     boolean aktif(String tab, String alat) { return c(tab) && c(alat); }
 
+    /** Kolom/centang berubah: parameter aliran pratinjau
+     * diperbarui seketika, berlaku blok berikutnya saat berbunyi
+     * (real time, tanpa render ulang dan tanpa jeda). */
     void tandaiKotor() {
-        kotor = true;
-        if (memutar && !jeda) {
-            handler.removeCallbacks(prosesUlangTertunda);
-            handler.postDelayed(prosesUlangTertunda, 700);
-        }
+        perbaruiParameterAliran();
     }
-
-    final Runnable prosesUlangTertunda = () -> {
-        if (!memutar || jeda || pcm == null) return;
-        new Thread(() -> {
-            try {
-                EditorAudioProses.Hasil h = prosesPratinjau();
-                terapkanHasilBaru(h);
-                kotor = false;
-            } catch (Exception ignored) {}
-        }).start();
-    };
 }

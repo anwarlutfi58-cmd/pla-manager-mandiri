@@ -71,7 +71,7 @@ abstract class BerandaSegarkan extends BerandaKategori {
                     Ui.toast(this, ditambah > 0
                             ? "Disegarkan — " + ditambah + " berkas baru ditemukan"
                             : "Disegarkan");
-                    Ui.nadaSelesai(this);
+                    Ui.nadaSelesai(this, Ui.NADA_SEGARKAN);
                 });
             } catch (Exception ignored) {
             } finally {

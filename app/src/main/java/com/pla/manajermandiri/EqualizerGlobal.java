@@ -33,7 +33,7 @@ abstract class EqualizerGlobal extends EqualizerDasar {
     /**
      * Terapkan setelan equalizer global dari prefs saat itu juga,
      * tanpa membuka layar Equalizer. Dipakai dialog Efek Suara
-     * Pemutar: penggeser globalnya menulis prefs lalu memanggil ini
+     * Pemutar: kolom globalnya menulis prefs lalu memanggil ini
      * supaya bunyi langsung berubah. Mengembalikan true bila efek
      * menempel di sesi global.
      */

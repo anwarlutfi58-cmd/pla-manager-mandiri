@@ -35,7 +35,7 @@ abstract class RepoDetailUtama extends RepoDetailDasar {
         menu("20. Salin tautan repositori", v -> salinTautan());
         menu("21. Bagikan tautan repositori", v -> bagikanTautan());
         menu("22. Situs web (GitHub Pages)", v -> tampilPages());
-        menu("23. Tautan repositori (lihat & salin)", v -> dialogTautan());
+        menu("23. Tautan repositori (lihat)", v -> dialogTautan());
         menu("24. Hapus repositori", v -> dialogHapusRepo());
         menu("25. Duplikat repositori (fork)", v -> dialogFork());
         menu("26. Pratinjau ikon & nama aplikasi", v -> tampilPratinjau());

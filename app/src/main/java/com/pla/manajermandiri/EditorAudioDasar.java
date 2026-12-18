@@ -30,9 +30,10 @@ import java.util.Locale;
 abstract class EditorAudioDasar extends EditorAudioDasarKeadaan {
     // ================= tampilan =================
     void gambar() {
-        // Susunan persis lama: kepala nama berkas + tombol Putar,
-        // kotak contoh 60 detik, deretan alat + tab (gulir), lalu
-        // footer Proses & Simpan Audio menempel di bawah.
+        // Susunan: kepala nama berkas + tombol Putar, deretan
+        // alat + tab (gulir), lalu footer Proses & Simpan Audio
+        // menempel di bawah. Putar real time seluruh berkas,
+        // tanpa centang contoh 60 detik.
         LinearLayout akar = new LinearLayout(this);
         akar.setOrientation(LinearLayout.VERTICAL);
         LinearLayout kepala = new LinearLayout(this);
@@ -61,12 +62,6 @@ abstract class EditorAudioDasar extends EditorAudioDasarKeadaan {
         isi.setOrientation(LinearLayout.VERTICAL);
         int padIsi = Ui.dp(this, 16);
         isi.setPadding(padIsi, Ui.dp(this, 8), padIsi, padIsi);
-        CheckBox cb60 = centang(isi, "contoh60",
-                "Putar contoh 60 detik pertama saja (lebih cepat). "
-                        + "Tidak dicentang: putar seluruh berkas.");
-        cb60.setContentDescription("Bila dicentang, tombol Putar hanya memutar "
-                + "60 detik pertama agar cepat. Bila tidak dicentang, tombol "
-                + "Putar memutar seluruh berkas. Bawaan tidak dicentang.");
         teksInfo = Ui.teks(this, isi, infoBerkas());
         if (pcm == null && !memuat) {
             Ui.tombol(this, isi, "Pilih berkas audio", v -> pilihBerkas(REQ_UTAMA));
@@ -154,11 +149,8 @@ abstract class EditorAudioDasar extends EditorAudioDasarKeadaan {
     CheckBox centang(LinearLayout isi, String kunci, String label) {
         CheckBox cb = Ui.centang(this, isi, label);
         cb.setOnCheckedChangeListener((v, on) -> {
-            if (!kunci.equals("contoh60"))
-                v.setContentDescription(label + (on ? ", tercentang" : ", tidak tercentang"));
+            v.setContentDescription(label + (on ? ", tercentang" : ", tidak tercentang"));
             stateCentang.put(kunci, on);
-            if (kunci.equals("contoh60"))
-                Ui.prefs(this).edit().putBoolean("preview_limit_60", on).apply();
             tandaiKotor();
         });
         cb.setChecked(c(kunci));

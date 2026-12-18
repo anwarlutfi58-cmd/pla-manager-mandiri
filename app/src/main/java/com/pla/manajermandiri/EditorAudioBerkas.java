@@ -121,8 +121,7 @@ abstract class EditorAudioBerkas extends EditorAudioEfekSendiri {
         int titik = judul.lastIndexOf('.');
         if (titik > 0) judul = judul.substring(0, titik);
         memuat = false;
-        kotor = true;
-        posisiFrame = 0;
+        aliran = null;
         hasilLoudness = "Belum diukur";
         kunciBerkas = nama;
         muatPenanda();

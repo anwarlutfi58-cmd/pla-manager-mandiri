@@ -72,7 +72,7 @@ abstract class EditorAudioNadaDering extends EditorAudioPenanda {
                     RingtoneManager.TYPE_RINGTONE, uri);
             Ui.toast(this, "Nada dering dibuat dan DIPASANG sebagai nada "
                     + "dering utama.");
-            Ui.nadaSelesai(this);
+            Ui.nadaSelesai(this, Ui.NADA_EDITOR_AUDIO);
         } catch (Exception e) {
             Ui.toast(this, "Berkas tersimpan di Ringtones/" + berkas.getName()
                     + ", tapi memasang nada dering gagal: " + e.getMessage());

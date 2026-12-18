@@ -99,7 +99,7 @@ abstract class AplikasiDasar extends Activity {
             if (!i.getBooleanExtra(Intent.EXTRA_REPLACING, false)
                     && paket != null && paket.equals(paketMenungguHapus)) {
                 paketMenungguHapus = null;
-                Ui.nadaSelesai(AplikasiDasar.this);
+                Ui.nadaSelesai(AplikasiDasar.this, Ui.NADA_APLIKASI);
                 muat(false);
             }
         }

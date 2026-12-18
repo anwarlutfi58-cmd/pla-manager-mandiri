@@ -76,13 +76,15 @@ abstract class EditorFotoDasar extends Activity {
 
     static final String[] FORMAT = {"JPG", "PNG", "WEBP"};
 
+    // Tanpa "Lime": nilainya persis sama dengan "Hijau" (0xFF00FF00),
+    // jadi satu warna tidak muncul dua kali dengan nama berbeda.
     static final String[] NAMA_WARNA = {"Merah", "Biru", "Hijau", "Kuning", "Hitam",
             "Putih", "Ungu", "Oranye", "Pink", "Coklat", "Abu-abu", "Cyan", "Magenta",
-            "Lime", "Navy", "Teal", "Gold", "Silver", "Maroon", "Olive"};
+            "Navy", "Teal", "Gold", "Silver", "Maroon", "Olive"};
 
     static final int[] NILAI_WARNA = {0xFFFF0000, 0xFF0000FF, 0xFF00FF00, 0xFFFFFF00,
             0xFF000000, 0xFFFFFFFF, 0xFF800080, 0xFFFFA500, 0xFFFFC0CB, 0xFF8B4513,
-            0xFF808080, 0xFF00FFFF, 0xFFFF00FF, 0xFF00FF00, 0xFF000080, 0xFF008080,
+            0xFF808080, 0xFF00FFFF, 0xFFFF00FF, 0xFF000080, 0xFF008080,
             0xFFFFD700, 0xFFC0C0C0, 0xFF800000, 0xFF808000};
 
     static final String[] FILTER = {"Normal", "Hitam Putih", "Sepia", "Invert", "Vintage",

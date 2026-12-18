@@ -1,36 +1,235 @@
 package com.pla.manajermandiri.mesin;
 
 /**
- * Suara selesai operasi, SAMA PERSIS pla-Manager lama
+ * Suara selesai operasi, berbeda-beda per aktivitas supaya telinga
+ * langsung tahu pekerjaan apa yang baru selesai tanpa melihat layar.
+ * Tiap jenis melodinya sendiri: arah nada, ritme, jumlah nada dan
+ * tinggi-rendahnya berbeda nyata, tetapi bunyinya tetap satu keluarga
+ * dengan nada lama — harmonik oktaf + nada ketiga, serangan 10 ms,
+ * peluruhan eksponensial, ujung 60 ms diheningkan, puncak dinormalkan
+ * 0,72, 44100 Hz mono 16-bit. Disintesis sendiri, tanpa berkas suara.
+ *
+ * Jenis UMUM adalah nada lama persis pla-Manager lama
  * (CompletionSound): arpeggio C mayor naik empat nada C5 523,25 Hz,
  * E5 659,25 Hz, G5 783,99 Hz, C6 1046,50 Hz berjarak 130 ms, akord
- * penutup lembut C4+G4+E5 mulai bersama nada terakhir, harmonik
- * oktaf + nada ketiga, serangan 10 ms, peluruhan eksponensial,
- * ujung 60 ms diheningkan, puncak dinormalkan 0,72, total 1,05 detik
- * 44100 Hz mono 16-bit. Disintesis sendiri, tanpa berkas suara.
+ * penutup lembut C4+G4+E5 mulai bersama nada terakhir, total
+ * 1,05 detik. Jenis yang tidak dikenal jatuh ke UMUM.
  */
 public final class MesinSuara {
     private MesinSuara() {}
     public static final int SAMPLE_RATE = 44100;
+    /** Total nada UMUM (lama), milidetik. */
     public static final int TOTAL_MS = 1050;
 
-    // mulaiMs, frekuensi, gain, tauMs, lembut(1/0) — persis lama.
-    private static final double[][] EVENTS = {
-        {0,   523.25,  0.50, 200, 0},
-        {130, 659.25,  0.50, 200, 0},
-        {260, 783.99,  0.50, 220, 0},
-        {390, 1046.50, 0.55, 300, 0},
-        {390, 261.63,  0.16, 320, 1},
-        {390, 392.00,  0.13, 320, 1},
-        {390, 659.25,  0.11, 320, 1},
+    // Nama jenis nada selesai per aktivitas.
+    public static final String UMUM = "umum";
+    public static final String SALIN = "salin";
+    public static final String PINDAH = "pindah";
+    public static final String GANTI_NAMA = "ganti_nama";
+    public static final String HAPUS = "hapus";
+    public static final String KIRIM = "kirim";
+    public static final String BUAT = "buat";
+    public static final String EKSTRAK = "ekstrak";
+    public static final String ZIP = "zip";
+    public static final String EDITOR_AUDIO = "editor_audio";
+    public static final String EDITOR_FOTO = "editor_foto";
+    public static final String EDITOR_VIDEO = "editor_video";
+    public static final String PDF = "pdf";
+    public static final String SEGARKAN = "segarkan";
+    public static final String PEMISAH = "pemisah";
+    public static final String APLIKASI = "aplikasi";
+    public static final String SAMPAH = "sampah";
+    public static final String REPO_UNDUH = "repo_unduh";
+    public static final String REPO_UNGGAH = "repo_unggah";
+
+    /** Semua jenis nada yang dikenal, UMUM pertama. */
+    public static final String[] DAFTAR_JENIS = {
+        UMUM, SALIN, PINDAH, GANTI_NAMA, HAPUS, KIRIM, BUAT, EKSTRAK,
+        ZIP, EDITOR_AUDIO, EDITOR_FOTO, EDITOR_VIDEO, PDF, SEGARKAN,
+        PEMISAH, APLIKASI, SAMPAH, REPO_UNDUH, REPO_UNGGAH,
     };
 
-    /** PCM 16-bit mono nada selesai, persis sintesis lama. */
+    // Total tiap jenis (ms), sejajar DAFTAR_JENIS.
+    private static final int[] TOTAL_JENIS = {
+        1050, 680, 900, 720, 920, 620, 560, 960,
+        660, 960, 620, 1080, 1060, 820, 950, 920, 960, 920, 960,
+    };
+
+    // Peristiwa nada tiap jenis, sejajar DAFTAR_JENIS.
+    // mulaiMs, frekuensi, gain, tauMs, lembut(1/0).
+    private static final double[][][] EVENTS_JENIS = {
+        // UMUM — arpeggio C mayor lama, persis tidak diubah.
+        {
+            {0,   523.25,  0.50, 200, 0},
+            {130, 659.25,  0.50, 200, 0},
+            {260, 783.99,  0.50, 220, 0},
+            {390, 1046.50, 0.55, 300, 0},
+            {390, 261.63,  0.16, 320, 1},
+            {390, 392.00,  0.13, 320, 1},
+            {390, 659.25,  0.11, 320, 1},
+        },
+        // SALIN — nada sama diulang dua kali (berkas jadi dua),
+        // lalu naik: mi-mi-la.
+        {
+            {0,   659.25, 0.50, 180, 0},
+            {140, 659.25, 0.50, 180, 0},
+            {280, 880.00, 0.55, 260, 0},
+        },
+        // PINDAH — tiga lompatan besar naik, lambat: la-mi-la tinggi.
+        {
+            {0,   440.00, 0.50, 220, 0},
+            {200, 659.25, 0.50, 220, 0},
+            {400, 880.00, 0.55, 300, 0},
+        },
+        // GANTI NAMA — naik-turun kembali ke nada awal: fa-re-fa.
+        {
+            {0,   698.46, 0.50, 190, 0},
+            {150, 587.33, 0.50, 190, 0},
+            {300, 698.46, 0.55, 270, 0},
+        },
+        // HAPUS — turun pelan ke rendah, lembut: la-fa-re.
+        {
+            {0,   440.00, 0.45, 240, 1},
+            {190, 349.23, 0.45, 240, 1},
+            {380, 293.66, 0.50, 330, 1},
+        },
+        // KIRIM/BAGIKAN — meluncur naik cepat ke tinggi: sol-la-re.
+        {
+            {0,   783.99,  0.50, 170, 0},
+            {110, 880.00,  0.50, 170, 0},
+            {220, 1174.66, 0.55, 250, 0},
+        },
+        // BUAT folder/berkas — dua nada pendek ceria naik: do-sol.
+        {
+            {0,   523.25, 0.50, 190, 0},
+            {170, 783.99, 0.55, 280, 0},
+        },
+        // EKSTRAK arsip — membuka zigzag melebar: do-sol rendah-
+        // mi-la, isi arsip keluar menyebar.
+        {
+            {0,   523.25, 0.50, 200, 0},
+            {140, 392.00, 0.50, 200, 0},
+            {280, 659.25, 0.50, 220, 0},
+            {420, 880.00, 0.55, 300, 0},
+        },
+        // BUAT ZIP — memampat: empat nada turun rapat cepat:
+        // do tinggi-la-fa-re.
+        {
+            {0,   1046.50, 0.50, 150, 0},
+            {90,  880.00,  0.50, 150, 0},
+            {180, 698.46,  0.50, 170, 0},
+            {270, 587.33,  0.55, 250, 0},
+        },
+        // EDITOR AUDIO — tangga nada lima naik mulus:
+        // do-re-mi-sol-la.
+        {
+            {0,   523.25, 0.48, 190, 0},
+            {120, 587.33, 0.48, 190, 0},
+            {240, 659.25, 0.48, 190, 0},
+            {360, 783.99, 0.48, 210, 0},
+            {480, 880.00, 0.55, 290, 0},
+        },
+        // EDITOR FOTO — kilat kamera: dua nada sangat tinggi
+        // pendek, lalu turun: si-si-sol.
+        {
+            {0,   987.77, 0.45, 140, 1},
+            {120, 987.77, 0.45, 140, 1},
+            {260, 783.99, 0.55, 270, 0},
+        },
+        // EDITOR VIDEO — bolak-balik rendah-tinggi seperti adegan
+        // berganti, ditutup paling tinggi: do-sol-do-sol-do.
+        {
+            {0,   523.25,  0.50, 190, 0},
+            {150, 783.99,  0.50, 190, 0},
+            {300, 523.25,  0.50, 190, 0},
+            {450, 783.99,  0.50, 210, 0},
+            {600, 1046.50, 0.55, 300, 0},
+        },
+        // PDF — arpeggio F mayor lambat dan resmi dari rendah:
+        // fa-la-do-fa.
+        {
+            {0,   349.23, 0.50, 240, 1},
+            {200, 440.00, 0.50, 240, 1},
+            {400, 523.25, 0.50, 250, 0},
+            {600, 698.46, 0.55, 320, 0},
+        },
+        // SEGARKAN — putaran naik-turun-naik lebih tinggi:
+        // sol-mi-sol-si.
+        {
+            {0,   783.99, 0.50, 180, 0},
+            {130, 659.25, 0.50, 180, 0},
+            {260, 783.99, 0.50, 190, 0},
+            {390, 987.77, 0.55, 280, 0},
+        },
+        // PEMISAH SUARA/pairing — dua nada berbalas lalu menyatu
+        // jadi akord bertiga: re-la, lalu re+fa#+la bersama.
+        {
+            {0,   587.33, 0.50, 200, 0},
+            {180, 880.00, 0.50, 200, 0},
+            {400, 587.33, 0.40, 330, 1},
+            {400, 739.99, 0.45, 330, 0},
+            {400, 880.00, 0.40, 330, 1},
+        },
+        // APLIKASI (cadangkan/copot) — mantap dari paling rendah:
+        // do rendah-sol-do.
+        {
+            {0,   261.63, 0.55, 260, 1},
+            {180, 392.00, 0.50, 260, 0},
+            {360, 523.25, 0.55, 330, 0},
+        },
+        // SAMPAH pulihkan — bangkit dari rendah naik bertahap:
+        // re-fa-la-re.
+        {
+            {0,   293.66, 0.50, 230, 1},
+            {160, 349.23, 0.50, 230, 0},
+            {320, 440.00, 0.50, 240, 0},
+            {480, 587.33, 0.55, 300, 0},
+        },
+        // REPO UNDUH — turun lebar masuk ke ponsel: si-sol-mi.
+        {
+            {0,   987.77, 0.50, 230, 0},
+            {200, 783.99, 0.50, 230, 0},
+            {400, 659.25, 0.55, 320, 0},
+        },
+        // REPO UNGGAH — naik lebar keluar ke repo:
+        // mi-sol-si-mi paling tinggi.
+        {
+            {0,   659.25,  0.50, 210, 0},
+            {160, 783.99,  0.50, 210, 0},
+            {320, 987.77,  0.50, 230, 0},
+            {480, 1318.51, 0.45, 300, 1},
+        },
+    };
+
+    /** Nama jenis baku; null/kosong/asing menjadi UMUM. */
+    public static String jenisNada(String jenis) {
+        if (jenis != null) {
+            String j = jenis.trim().toLowerCase(java.util.Locale.ROOT);
+            for (String dikenal : DAFTAR_JENIS)
+                if (dikenal.equals(j)) return dikenal;
+        }
+        return UMUM;
+    }
+
+    /** PCM 16-bit mono nada selesai umum, persis sintesis lama. */
     public static short[] pcmNadaSelesai() {
-        int totalSamples = SAMPLE_RATE * TOTAL_MS / 1000;
+        return pcmNada(UMUM);
+    }
+
+    /** PCM 16-bit mono nada selesai untuk satu jenis aktivitas. */
+    public static short[] pcmNada(String jenis) {
+        int idx = 0;
+        String baku = jenisNada(jenis);
+        for (int i = 0; i < DAFTAR_JENIS.length; i++)
+            if (DAFTAR_JENIS[i].equals(baku)) { idx = i; break; }
+        return sintesis(EVENTS_JENIS[idx], TOTAL_JENIS[idx]);
+    }
+
+    private static short[] sintesis(double[][] events, int totalMs) {
+        int totalSamples = SAMPLE_RATE * totalMs / 1000;
         double[] acc = new double[totalSamples];
         int attackSamples = SAMPLE_RATE * 10 / 1000;
-        for (double[] ev : EVENTS) {
+        for (double[] ev : events) {
             int start = (int) (SAMPLE_RATE * ev[0] / 1000);
             double freq = ev[1], gain = ev[2], tau = ev[3];
             boolean soft = ev[4] != 0;

@@ -126,7 +126,8 @@ abstract class BerandaDasar extends Activity {
 
     final Map<String, Boolean> kartuBawaan = new HashMap<>();
 
-    /** bawaan null = ikut eq_enabled (migrasi saklar Equalizer lama). */
+    /** bawaan null = saklar tampil terpisah bermigrasi dari keadaan
+     * layanan lama (Equalizer/Pemisah Suara, pola yang sama). */
     // Grid menu Beranda persis lama: 3 kolom, kartu padding 8dp,
     // ikon buatan sendiri 40dp (penyimpanan 48dp) di atas label
     // 12sp, label dan urutannya sama. Dulu tiap menu tombol

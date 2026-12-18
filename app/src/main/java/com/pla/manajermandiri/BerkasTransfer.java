@@ -24,6 +24,13 @@ abstract class BerkasTransfer extends BerkasZipSalin {
 
     static volatile int transferGagal = 0;
 
+    static volatile int transferSelesai = 0;
+
+    /** Persen terakhir yang digambar; pembaruan per potongan 64 KB
+     * ditipiskan jadi hanya saat persen berubah, supaya berkas
+     * besar tidak membanjiri utas layar. */
+    static volatile int persenTerakhir = -1;
+
     static WeakReference<BerkasActivity> tuanTransfer;
 
     static AlertDialog dialogProses;
@@ -54,25 +61,26 @@ abstract class BerkasTransfer extends BerkasZipSalin {
             Ui.toast(this, "Tidak ada berkas yang bisa ditempel.");
             transferBerhenti = false;
             transferGagal = 0;
+            transferSelesai = 0;
             if (selesai != null) selesai.run();
             return;
         }
-        String jalurTujuan = folderTujuan.getAbsolutePath();
-        for (File f : ada) {
-            if (f.isDirectory() && (jalurTujuan.equals(f.getAbsolutePath())
-                    || jalurTujuan.startsWith(f.getAbsolutePath() + "/"))) {
-                Ui.toastPanjang(this, "Folder tujuan berada di dalam folder yang disalin.");
-                transferBerhenti = false;
-                transferGagal = ada.size();
-                if (selesai != null) selesai.run();
-                return;
-            }
+        // Tujuan di dalam folder sumber akan berputar tanpa akhir;
+        // perbandingan kanonis di mesin (alias jalur ikut kena).
+        if (MesinTransfer.tujuanDiDalamSumber(ada, folderTujuan)) {
+            Ui.toastPanjang(this, "Folder tujuan berada di dalam folder yang disalin.");
+            transferBerhenti = false;
+            transferGagal = ada.size();
+            transferSelesai = 0;
+            if (selesai != null) selesai.run();
+            return;
         }
         tuanTransfer = new WeakReference<>((BerkasActivity) this);
         transferPindahKini = pindah;
         transferBerjalan = true;
         transferBerhenti = false;
         tonggakTerakhir = 0;
+        persenTerakhir = -1;
         keputusanSemua = null;
         tampilDialogProses(pindah);
         new Thread(() -> {
@@ -86,143 +94,36 @@ abstract class BerkasTransfer extends BerkasZipSalin {
             runOnUiThread(() -> {
                 transferBerjalan = false;
                 transferGagal = akhir[2];
+                transferSelesai = akhir[0];
                 boolean sedangTampil = dialogProsesTampil;
                 tutupDialogProses();
                 selesaiTransferUi(akhir, pindah, sedangTampil);
-                if (selesai != null) selesai.run();
+                // Layar mungkin sudah ditutup saat proses disembunyikan
+                // di latar: segarkan daftar boleh gagal, papan salinan
+                // dan nada di atas tetap sudah beres.
+                if (selesai != null) try { selesai.run(); }
+                catch (Exception ignored) {}
             });
         }).start();
     }
 
+    /** Mesinnya MesinTransfer (murni, teruji di UjiMesinTransfer);
+     * di sini hanya label dari/ke, penanya konflik dialog, dan
+     * kemajuan ke kotak proses. */
     int[] jalankanTransfer(List<File> sumber, File folderTujuan, boolean pindah) {
-        List<File> berkasDatar = new ArrayList<>();
-        List<String> jalurRelatif = new ArrayList<>();
-        List<String> folderDibuat = new ArrayList<>();
-        for (File src : sumber) {
-            if (src.isDirectory()) {
-                folderDibuat.add(src.getName());
-                kumpulkanDatar(src, src.getParentFile(), berkasDatar,
-                        jalurRelatif, folderDibuat);
-            } else {
-                berkasDatar.add(src);
-                jalurRelatif.add(src.getName());
-            }
-        }
-        long totalByte = 0;
-        for (File f : berkasDatar) totalByte += f.length();
         String labelDari = labelPenyimpanan(
                 sumber.get(0).getParentFile() != null
                         ? sumber.get(0).getParentFile() : sumber.get(0));
         String labelKe = labelPenyimpanan(folderTujuan);
-        for (String rel : folderDibuat) new File(folderTujuan, rel).mkdirs();
-
-        int selesai = 0, dilewati = 0, gagal = 0;
-        long[] tersalin = {0};
-        for (int i = 0; i < berkasDatar.size(); i++) {
-            if (transferBerhenti) break;
-            File src = berkasDatar.get(i);
-            File tujuan = new File(folderTujuan, jalurRelatif.get(i));
-            if (tujuan.exists()) {
-                Boolean keputusan = keputusanSemua != null ? keputusanSemua
-                        : tanyaKonflik(src.getName());
-                if (keputusan == null || !keputusan) {
-                    dilewati++;
-                    tersalin[0] += src.length();
-                    continue;
-                }
-                tujuan = namaUnik(tujuan);
-            }
-            final int indeks = i + 1;
-            perbaruiProses(indeks, berkasDatar.size(), src.getName(),
-                    labelDari, labelKe, tersalin[0], totalByte, true);
-            File tujuanAkhir = tujuan;
-            final long totalByteAkhir = totalByte;
-            boolean ok = salinSatu(src, tujuanAkhir, n -> {
-                tersalin[0] += n;
-                perbaruiProses(indeks, berkasDatar.size(), src.getName(),
-                        labelDari, labelKe, tersalin[0], totalByteAkhir, false);
-            });
-            if (transferBerhenti) {
-                try { tujuanAkhir.delete(); } catch (Exception ignored) {}
-                break;
-            }
-            if (ok) {
-                selesai++;
-                if (pindah) try { src.delete(); } catch (Exception ignored) {}
-            } else {
-                gagal++;
-                try { tujuanAkhir.delete(); } catch (Exception ignored) {}
-            }
-        }
-        if (pindah && !transferBerhenti) {
-            for (File src : sumber) if (src.isDirectory()) hapusFolderKosong(src);
-        }
-        return new int[]{selesai, dilewati, gagal};
-    }
-
-    void kumpulkanDatar(File dir, File induk, List<File> berkas,
-                        List<String> relatif, List<String> folder) {
-        File[] anak = dir.listFiles();
-        if (anak == null) return;
-        for (File a : anak) {
-            String rel = induk == null ? a.getName()
-                    : a.getAbsolutePath().substring(induk.getAbsolutePath().length() + 1);
-            if (a.isDirectory()) {
-                folder.add(rel);
-                kumpulkanDatar(a, induk, berkas, relatif, folder);
-            } else {
-                berkas.add(a);
-                relatif.add(rel);
-            }
-        }
-    }
-
-    void hapusFolderKosong(File dir) {
-        File[] anak = dir.listFiles();
-        if (anak != null) for (File a : anak)
-            if (a.isDirectory()) hapusFolderKosong(a);
-        try { dir.delete(); } catch (Exception ignored) {}
-    }
-
-    interface KemajuanPotongan { void maju(int byteCount); }
-
-    boolean salinSatu(File src, File tujuan, KemajuanPotongan kemajuan) {
-        try {
-            if (tujuan.getParentFile() != null) tujuan.getParentFile().mkdirs();
-            try (InputStream masuk = new FileInputStream(src);
-                 OutputStream keluar = new FileOutputStream(tujuan)) {
-                byte[] buf = new byte[64 * 1024];
-                int n;
-                while (true) {
-                    if (transferBerhenti) return false;
-                    n = masuk.read(buf);
-                    if (n <= 0) break;
-                    keluar.write(buf, 0, n);
-                    kemajuan.maju(n);
-                }
-                keluar.flush();
-            }
-            try { tujuan.setLastModified(src.lastModified()); }
-            catch (Exception ignored) {}
-            return tujuan.length() == src.length();
-        } catch (Exception e) {
-            return false;
-        }
-    }
-
-    static File namaUnik(File tujuan) {
-        File induk = tujuan.getParentFile();
-        String nama = tujuan.getName();
-        String dasar = namaTanpaEkstensi(nama);
-        String ext = MesinDaftar.ekstensiNama(nama);
-        int n = 1;
-        while (true) {
-            File calon = new File(induk,
-                    ext.isEmpty() ? dasar + " (" + n + ")"
-                            : dasar + " (" + n + ")." + ext);
-            if (!calon.exists()) return calon;
-            n++;
-        }
+        MesinTransfer.Hasil h = MesinTransfer.jalankan(sumber, folderTujuan,
+                pindah, () -> transferBerhenti,
+                nama -> keputusanSemua != null ? keputusanSemua
+                        : tanyaKonflik(nama),
+                (indeks, jumlah, nama, tersalin, total, berkasBaru) ->
+                        perbaruiProses(indeks, jumlah, nama,
+                                labelDari, labelKe, tersalin, total,
+                                berkasBaru));
+        return new int[]{h.selesai, h.dilewati, h.gagal};
     }
 
     String labelPenyimpanan(File f) {
@@ -238,6 +139,7 @@ abstract class BerkasTransfer extends BerkasZipSalin {
         CountDownLatch tunggu = new CountDownLatch(1);
         Boolean[] jawaban = {null};
         tuan.runOnUiThread(() -> {
+          try {
             if (!dialogProsesTampil) tuan.tampilDialogProses(transferPindahKini);
             CheckBox kotak = new CheckBox(tuan);
             kotak.setText("Lakukan untuk semua yang namanya sama");
@@ -270,8 +172,22 @@ abstract class BerkasTransfer extends BerkasZipSalin {
                     })
                     .setCancelable(false)
                     .show();
+          } catch (Exception e) {
+            // Layar sudah pergi: anggap Lewati, jangan menggantung.
+            tunggu.countDown();
+          }
         });
-        try { tunggu.await(); } catch (Exception ignored) {}
+        // Tunggu jawaban, tapi jangan menggantung selamanya bila
+        // layar ditutup selagi dialog tampil: berkas dilewati.
+        try {
+            while (!tunggu.await(300, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                BerkasActivity kini = tuanTransfer != null
+                        ? tuanTransfer.get() : null;
+                if (kini == null || kini.isFinishing() || kini.isDestroyed()
+                        || transferBerhenti)
+                    return null;
+            }
+        } catch (Exception ignored) {}
         return jawaban[0];
     }
 
@@ -332,6 +248,10 @@ abstract class BerkasTransfer extends BerkasZipSalin {
                         String ke, long tersalin, long total, boolean umumkanBerkas) {
         int persen = total > 0
                 ? (int) Math.max(0, Math.min(100, tersalin * 100 / total)) : 100;
+        // Per potongan 64 KB berkas besar bisa ribuan panggilan;
+        // gambar ulang hanya saat persen berubah atau ganti berkas.
+        if (!umumkanBerkas && persen == persenTerakhir) return;
+        persenTerakhir = persen;
         BerkasActivity tuan = tuanTransfer != null ? tuanTransfer.get() : null;
         if (tuan == null) return;
         tuan.runOnUiThread(() -> {
@@ -374,7 +294,7 @@ abstract class BerkasTransfer extends BerkasZipSalin {
         if (!isFinishing()) Ui.toastPanjang(this, judul + ". " + pesan);
         if (!dialogSedangTampil) notifBerkas(judul, pesan, 5000);
         if (!transferBerhenti && hasil[2] == 0 && hasil[0] > 0)
-            Ui.nadaSelesai(this);
+            Ui.nadaSelesai(this, pindah ? Ui.NADA_PINDAH : Ui.NADA_SALIN);
         keputusanSemua = null;
     }
 

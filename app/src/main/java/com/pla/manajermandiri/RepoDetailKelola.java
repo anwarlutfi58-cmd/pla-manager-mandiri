@@ -94,7 +94,7 @@ abstract class RepoDetailKelola extends RepoDetailRilis {
                 return;
             }
             notifikasi("Unduhan selesai", berkas.getName());
-            Ui.nadaSelesai(this); // titik bunyi lama: ZIP repo selesai diunduh
+            Ui.nadaSelesai(this, Ui.NADA_REPO_UNDUH); // titik bunyi lama: ZIP repo selesai diunduh
             new AlertDialog.Builder(this).setTitle("ZIP Berhasil Diunduh")
                     .setMessage("Lokasi: " + berkas.getAbsolutePath()
                             + "\n\nEkstrak menjadi proyek lokal di folder PlaProjects supaya bisa dikerjakan di HP?")
@@ -157,7 +157,7 @@ abstract class RepoDetailKelola extends RepoDetailRilis {
             }
             toastPanjang("Ekstrak selesai: " + hasil[0]
                     + " berkas ke PlaProjects/" + hasil[1]);
-            Ui.nadaSelesai(this); // titik bunyi lama: ZIP selesai diekstrak
+            Ui.nadaSelesai(this, Ui.NADA_EKSTRAK); // titik bunyi lama: ZIP selesai diekstrak
             dialogTeks("Ekstrak Selesai", hasil[0]
                     + " berkas diekstrak ke folder PlaProjects/" + hasil[1] + ".");
         });
@@ -254,9 +254,10 @@ abstract class RepoDetailKelola extends RepoDetailRilis {
         String pages = repoName.endsWith(".github.io")
                 ? "https://" + repoName
                 : "https://" + repoOwner + ".github.io/" + repoName;
+        // Hanya melihat tautan: menyalin sudah ada di menu 20
+        // layar yang sama, tidak diulang sebagai tombol di sini.
         new AlertDialog.Builder(this).setTitle("Tautan Repositori")
                 .setMessage("Repo: " + repoHtmlUrl + "\n\nSitus (Pages): " + pages)
-                .setPositiveButton("Salin Tautan Repo", (d, w) -> salinTautan())
                 .setNegativeButton("Tutup", null).show();
     }
 

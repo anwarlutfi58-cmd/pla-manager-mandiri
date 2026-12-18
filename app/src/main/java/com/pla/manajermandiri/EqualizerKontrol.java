@@ -14,12 +14,12 @@ import android.view.Gravity;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.LinearLayout;
-import android.widget.SeekBar;
+import android.widget.EditText;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
-/** Bagian EqualizerActivity: keadaan, penggeser, label bass/way/pita dan segarkan.
+/** Bagian EqualizerActivity: keadaan, kolom angka, label bass/way/pita dan segarkan.
  * Ubah bagian ini hanya di berkas ini; bagian lain tidak ikut berubah.
  * Kelas induk EqualizerActivity, bukan layar/kelas tersendiri. */
 abstract class EqualizerKontrol extends EqualizerLayar {
@@ -42,31 +42,42 @@ abstract class EqualizerKontrol extends EqualizerLayar {
             pitaDb[i] = jepit(p.getInt("eq_band_" + FREK[i], 0), -15, 15);
     }
 
-    /** Penggeser persis pla-Manager lama (SeekBar): langsung berlaku
-     *  saat digeser; keterangan TalkBack diperbarui gambarLabel*
-     *  supaya nilai kini terbaca ("Pita 1 kHz, 0 desibel" dsb).
-     *  langkahTombol 0 = bawaan Android (lama hanya crossover yang
-     *  memasang keyProgressIncrement 10). */
-    SeekBar penggeser(LinearLayout isi, int maks, int nilaiAwal, int langkahTombol,
-                      String keterangan, java.util.function.IntConsumer berubah) {
-        SeekBar s = new SeekBar(this);
-        s.setMax(maks);
-        s.setProgress(nilaiAwal);
-        if (langkahTombol > 0) s.setKeyProgressIncrement(langkahTombol);
-        s.setContentDescription(keterangan);
-        WarnaAksen.terapkan(this, s);
-        s.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            public void onProgressChanged(SeekBar sb, int nilai, boolean dariPengguna) {
-                if (abaikan || !dariPengguna) return;
-                berubah.accept(nilai);
+    /** Kolom angka (BUKAN penggeser: Bos 18 Des 2026, yang awalnya
+     *  kolom tetap kolom, jangan diganti penggeser): berlaku
+     *  seketika saat diketik tanpa Enter, bunyi berubah real time.
+     *  Kosong/tidak sah diabaikan, nilai sah terakhir tetap berlaku;
+     *  di luar rentang dijepit. Label persen+Hz/dB di atas kolom
+     *  diperbarui gambarLabel* persis seperti sebelumnya. */
+    EditText kolomEq(LinearLayout isi, int bawah, int atas, int nilaiAwal,
+                     String keterangan, java.util.function.IntConsumer berubah) {
+        EditText e = new EditText(this);
+        e.setText(String.valueOf(jepit(nilaiAwal, bawah, atas)));
+        e.setTextSize(14);
+        e.setMinHeight(Ui.dp(this, 48));
+        e.setPadding(Ui.dp(this, 12), Ui.dp(this, 8),
+                Ui.dp(this, 12), Ui.dp(this, 8));
+        e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER
+                | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+                | android.text.InputType.TYPE_NUMBER_FLAG_SIGNED);
+        e.setContentDescription(keterangan);
+        WarnaAksen.terapkan(this, e);
+        e.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int st, int c, int af) {}
+            public void onTextChanged(CharSequence s, int st, int b, int c) {}
+            public void afterTextChanged(android.text.Editable s) {
+                if (abaikan) return;
+                Double v = com.pla.manajermandiri.mesin.MesinKolomSaklar
+                        .parseKolom(s.toString());
+                if (v == null) return;
+                berubah.accept(com.pla.manajermandiri.mesin
+                        .MesinKolomSaklar.jepitIntAman(v, bawah, atas,
+                                jepit(nilaiAwal, bawah, atas)));
             }
-            public void onStartTrackingTouch(SeekBar sb) {}
-            public void onStopTrackingTouch(SeekBar sb) {}
         });
-        isi.addView(s, new LinearLayout.LayoutParams(
+        isi.addView(e, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
-        return s;
+        return e;
     }
 
     static int jepit(int v, int bawah, int atas) {
@@ -77,8 +88,8 @@ abstract class EqualizerKontrol extends EqualizerLayar {
         String t = "Bass Boost: " + bassPersen + "%";
         labelBass.setText(t);
         labelBass.setContentDescription(t);
-        if (geserBass != null) geserBass.setContentDescription(
-                "Penggeser Bass Boost, " + bassPersen + " persen");
+        if (kolomBass != null) kolomBass.setContentDescription(
+                "Kolom Bass Boost, " + bassPersen + " persen");
     }
 
     /** Titik Hz lurus dari persen: 0% batas bawah, 100% batas atas
@@ -95,14 +106,14 @@ abstract class EqualizerKontrol extends EqualizerLayar {
                 + hzWay(way) + " Hz";
         labelFrekWay[way].setText(f);
         labelFrekWay[way].setContentDescription(f);
-        if (geserFrekWay[way] != null) geserFrekWay[way].setContentDescription(
-                "Frekuensi " + nama + " " + frekWay[way] + " persen, "
+        if (kolomFrekWay[way] != null) kolomFrekWay[way].setContentDescription(
+                "Kolom Frekuensi " + nama + " " + frekWay[way] + " persen, "
                         + hzWay(way) + " Hz");
         String v = "Volume " + nama + " " + volWay[way] + "%";
         labelVolWay[way].setText(v);
         labelVolWay[way].setContentDescription(v);
-        if (geserVolWay[way] != null) geserVolWay[way].setContentDescription(
-                "Volume " + nama + " " + volWay[way] + " persen");
+        if (kolomVolWay[way] != null) kolomVolWay[way].setContentDescription(
+                "Kolom Volume " + nama + " " + volWay[way] + " persen");
     }
 
     void gambarLabelPita(int pita) {
@@ -114,8 +125,8 @@ abstract class EqualizerKontrol extends EqualizerLayar {
         labelPita[pita].setText(t);
         labelPita[pita].setContentDescription(
                 "Pita " + nama + ", " + pitaDb[pita] + " desibel");
-        if (geserPita[pita] != null) geserPita[pita].setContentDescription(
-                "Pita " + nama + ", " + pitaDb[pita] + " desibel");
+        if (kolomPita[pita] != null) kolomPita[pita].setContentDescription(
+                "Kolom Pita " + nama + ", " + pitaDb[pita] + " desibel");
     }
 
     void segarkanSemua() {
@@ -129,15 +140,15 @@ abstract class EqualizerKontrol extends EqualizerLayar {
         for (int i = 0; i < 32; i++) e.putInt("eq_band_" + FREK[i], 0);
         e.apply();
         abaikan = true;
-        geserBass.setProgress(0);
+        kolomBass.setText("0");
         for (int w = 0; w < 4; w++) {
-            geserFrekWay[w].setProgress(0);
-            geserVolWay[w].setProgress(0);
+            kolomFrekWay[w].setText("0");
+            kolomVolWay[w].setText("0");
             gambarLabelWay(w);
         }
         for (int i = 0; i < 32; i++) {
-            // Pita nol dB = posisi tengah penggeser lama (15 dari 30).
-            geserPita[i].setProgress(15);
+            // Pita kembali 0 dB (kolom berisi nilai dB persis).
+            kolomPita[i].setText("0");
             gambarLabelPita(i);
         }
         gambarLabelBass();

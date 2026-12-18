@@ -88,7 +88,7 @@ abstract class AplikasiDaftar extends AplikasiTabUrut {
                                     ? "Disegarkan — " + baru + " aplikasi baru ditemukan"
                                     : "Disegarkan",
                             Toast.LENGTH_SHORT).show();
-                    Ui.nadaSelesai(this);
+                    Ui.nadaSelesai(this, Ui.NADA_SEGARKAN);
                 }
             });
         }).start();

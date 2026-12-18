@@ -383,7 +383,7 @@ abstract class EditorAudioEkspor extends EditorAudioPratinjau {
                     throw new Exception("Berkas hasil kosong");
                 final String pesan = "Audio berhasil diproses! Tersimpan di "
                         + "PlaProjects/Edit_Audio/" + tujuan.getName();
-                runOnUiThread(() -> { Ui.toast(this, pesan); Ui.nadaSelesai(this); });
+                runOnUiThread(() -> { Ui.toast(this, pesan); Ui.nadaSelesai(this, Ui.NADA_EDITOR_AUDIO); });
             } catch (Exception e) {
                 runOnUiThread(() -> Ui.toast(this, "Ekspor gagal: " + e.getMessage()));
             }

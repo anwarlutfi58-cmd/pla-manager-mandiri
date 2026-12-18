@@ -211,7 +211,7 @@ abstract class PdfKonversi extends PdfBerkasPilihan {
                     // kemajuan() sudah mengumumkan; jangan umumkan lagi.
                     kemajuan(ringkasan);
                     if (hancur) return;
-                    if (berhasilAkhir > 0) Ui.nadaSelesai(this);
+                    if (berhasilAkhir > 0) Ui.nadaSelesai(this, Ui.NADA_PDF);
                     new AlertDialog.Builder(this)
                             .setTitle("Laporan Hasil")
                             .setMessage(String.join("\n", laporan))

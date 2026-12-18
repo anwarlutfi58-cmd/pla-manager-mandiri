@@ -39,6 +39,7 @@ public final class UjiSisaArsip {
         uji7zFixture(kerja, "7z LZMA (fixture py7zr)", FIXTURE_LZMA1);
         uji7zBcjFixture(kerja);
         ujiBcjAliran();
+        ujiVarianTerkompresi(kerja);
         ujiVarianDitolak(kerja);
         ujiJalurBerbahaya(kerja);
         if (args.length > 0) ujiFolderEksternal(new File(args[0]), kerja);
@@ -226,7 +227,7 @@ public final class UjiSisaArsip {
     static byte[] berkasRar4Mentah(byte[] nama, byte[] isi, int metode,
             int bendera) throws IOException {
         ByteArrayOutputStream kepala = new ByteArrayOutputStream();
-        tulisU32le(kepala, isi.length); // PACK_SIZE
+        // ADD_SIZE blok = PACK_SIZE; sisa kepala mulai UNP_SIZE.
         tulisU32le(kepala, isi.length); // UNP_SIZE
         kepala.write(2); // HOST_OS Unix
         tulisU32le(kepala, crc32(isi)); // FILE_CRC
@@ -293,6 +294,7 @@ public final class UjiSisaArsip {
         ladang.write(vint(0)); // atribut
         tulisU32le(ladang, crc32(isi));
         ladang.write(vint((long) metode << 7)); // info kompresi
+        ladang.write(vint(2)); // sistem operasi tuan rumah (Unix)
         byte[] namaByte = nama.getBytes(StandardCharsets.UTF_8);
         ladang.write(vint(namaByte.length));
         ladang.write(namaByte);
@@ -571,39 +573,183 @@ public final class UjiSisaArsip {
 
     // ---------- varian ditolak & jalur berbahaya ----------
 
-    static void ujiVarianDitolak(File kerja) throws IOException {
-        // RAR4 terkompresi metode 0x33.
-        ByteArrayOutputStream rar4 = new ByteArrayOutputStream();
-        rar4.write(new byte[]{0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x00});
-        rar4.write(blokRar4(0x73, 0, new byte[6], null));
-        rar4.write(berkasRar4("isi.txt", isiTxt(), 0x33, false, false));
-        rar4.write(blokRar4(0x7B, 0, new byte[0], null));
-        periksaDitolak(tulis(kerja, "kompresi.rar4", rar4.toByteArray()),
-                new File(kerja, "tolak-rar4"), "RAR4 terkompresi (metode 0x33",
+    // ---------- varian terkompresi fixture arsip nyata ----------
+
+    static byte[] dariBase64(String base64) {
+        return Base64.getDecoder().decode(base64.replaceAll("\\s", ""));
+    }
+
+    static void periksaCrc(File folder, String jalur, long ukuran,
+            long crc, String label) throws IOException {
+        File f = new File(folder, jalur);
+        boolean sama = f.isFile() && f.length() == ukuran
+                && crc32(Files.readAllBytes(f.toPath())) == crc;
+        periksa(sama, label + " isi " + jalur + " " + ukuran
+                + " byte CRC32 " + Long.toHexString(crc));
+    }
+
+    static void ujiVarianTerkompresi(File kerja) throws IOException {
+        // RAR4 terkompresi metode 0x31 (rar CLI): data/kecil.txt
+        // "halo dunia\n" x10 + data/kosong.txt kosong.
+        File rar4 = tulis(kerja, "fixture.rar4",
+                dariBase64(FIXTURE_RAR4_KOMPRESI));
+        File tujuanRar4 = new File(kerja, "keluar-fixture-rar4");
+        int n4 = MesinArsipRar7z.ekstrak(rar4, tujuanRar4);
+        StringBuilder halo = new StringBuilder();
+        for (int i = 0; i < 10; i++) halo.append("halo dunia\n");
+        periksa(n4 == 2, "RAR4 terkompresi jumlah berkas 2 (dapat " + n4 + ")");
+        periksaIsi(tujuanRar4, "data/kecil.txt",
+                halo.toString().getBytes(StandardCharsets.UTF_8),
                 "RAR4 terkompresi");
-        // RAR5 terkompresi metode 3.
-        ByteArrayOutputStream rar5 = new ByteArrayOutputStream();
-        rar5.write(new byte[]{0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01, 0x00});
-        rar5.write(kepalaRar5(1, 0, vint(0), null, null));
-        rar5.write(berkasRar5("isi.txt", isiTxt(), 3, false));
-        rar5.write(kepalaRar5(5, 0, vint(0), null, null));
-        periksaDitolak(tulis(kerja, "kompresi.rar5", rar5.toByteArray()),
-                new File(kerja, "tolak-rar5"), "RAR5 terkompresi (metode 3",
-                "RAR5 terkompresi");
-        // 7z PPMd dan AES.
-        List<String[]> satu = new ArrayList<>();
-        satu.add(new String[]{"isi.txt", "isi"});
-        periksaDitolak(tulis(kerja, "ppmd.7z", bangun7zSederhana(
-                        new byte[]{0x03, 0x04, 0x01}, new byte[5], satu)),
+        periksaIsi(tujuanRar4, "data/kosong.txt", new byte[0],
+                "RAR4 terkompresi");
+
+        // RAR5 terkompresi solid metode 3 (rar CLI): teks.txt +
+        // audio.bin (delta kanal 2), CRC kepala diperiksa mesin.
+        File rar5 = tulis(kerja, "fixture.rar5",
+                dariBase64(FIXTURE_RAR5_KOMPRESI));
+        File tujuanRar5 = new File(kerja, "keluar-fixture-rar5");
+        int n5 = MesinArsipRar7z.ekstrak(rar5, tujuanRar5);
+        StringBuilder teks5 = new StringBuilder();
+        for (int i = 0; i < 200; i++)
+            teks5.append("Halo dunia! Pijat Lutfi Anwar di Lamongan. ");
+        periksa(n5 == 2, "RAR5 terkompresi solid jumlah berkas 2 (dapat "
+                + n5 + ")");
+        periksaIsi(tujuanRar5, "teks.txt",
+                teks5.toString().getBytes(StandardCharsets.UTF_8),
+                "RAR5 terkompresi solid");
+        periksaCrc(tujuanRar5, "audio.bin", 20000, 0x72e6db98L,
+                "RAR5 terkompresi solid");
+
+        // 7z Deflate dan BZip2 (7z nyata): kecil.txt isi sama.
+        StringBuilder kecil = new StringBuilder();
+        for (int i = 0; i < 3; i++)
+            kecil.append("Halo Bos, ini berkas kecil untuk fixture 7z.\n");
+        byte[] isiKecil = kecil.toString().getBytes(StandardCharsets.UTF_8);
+        String[][] penyandi = {
+                {"Deflate", FIXTURE_7Z_DEFLATE},
+                {"BZip2", FIXTURE_7Z_BZIP2}};
+        for (String[] pasangan : penyandi) {
+            File arsip = tulis(kerja, "fixture-" + pasangan[0] + ".7z",
+                    dariBase64(pasangan[1]));
+            File tujuan = new File(kerja, "keluar-fixture-" + pasangan[0]);
+            int n = MesinArsipRar7z.ekstrak(arsip, tujuan);
+            periksa(n == 1, "7z " + pasangan[0] + " jumlah berkas 1 (dapat "
+                    + n + ")");
+            periksaIsi(tujuan, "kecil.txt", isiKecil, "7z " + pasangan[0]);
+        }
+
+        // 7z AES-256 kepala terenkripsi (sandi SandiUji123):
+        // tanpa sandi perlu-sandi, sandi salah sandi-salah,
+        // sandi benar isi sama persis.
+        File aes = tulis(kerja, "fixture-aes.7z",
+                dariBase64(FIXTURE_7Z_AES_KEPALA));
+        try {
+            MesinArsipRar7z.ekstrak(aes, new File(kerja, "keluar-aes-tanpa"));
+            periksa(false, "7z AES tanpa sandi (seharusnya perlu sandi)");
+        } catch (MesinArsipRar7z.PerluSandiException e) {
+            periksa(e.getMessage().contains("AES-256"),
+                    "7z AES tanpa sandi perlu-sandi: " + e.getMessage());
+        }
+        try {
+            MesinArsipRar7z.ekstrak(aes, new File(kerja, "keluar-aes-salah"),
+                    "SandiSalah123".toCharArray());
+            periksa(false, "7z AES sandi salah (seharusnya sandi-salah)");
+        } catch (MesinArsipRar7z.SandiSalahException e) {
+            periksa(true, "7z AES sandi salah sandi-salah: " + e.getMessage());
+        }
+        File tujuanAes = new File(kerja, "keluar-fixture-aes");
+        int nAes = MesinArsipRar7z.ekstrak(aes, tujuanAes,
+                "SandiUji123".toCharArray());
+        periksa(nAes == 1, "7z AES kepala terenkripsi jumlah berkas 1 "
+                + "(dapat " + nAes + ")");
+        periksaIsi(tujuanAes, "kecil.txt", isiKecil,
+                "7z AES kepala terenkripsi");
+
+        // 7z BCJ2 cabang LZMA2 (p7zip nyata): kode-mini.bin +
+        // teks-mini.txt (kalimat x10).
+        File bcj2 = tulis(kerja, "fixture-bcj2.7z", dariBase64(FIXTURE_BCJ2));
+        File tujuanBcj2 = new File(kerja, "keluar-fixture-bcj2");
+        int nBcj2 = MesinArsipRar7z.ekstrak(bcj2, tujuanBcj2);
+        StringBuilder teksMini = new StringBuilder();
+        for (int i = 0; i < 10; i++)
+            teksMini.append("Pijat Lutfi Anwar di Babat Lamongan, "
+                    + "pijat capek-capek satu jam. ");
+        periksa(nBcj2 == 2, "7z BCJ2 jumlah berkas 2 (dapat " + nBcj2 + ")");
+        periksaIsi(tujuanBcj2, "teks-mini.txt",
+                teksMini.toString().getBytes(StandardCharsets.UTF_8),
+                "7z BCJ2");
+        periksaCrc(tujuanBcj2, "kode-mini.bin", 2000, 0x5D79C942L, "7z BCJ2");
+
+        // 7z hanya berkas kosong tanpa aliran data: tidak ditolak.
+        List<String[]> kosongSaja = new ArrayList<>();
+        kosongSaja.add(new String[]{"kosong.txt", ""});
+        File kosong = tulis(kerja, "kosong-saja.7z",
+                bangun7zHanyaKosong(kosongSaja));
+        File tujuanKosong = new File(kerja, "keluar-kosong-saja");
+        int nKosong = MesinArsipRar7z.ekstrak(kosong, tujuanKosong);
+        periksa(nKosong == 1, "7z hanya berkas kosong jumlah 1 (dapat "
+                + nKosong + ")");
+        periksaIsi(tujuanKosong, "kosong.txt", new byte[0],
+                "7z hanya berkas kosong");
+    }
+
+    /** 7z kepala polos tanpa aliran data, hanya entri kosong/folder. */
+    static byte[] bangun7zHanyaKosong(List<String[]> daftar)
+            throws IOException {
+        ByteArrayOutputStream kepala = new ByteArrayOutputStream();
+        kepala.write(0x01); // kHeader
+        kepala.write(0x05); // kFilesInfo
+        kepala.write(uint64(daftar.size()));
+        byte[] bitAliran = bitset(daftar.size(), i -> true);
+        kepala.write(0x0E); // kEmptyStream
+        kepala.write(uint64(bitAliran.length));
+        kepala.write(bitAliran);
+        byte[] bitBerkas = bitset(daftar.size(),
+                i -> daftar.get(i)[1] != null);
+        kepala.write(0x0F); // kEmptyFile
+        kepala.write(uint64(bitBerkas.length));
+        kepala.write(bitBerkas);
+        ByteArrayOutputStream nama = new ByteArrayOutputStream();
+        nama.write(0);
+        for (String[] e : daftar) {
+            for (char c : e[0].toCharArray()) {
+                nama.write(c & 0xFF);
+                nama.write((c >> 8) & 0xFF);
+            }
+            nama.write(0);
+            nama.write(0);
+        }
+        kepala.write(0x11); // kName
+        kepala.write(uint64(nama.size()));
+        kepala.write(nama.toByteArray());
+        kepala.write(0x00);
+        kepala.write(0x00);
+        byte[] kepalaByte = kepala.toByteArray();
+        ByteArrayOutputStream arsip = new ByteArrayOutputStream();
+        arsip.write(new byte[]{0x37, 0x7A, (byte) 0xBC, (byte) 0xAF,
+                0x27, 0x1C, 0, 4});
+        ByteArrayOutputStream kepalaAwal = new ByteArrayOutputStream();
+        tulisU64le(kepalaAwal, 0);
+        tulisU64le(kepalaAwal, kepalaByte.length);
+        tulisU32le(kepalaAwal, crc32(kepalaByte));
+        tulisU32le(arsip, crc32(kepalaAwal.toByteArray()));
+        arsip.write(kepalaAwal.toByteArray());
+        arsip.write(kepalaByte);
+        return arsip.toByteArray();
+    }
+
+    static void ujiVarianDitolak(File kerja) throws IOException {
+        // RAR4 blok PPM nyata (rar CLI): belum terbukti, ditolak
+        // jujur menyebut PPM.
+        periksaDitolak(tulis(kerja, "ppm.rar4",
+                        dariBase64(FIXTURE_RAR4_PPM)),
+                new File(kerja, "tolak-ppm"), "RAR4 terkompresi PPM",
+                "RAR4 PPM");
+        // 7z PPMd nyata (p7zip): belum terbukti, ditolak jujur
+        // menyebut PPMd.
+        periksaDitolak(tulis(kerja, "ppmd.7z", dariBase64(FIXTURE_PPMD)),
                 new File(kerja, "tolak-ppmd"), "penyandi PPMd", "7z PPMd");
-        periksaDitolak(tulis(kerja, "aes.7z", bangun7zSederhana(
-                        new byte[]{0x06, (byte) 0xF1, 0x07, 0x01},
-                        new byte[18], satu)),
-                new File(kerja, "tolak-aes"), "AES-256 terenkripsi sandi",
-                "7z AES");
-        periksaDitolak(tulis(kerja, "bcj2.7z", bangun7zSederhana(
-                        new byte[]{0x03, 0x03, 0x01, 0x1B}, null, satu)),
-                new File(kerja, "tolak-bcj2"), "penyandi BCJ2", "7z BCJ2");
     }
 
     static void ujiJalurBerbahaya(File kerja) throws IOException {
@@ -691,6 +837,215 @@ public final class UjiSisaArsip {
     static void tulisU64le(ByteArrayOutputStream out, long nilai) {
         for (int i = 0; i < 8; i++) out.write((int) (nilai >> (8 * i)) & 0xFF);
     }
+
+    // Fixture RAR4 terkompresi metode 0x31 (rar CLI).
+    private static final String FIXTURE_RAR4_KOMPRESI =
+            "UmFyIRoHAM+QcwAADQAAAAAAAABtEHQgkDMAHAAAAG4AAAADTHdtvoM9kl0dMQ4A"
+            + "sIEAAGRhdGFca2VjaWwudHh0ALDGOxMMwMvsy/EULXSHASEDrP/JndXqtexvzR7B"
+            + "DDJAbeF0IJA0AAAAAAAAAAAAAwAAAACDPZJdHTAPALCBAABkYXRhXGtvc29uZy50"
+            + "eHQAsJAIE8Q9ewBABwA=";
+    // Fixture RAR5 solid metode 3 (rar CLI 7.01).
+    private static final String FIXTURE_RAR5_KOMPRESI =
+            "UmFyIRoHAQBruzTMCwEFBwQGAQHiroAAMIdJsSkCAwvQrQAEoJwBsIMCmNvmcoAD"
+            + "AQlhdWRpby5iaW4KAxNY7CRrLCRyA44c3BSAdVVmIWiIAEcGfQNgRUmCwMNCpYSJ"
+            + "QqFRQsIpglIUrxhhMEwSJ9AzBUQqEpgoQpFCSoSKSJYBY1lYfDzx/81vnXVPPP3/"
+            + "8/vS/XoHrfN9a381rm++/TXWua/O+973reua5z581re+c669Lf/gAQBOAbUkJCXe"
+            + "b0pKqzi2XL5x4127g+nIzVP+UzCY7M6V/5fa9FRbL4vNWh2XF6ninq+5X1aZcy7a"
+            + "7dcjndeRlpqe+FPV19jY2NhXVVLRTszKR/V5vE2z06NbFhE21VM33efvtZncgr3j"
+            + "7++V6vH2Wiyy+qXX5+/yx3Q4u21ehzTTjsQr4G+p6YlJCPiTd02+KmEXGFmbnPT7"
+            + "Pgc3ryntrLcoLTPntZwOhJTthdMCwt+l28JG+b4/dJwGJymc0uy3/Kie14PNOT9J"
+            + "U1lfZI++19bU0dB6vN4O1E8nf7P+M5k1/AJP2+PljYTb6VvYcBdLCdkufwNZnmZa"
+            + "ULdWeyU6/N4Gz0zm3MzCuYRUvadd0m7GSrwnX7Aq+Ix+UzWi1W34vQjvNRfS6qmK"
+            + "y2i2XH6sr7/5vCvkc7rN/z+7N1NqTcKxNbpqn6A5vVj5SZnaKm+VdYArqun+M96Z"
+            + "aR63P5G61rtmWVavtxr57xdPi7LQtS9e7ZUTPa5b/pcxjsImfmmmpHpwe61+kzuW"
+            + "ZcWs4NSULwlpKRdklLvCgpYPD2l+9eGbpv6TMJj8xpn/l9uZqTI0VxupJ+6wuN9W"
+            + "yvPNUVdcOWVhWjx+enTLsWFTf0DnBwwPH1eNstHlQ0Qmq0WZDgL8JdkoYztoOCGt"
+            + "tygtszkb2AYm/Sv4xfBsx7YWf3/1hXsxPK3+yDf0n7/DyxvKf/4bgV/skefvxLbW"
+            + "e3xA2Wnz4Va/3tNu6SQlJiffsDhsSTqxPebR7LjxYLyM9VTak4TbcSF6nclJn2UV"
+            + "LVVtjYhqPgLx91rtHmMgtXwEn0+NsdC0idkytdzQW71zxnBb1eUtIR+9Jd5LM6JJ"
+            + "TVOHMm9FRbb6L4gX5ayGZdteN+NmvFhZWFd8qWi9nnlI/qEap0yxNRNyHO3+rzmQ"
+            + "V0z70Ur1ONstERdPnRebt9CANmsoInXhKuxKde7+SSTPVlvva0zOT3wOh3xMwDsm"
+            + "SheByYoNBR1NaVqKSfnPKRyd/stLnGjE4BIN2BbnXzomSD7JTrcwltZmFbwipfCC"
+            + "iffsArkOGi1e24wl2VMVl9Fs+PFyxkcfCbWm4XGtegetscKFbCvq6crzuRudc7N+"
+            + "Qw99uAeKBdvlrp5ntQiNFFfTJdKCOEYrDiklchlg8npyU2M3HMExAOOG5X1byGZd"
+            + "9duoEelpY9BvNqqJogjDG8fV4oVMHl7fPI0JOG/+BlhSu04EL1/Gcvi0zkREl7LG"
+            + "6ics2BBpiCpeluxDf0n7fDyRvK27y34w3e6COPjNh1C21ZTZDT/Czb8boR4mLy2j"
+            + "2fIi5X4fi8LBu8BOCSWVVahnwnpqV73X53HA3spyunpPpHMovXu10/n7VmP4TSzU"
+            + "iDXDFFCpF3AqlHkbeMKMqQZXRbPjdSUNfgoHQD7jlfYH+8MRWTf1UTUgFlE6iATZ"
+            + "CPxwvbskphK6Q6EETxltmz5u+HGt6NFIrxR/ylYDFZTOmOeHyhIR5uvtAyPN8QgJ"
+            + "BuwZuYb/c6/1yPPRorPZLD3pA8R5nx4j727JZY05rRazb8WIj/N8A5c0sbJZ573/"
+            + "Q73q+Q2AF99LVHEebJ9p7uTXCunvD04DYurSuh7MJt/4zGNVUz8U3pFzYcEVSLQM"
+            + "jpO8g+pJTdQTmgRxr8HjgsRm7Emz4j5WoB5zOI/al0yzDhLygw++1WdZcKmfehBs"
+            + "dE1L6nc/nQmOaEoQfCT3aGt98W2dy1oPbY3XBMWYHDhGBDtN/CAPTpB70ThGIF5I"
+            + "MZf7nXTveNnQ1Zt+NUz+ldGcJ+t2v+Ky7sCX+H4vKxkUcfOfIk4YGrF9E77//7qy"
+            + "lmGWt0bey4cp0uK+OrSuAmAt+NVS5S+mRiic5lWXFWh4pSEP5sAd+bp/7Dp9xze3"
+            + "6am3Icyuj2fH6pRcyGad9du4Hn9iRlyaw+0JPTRXhC/3UTXc5291RF3+1FKEaHK4"
+            + "lTudlReQz8NLEE8b3PUA7AzP63gdETGh7QEsOmO9sk9PJ893wGcj6/CX7HK2zy3M"
+            + "BHrEyOHvVsrJ3/b95JhW1b/gZKJRwRXgiYIwBtpyIyW+H5vKxkiOh3pz5WtPwuON"
+            + "t+JDdXueM9sThT0nThN7uFd7ZPpQD465RdULXTefso4+ZhiVbv+Kb0FHcVBQxTwa"
+            + "0F52G75JyoMx5rT7kj5W6+4kjkdTx+6xud+W8jmihJ4ctHV+vzykcc2r055ZhVkJ"
+            + "Dhwt3+1D47Nm1qxKldLKhKuoF5XCk/teCwjhE1wGjP63gkWV2wTFmdNueX2Zij/B"
+            + "mnO6baF5+3Vle/2YmD32yeQKiR9fec2zy24xUJ5yOPmSWb1bKv2SfW5fA2JOMXBT"
+            + "6sE6PVv4n1C7AlzLIYgFsTsNjmt11W3gIWLGFlMW7gDJh75b672+ERcBMBb8bg7v"
+            + "+KX096KgtzZhkyEn+E54gj1COGm3XMjvT8rdfsRltHtCJ8hcEgRf/OrQnijupzEB"
+            + "BvH6p/TIQwGQMoB1DY0Xk7XPRny0OZyeOXkTxTkMTi5hV1haG501CE91bcL4uHOF"
+            + "EeAnGm7UxSElIQZ8v8dXUFTzNs+Iv92I64WC/3KunBMiGdAXNKW3kqXms2/HiO4K"
+            + "1u20gYyW+P5TVhGK94PQkSE8OrG+87YoX2kw4NEcvdwrfb4YqAfNAa1U8xG8rbfw"
+            + "3BpBNaKieJxJQEMazhZecMRuuZHk4k0XKT9lclE2wB15IJZ+wyPNqDGHKf0mes2y"
+            + "4QyPRPPmhacSpXMg4/DEJZySJhGFXGJobtBp33gw3YlZ6uOIHC6PfnjY43MKYLFN"
+            + "OeHaEvk2U3plQ0Htnlsxipcq3193nb3V5wFrF2OmcgIcUz4lpl6EagnqRgGDLu4J"
+            + "cyzks+98GIkZyqtaeriw3VkDHtUXdwLb672eDpcQN6tVMZ5b2LB3f+aX0d6Kgd1r"
+            + "XcVCnimq4dgPN7yep4BXDT7rmx00BfNyOr45+yuYdJr93BD4hCJOP6YmVIJhgMmF"
+            + "S/tQSnTRx8asQpXOxI50A/PTqM/86sq3oSNlfdXW++rjQ5keA2DxqLNvM7cxSfhL"
+            + "wOLK9IHroKRDCfV5AQe+2LyJ9PfL9fkvzw2sAJzvWY/mRWU+2VU74ozl75FeGw4Q"
+            + "mpY3BK6+TrBPiFrN5DMxzoSU5VHWx11b+e+2zDI9phIzncbcvYFk8ioDYaDJrih+"
+            + "gIDcxYNL/FISdypRAOH8zxHK6pv1ecMyZrUbrmx/pqrco4nLIEX46CxuaiunDvYk"
+            + "pebRPGstOqfIfc/lWFVDHiYRL+qAQ0iS4Nq9aHMDqMd+Si9fRK8GTz+u4XR8IcdZ"
+            + "s29rzkYITgjUQytF4JPN6FeOUUv14MjFh7psgJJxkIXC6cuyPNn9e3/jdHuef4fY"
+            + "R9getL0f5TcOGIkfWBXxzac4sLFyHj9CHSPfPeg4ce9G3EW4PEAtm8xngJHdJdzL"
+            + "CJ4nxNUFJWw7Bkcvnnl8PKkLgaaAv5Z2fRLoormSBvBiG13ypKL1lOEHGK14/qn9"
+            + "Hcht49OJqCU6UBsDXKyoAEOpS//66tMTb6ieONZ2/QHkt7q64X1daHPXcKJ8E980"
+            + "gXtgu4dOCKjg0v/l4+IkRB758ec2zYhUupHWM2MCncq31BzeRWE+1jXIRTQ7Zhkc"
+            + "cUEj4/ZIwIvko/ynLLODomtopBfLGuOlDrcxgrZ0l0ya5ev1SzHY5L8XGEikDuBF"
+            + "9BvAy9gIckAicEcQdyaqreo4nLhlaCyuakBGfKCL4elOXw30KqaPA4sisjfvxCqN"
+            + "ysRNqLhcB/x1d/LeHC9lFeCMmHwi6jc80H5S8GLywTFoeP7kkqKP3HI1BeCFO7fS"
+            + "iluvB7V4bMWqXGsnJAces5kA+uTi+Xvh6ljiSA4sL7G0uJzj9GQmKP6pOBYGx3fY"
+            + "LreT4/0nGRoqIkkC9BR6sS8s+ef4GXjO7gRQDEmWweYLaxYJL+5kZ8ndxJOfuSS7"
+            + "knCHwjwI6hN5V0V43cLHzVXb1FfOQIbooruScCYgYgEH3pEaglM/um9EfCgY8Ilf"
+            + "WgkzaAZ2Qal1zLQMKlmYJhuzKz5R0D7vmkKoEYr0g41Z7TvqDJnflW15bNlXx5cW"
+            + "ZeE6xlO41nq7tmP4T8hf4z7ZkRDy0dXgljEsjS4u2s3BxFeCdIajAzm6Ml66u2Xp"
+            + "Xx5n8X2n995HdjOdxRFi924PDAtG8pnhuYcElfzSTPdiYHcvY+oQs/gRATVc27hT"
+            + "XBRxRMZ46GyuikLBA8k1Pl5SUM7MScccfTuDvH9U3ojobdvTgyKyV9Z/xWbNuUIs"
+            + "A8NBaMcu4bAXxPu4y+haAbUrcb6u5Rz1/DNjzvbmaX8XfB4tqcjp1DthVgJiBt1D"
+            + "BbV4axJCH3g4yrCfaqr1+ED4QQqniQenWpwdnt/5AKM2MbHfawXXMnh4cR3/XVnM"
+            + "e26HVv/Fhy7aOrLTmsJUAd+J4mvdGhbT/1SebsWbNpNGbca12zbUMSj29qSsFyBC"
+            + "EfIzK4ak03VXBSX2t22pFDZXUo+Cl/J5ZDllWBVTP6ppmPhSGMMn0kaK0DSvKNxs"
+            + "Z+X7MOdPL/aOrPcAe6l94cN2ZYK9k3QT6JJoUH5FfRhB9P48AUjSvWgn53bMUabk"
+            + "IdDmbyCunIHhi4Qx1aLxDiieHSJn4/cOkB5QtGf15E6QsGJjBas+U3w9h6/vehbs"
+            + "esqFtDwwLSf/ZyDftIT96SZkInkbl7EWC7ZhkenITq+GcPw44mkJqruClisu77WB"
+            + "jJWh+ZxmcHgMaXllXj19DgxObvNQ4saqlfQHDIXr8aWIfXrQZjJ40U/cMS66jaiI"
+            + "7ni7lCIoVEfzmxxRganJGTgu2i8Wh4lII44M66p3X50JLu14tSuNX6pBHHxxPJwL"
+            + "5pc8OpB6WvYlH9krA4xtNSf2nLTO56/hRILcM4wJVApz++gPF3GsOEVnrJczUnms"
+            + "2bW3GEUYTjiW/uSRNKtiIZb7lRfhnPlak1YZM3qd3DdybJaxyCCgEElKM5ZHlIbp"
+            + "czgnz800zHQu71Djj1ZJBFDjoJPgPzUkMSJ43xCoRBzGg1IlBX3IOw4cVJgVgwpk"
+            + "wQ50xDpJHu9Uud3gDpEYHFAmzanNsqunWr5evwB/hyaxFA5aSSELJ13N3fPRo7nj"
+            + "C2PG1gyT8aC5w+j3wKCuxtuheyCSyysC7DcZ/EvQeibDg8ptIZJGPbs45VjCn/6v"
+            + "F7U1VbIIJ9ZmVxet3DSE3V3ECLNsZLErxt6LPoeFiBp3JqLObu9Q4Maqk/T3A1+g"
+            + "ya9friM1Dq3jSy+3/CrxL0+8SG7MuQorxuJFSc+Qxi039XdVEIjpOYnaClHTkv3+"
+            + "wRsDy6fOhletAmuFXN9wDiJOA3oxVP9JzZ2J7syRgiH4il/tPWgxPfnay2qCwxtu"
+            + "iIh4vulDljZHKYSLh+KjfttY1dQtoeFr3NnWk40FtdI2CecD+Nv3+ySJpd2O9hBE"
+            + "5YZc2H1AxbWjj4R9LopmRnygyypQyppaArwTI/i/3nKY8PhA6ZRdDKgfUV4aDIhl"
+            + "+3V2h42d+3VFeIftS1AU0Gv4nSAlKrG46kVMweMas+M8/7DKz3x6rP3ePmkcGZdU"
+            + "rrZUMrGAy5qoVkV079HOrykDPH3/JJEFfZMq4u2tPf5SsEwh7AmTc9fxOj4J2stw"
+            + "u4IKF0vXVtQCJLo8PXObPh0/+qMZgUn7B45LUDA/8dWpqy2wZJrctK+b6Ei5Ocqr"
+            + "Unq+Qzep3kPITdZcVPFWbNvWQLqZxQeiD1e6jHzzAhOFtNRnilKDdahwxyqk/Of8"
+            + "J3JkV8/LRsOi7+LEPScmQWXJRXml02AfqlKwkeFVF5hiP8kk+KJ4ySDsHjNAuhou"
+            + "CfXfLr4lmP4y4ZO/VSTvRGBbVf8DJFeD67ve5B6BXgHmpP1elpoQInv+whZM9nCn"
+            + "wK2bq/f7CYYzYdqwcLXZ8TyddGiivxme4DWDf+BkSg76EjAWsl6B6jYs0GLiBIOI"
+            + "7I8LlYV7ZVpxZTtgzWPVUj5+4LmC4WHulo2GJb2hiXcMWEn5hjpziQ/alycRlNAD"
+            + "xBZHBHHyPmachgyufRk45fTjvFMFEeaL3oCrgfHGQL67ZfFKNvq5oRkwybaqmc8A"
+            + "Xlya8gwLSspWa8Wbq7ynqODJzbtrTyk+6XgmFuBG+Wl/V6WwxQLeoLDI3aF73As8"
+            + "Xws24Vc0iKnA6xmvGYFI+/x88h0eO/vejNif2GRworLWMOaUVHXDWCndCwNbwCXo"
+            + "fpdlNeZ3F5DG9/yeo7YIQp4Tu0ES/zSTPb5gMcFHontcOLl+uFeV1Ah7aOrTz69C"
+            + "2IGnQbCA6UnQfVKwjG4o0VCx/oIVjalDnMKURRBPJGNDpM1kl1SufzoPHFmXzR8L"
+            + "utS4A/QuwO4sH/V4WTrvrdxAxPembPaH5ibXl+5PY8xOTHOJE+AKyyN2iGelBr0I"
+            + "TM+OQjIXiv+rOp9tq5ySiAMxviF3bGDApH2BEch/1js4DEw+qhbvwTomcDOVlxVM"
+            + "W2PD9BdeWR/h9lN8gd/yzc+hleQewhsEjueIG5OYNI+c94YlGinMrKxsNwh3/oZF"
+            + "j8GhEdQeKg+qWrMhoYN4VcYDaizqHlPR+6a8kj2IiBKqN0sgcg2JUbfVTXcRx8K+"
+            + "oG8fHkb+5JC+bmBikD+UrBsTc8bbk9iYMuExXg9lbbr2M5wlmGSOwfINEglHVsxy"
+            + "verYTwQLKd+SIF9d2spMSEQSUQT+LYM+blxkmOWw7qt6RW3JTYCIMN2U8QDY72DH"
+            + "iAhJw+aYKWbmbnUZkTwBaF2+DroNQpbmSICH7XkHLmo4hq0D5AdKUIwgnc9FP/YX"
+            + "M/OGXp9K7sK4XLKfBtHbLL6jbqqajymFHKgHJ3uwHn+SSKBLKPPwlKrC3PO25Mb5"
+            + "qb9KC3k0cfCbfe1ljb9E97njQ/WEpz7ZhlKHIB/1YU8EiZyZsOm/mjlzOwfqLrNG"
+            + "4tI8OFjac35CK8XpYyJScrbkqYttDLgVBN8ZE8an/HV1J7FIOeyhXtczdaYi7WRO"
+            + "tFng7QhnETRieXX7ic7tkXNRxLS6vkB0/FQk5t63oqsAnqR3i86JTZ8BMGQyM09V"
+            + "BkjO/9mjSPmR+AEkt/Wpalq3gwNsxqszKxWlqnHDxQY39jY7ZUySJFH4YwbihwPh"
+            + "eawsu+WPgIJiR4p1BMfrVkKHDTMccRW4qq2oLkFEnmDcJ5dJ/eFy0evKytbUFyCj"
+            + "Kkpg5+AUrtNRO9w1LUrfK9la+lk7Sou75qwsmOvxfW7ylrd87vilflTwD/bzpywS"
+            + "dzAfUgt+b6UYbCHZL0gsbh6c8NoRHWS/bMSWWS9LmQw1guwMZ6ELKgXYqwVS2Pf2"
+            + "+da/dVLbTrWgwlxjDH+5W9VCELECsi93jP+mKJMhqn0HbwFjGO8jFEMOj6auoFAT"
+            + "i6ayXwzn5+fpgLsIMcGbxYeOYQcCGmRlC9+GmQ/5+dPXwXDl+ZBfvUFBcCCoDtrG"
+            + "R5W8xoZ707m5/QCeZ7bvZTHTCXze8Gy7MQXZEu0PgOdjx8uSeJCOg/fX+rpluvu2"
+            + "Pu4P4XOrJdTsJQXMB9SC36dMADrJSNhNw9ORXK3zGhEb3vNdr5tNUCeuWDHMg6gY"
+            + "z0IExVgqGOcuS2fa/p5xy0x1oO8i93jYgMTUSiUAVB+URJITgDZ9taHB1FNDQ2tn"
+            + "6RYjFJllNzgLgLgbg7hbhiTJJJscczd7R7lXt3uTMtvNQsTLkWOripl9n7p5r3t0"
+            + "hDnMXGG46KKFhCgCAwungAAEmMMAsIMCILkd0MADAQh0ZWtzLnR4dAoDE1jsJGsw"
+            + "X3ADRDokjGu0JzFILoSkqG8JDX0ECApxuCf8SDZaWkSvgkc6TJpMmkyYbGscKg4D"
+            + "BrcAALcAAIAAAQJRT+LxpYoyANIuLjCHSbEpAgML0K0ABKCcAbCDApjb5nKAAwEJ"
+            + "YXVkaW8uYmluCgMTWOwkaywkcgMdd1ZRAwUEAA==";
+    // Fixture RAR4 blok PPM (rar CLI), untuk penolakan jujur.
+    private static final String FIXTURE_RAR4_PPM =
+            "UmFyIRoHAM+QcwAADQAAAAAAAAAVznQgkDMAHwAAAG4AAAADTHdtvoM9kl0dNQ4A"
+            + "sIEAAGRhdGFca2VjaWwudHh0ALDGOxPnF/9n95rgohNV29Fuv6T8SElkr0YQAAC/"
+            + "iGf2qf/UxD17AEAHAA==";
+    // Fixture 7z Deflate (7z nyata).
+    private static final String FIXTURE_7Z_DEFLATE =
+            "N3q8ryccAARyGAG1OQAAAAAAAABaAAAAAAAAAE0IuLK1ykEKABAQBdC9U/wDyNbe"
+            + "yjXQqGlEYUpO7xTe+sXUBsJYFtwZmaakBaHCDdq3CiqfrZPgrzP/8gMBBAYAAQk5"
+            + "AAcLAQABAwQBCAyAhwAICgHGr6PzAAAFARkLAAAAAAAAAAAAAAARFQBrAGUAYwBp"
+            + "AGwALgB0AHgAdAAAABQKAQBAFL6Mxo7dARUGAQAggLCBAAA=";
+    // Fixture 7z BZip2 (7z nyata).
+    private static final String FIXTURE_7Z_BZIP2 =
+            "N3q8ryccAATKs1CaXwAAAAAAAABaAAAAAAAAAFMbi19CWmg5MUFZJlNZiHruWQAA"
+            + "El2AABBABQCAEEA7LZ5QIABB3/6qTSPU3qBpkaFAAAwE0Kt3CiyqTCPiG6iaF01W"
+            + "a6zJd4om5dpM3Ltk2fVmrDCEkMPRdyRThQkIh67lkAEEBgABCV8ABwsBAAEDBAIC"
+            + "DICHAAgKAcavo/MAAAUBGQsAAAAAAAAAAAAAABEVAGsAZQBjAGkAbAAuAHQAeAB0"
+            + "AAAAFAoBAEAUvozGjt0BFQYBACCAsIEAAA==";
+    // Fixture 7z AES-256 kepala terenkripsi, sandi SandiUji123.
+    private static final String FIXTURE_7Z_AES_KEPALA =
+            "N3q8ryccAAR8/DOosAAAAAAAAAAuAAAAAAAAAOrhltGHy15ijMxKEZNvOfxYDhqw"
+            + "0Iv1Gqu54MGkzJkjyXz0c0JIiD4IeMbGo4+2Fgc6DkkCmmkbNDrkg3qiJonGvnHs"
+            + "grvg+SAOh6a21bq6pmQJo+dkdi4/ntbRosX1UHvrhAvl7t9yrissCio3uZKbR4p9"
+            + "lP+rI2E1sTWpNwrc61ISxBasjvCb0uW0AfTb8rT7gKjogmylx62l947CgEK0c6zi"
+            + "XsseS6GhbIOH1C5km+KzohcGQAEJcAAHCwEAASQG8QcBElMPTQO2Qq9vfBbPltkB"
+            + "srU0RAxqCgEOegMKAAA=";
+    // Fixture 7z BCJ2 cabang LZMA2 (p7zip 23.01).
+    private static final String FIXTURE_BCJ2 =
+            "N3q8ryccAATYKTwxLQYAAAAAAAC+AAAAAAAAAF2/zMPgB+EEeV0AdKZbT/yR8ePN"
+            + "LvI5CdiJVo18kEto5SVJ3kE3nkv4Avuw9PIOD+1Yv4KaQ+wIUj2LM6PFVHQq/MvM"
+            + "PKrMslxw96WqC06Vomaz5bEyAej/XKX7laZkolUVTnhTMadWsplwrMEzuwtS62Xf"
+            + "vsWotJeHBDxmecvRQUdvmB5bcf693Qxi8hIo24hBzJRpM6h0HMsJRgfjviAw5ZBa"
+            + "PN3tQ7muU6Mjo2UfxNQLncSnwKsSLBB7aMXz+0r3UlMb2auZC7q8ILv5gjmUdtuS"
+            + "PzxbI6BxG26plLoDVdwSElV9teKv33oWiDpTXdfXzE23hU8A6ZSU93K+zqkiATpx"
+            + "zVeZg1lBaFL9KdnHbCbcsryPd6QtSW4u9JVAMuILJmiECforD6TlWnLH2s1MNA0+"
+            + "TKMJj4DUTJZqFg7i3JcHYIe6jBsYzqVaWIXqznrG628OG+AUkdXU3x/7wNh1tXX8"
+            + "O7Hvnbsf6Ttvw59aNN8tYmynnQ4KsNJh6hhgb0M6aBAnMsqfkOv5dXi19omQPdjt"
+            + "/OGQVu6vpdq+dTWnGh6y8UY1PoXK+44wXiZJlRY+rrwY7pzV316G+C9dIYTKZOzl"
+            + "YJut8dCfiwi3nEvO7XhTLK32FGgqP7KMRTyagpef1lnbzy7xHBuIDWGo1bepL4jc"
+            + "xNHeZvsbigQFyFb/lBpefCsd6qED1liZLcF8yXDyfaclthVPziCl7nU1vViI6N8y"
+            + "yp+2L47xseCHHsWcZkTt18+D9+UWCVNMQwAeIGrDHeUhQh69InO50GuoGzYRur2F"
+            + "RJmFYNiGjxjV7XPFJbIytGkMkK+zITEo9P3ZlUL1yFwvtlFyHS2v4uUX5vzdPzvx"
+            + "L0CU4p2+wWRPNCirpKYio+ju1ABbqHNUKN3AjzBCACL+lLTDuoEc8GZL9GLO/CEV"
+            + "oDuV2FnK2pXHeH/G+cP0DcSCra5YvW4NLB2om2bEqlxpV1HumTdRovRMWA/9YJVV"
+            + "tpS/uO87MdkQYqmWbSjUferoZ8+X0vgCetB95mTOXY+10D66ecsEz/AxvF0nmRBB"
+            + "/hqwi+yR3zuLNBCE16oxr9T1+ztuW7pBqG4yKB572aBbtgrtlK9tR4LcRySDGkhp"
+            + "TzOVsM2jeRBoILxAZOkGhvyBXb8rU7Vq+mUXJ4pzwvlH5FBgdA1q3pjcFcj80tIu"
+            + "ZwA4rHldDa52rMsa6i86qbO+o56RxjCeM2lX/z5JcTxSaLdjc/50C/8c8sTVcQb/"
+            + "TBXd8MdFFl5ay85Q5/H0B/xTOvdT7i+HUgWmeeapIb8gSI6P7jzscXpQk+jsCm2z"
+            + "z89sE5Uxo3UtwCzdMpPM6PWT+cwLohTB7ddHnP55pBkZWK3AYqgSVwGNkybUaC08"
+            + "Y3bfVYDUbeS0NuUGEPrZJtd1ZCPcFxmKslbgSfi1acc/ndinFE00oSBR5vWKtRRn"
+            + "ppwIiGHO4CrMAuyLeuiaBN/163QfMchBdt9YFXQrq7MKLrS8oyu7Eurq5QpmgBtD"
+            + "kHyBM4UXnhlkTjpz/nBHwuPQ5dcy8J99dx8s4VfESAAAADoLIoUMCcsgsbIUo8pL"
+            + "fIyxt71wsl1SISYjT/gv09C6ZTN0bK6ssj54n8eO5uABYwDKXQAAaDK/NoMO0ssA"
+            + "CrCjHA9e620ORfBxK6rDcSIAQn+SjMsaD8ZUKf6PfNKKjoMjmgtH6aNXrF3xIeuZ"
+            + "SqBOVYd5k0hzyNZkKIegeT/ZREUiKKqT5BKD73VhjlOYgs6NTijttder1r72QbV/"
+            + "Dr5hO5MZQ74LEiyVCYmlnVf0sfBQBCzelx6eAHeDAXJW8TuQOOEa2yqX1JrS9WZJ"
+            + "iiquRzkoydybUiyGE3JFJxb3cxXcMl0PLy/Zy3D8oo4plBRA7NWvKw33gcoPHRbd"
+            + "AOABEwCkXQAAYBBZ8PEkHl2OnQNsM3zl0LgbL4y4EfHQ92ygAG9ixvncBlPSu2YG"
+            + "qn8RlVPrJAhuuL0XCUYc6vLL0Lkh4P0ctuSPQKPGgKO3E/toygdUEetgRd4lpt49"
+            + "jGTOGZ8VE2NE2wZ3gAhfjwj9MBDtoycYn9gHoMxNYsNIzUonDhrOtJi2El6c78lQ"
+            + "dpzvHAQLH3q9NFqCdQMyQFyiJ+WyR39bT7y0AAABBAYABAmEgS6A0oCsAAcLAQAE"
+            + "ISEBACEhAQAhIQEAFAMDARsEAQUABAEDAgIGAQAMgRSBZIfiiloACA0CCYfQCgFC"
+            + "yXldzbeFHAAABQIZDQAAAAAAAAAAAAAAAAAROQBrAG8AZABlAC0AbQBpAG4AaQAu"
+            + "AGIAaQBuAAAAdABlAGsAcwAtAG0AaQBuAGkALgB0AHgAdAAAABkCAAAUEgEAY6o2"
+            + "nc2O3QGQDzedzY7dARUKAQAggLCBIICwgQAA";
+    // Fixture 7z PPMd (p7zip), untuk penolakan jujur.
+    private static final String FIXTURE_PPMD =
+            "N3q8ryccAASmh1eQSQAAAAAAAABqAAAAAAAAANSrKhcAUBs6lbyOlzUGQpsmEAD4"
+            + "o0HHoDz9JwZNcsk8XOBH1asyxWUIBOn0XiTrk7eIqKz5AOq3hwAAAAAAAAAAAAAA"
+            + "AAAAAAAAAAAAAQQGAAEJSQAHCwEAASMDBAEFBgAAAQAMiigACAoBKTPhCQAABQEZ"
+            + "BQAAAAAAER8AdABlAGsAcwAtAGsAZQBjAGkAbAAuAHQAeAB0AAAAGQQAAAAAFAoB"
+            + "ALg44JrNjt0BFQYBACCAsIEAAA==";
 
     // Fixture ditulis py7zr 1.1.4 (encoder liblzma), isi berpola sama
     // dengan isiTxt()/lainTxt()/dataBin()/kosong.txt di atas, struktur

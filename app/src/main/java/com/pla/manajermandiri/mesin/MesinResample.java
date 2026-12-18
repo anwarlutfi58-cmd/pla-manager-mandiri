@@ -27,8 +27,14 @@ public final class MesinResample extends MesinAudioDasar {
     static float[] resampleLangkah(float[] in, double langkah,
                                    int framesKeluar) {
         int frames = in.length / 2;
+        if (framesKeluar < 0) framesKeluar = 0;
         float[] out = new float[framesKeluar * 2];
         if (frames == 0 || framesKeluar == 0) return out;
+        if (!Double.isFinite(langkah) || langkah <= 0) {
+            System.arraycopy(in, 0, out, 0,
+                    Math.min(in.length, out.length));
+            return out;
+        }
         double potong = Math.min(1.0, 1.0 / langkah) * 0.95;
         int lebar = (int) Math.ceil(32 / potong);
         int fase = 1024;

@@ -124,7 +124,7 @@ abstract class PdfReaderDasar extends Activity {
             kirim.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
                     | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
             aktivitas.startActivity(Intent.createChooser(kirim, "Bagikan File via"));
-            Ui.nadaSelesai(aktivitas);
+            Ui.nadaSelesai(aktivitas, Ui.NADA_KIRIM);
         } catch (Exception e) {
             Toast.makeText(aktivitas, "Gagal membagikan: " + e.getMessage(),
                     Toast.LENGTH_LONG).show();

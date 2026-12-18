@@ -11,8 +11,9 @@ public final class MesinNadaTempo extends MesinNadaTempoVocoder {
     /** Geser nada menurut faktor (1,5 chipmunk / 0,8 deep persis lama:
      *  formant IKUT bergeser, rubberband formant=shifted). */
     public static float[] pitchFaktor(float[] in, int fs, double faktor) {
-        if (faktor == 1.0) return in.clone();
-        double f = Math.max(0.25, Math.min(4.0, faktor));
+        double aman = MesinKolomSaklar.jepitAman(faktor, 0.25, 4.0, 1.0);
+        if (aman == 1.0) return in.clone();
+        double f = aman;
         return pitchMode(in, fs, 12 * Math.log(f) / Math.log(2), false);
     }
 
@@ -48,7 +49,7 @@ public final class MesinNadaTempo extends MesinNadaTempoVocoder {
 
     static float[] pitchMode(float[] in, int fs, double semitone,
                              boolean formantDipertahankan) {
-        double semi = Math.max(-12, Math.min(12, semitone));
+        double semi = MesinKolomSaklar.jepitAman(semitone, -12, 12, 0);
         if (semi == 0 || in.length == 0) return in.clone();
         double f = Math.pow(2, semi / 12.0);
         float[] regang = regangFase(in, fs, f, formantDipertahankan ? f : 1.0);
@@ -61,8 +62,10 @@ public final class MesinNadaTempo extends MesinNadaTempoVocoder {
      *  tempoFaktor 0,5 = separuh kecepatan (durasi 2x), 1,5 = 1,5x. */
     public static float[] nadaTempo(float[] in, int fs, double semitone,
                                     double tempoFaktor) {
-        double semi = Math.max(-12, Math.min(12, semitone));
-        double tempo = Math.max(0.2, Math.min(4.0, tempoFaktor));
+        // NaN dari kolom tidak sah tidak boleh jadi hasil kosong:
+        // nada NaN = 0 semitone, tempo NaN = 1,00x (suara asli).
+        double semi = MesinKolomSaklar.jepitAman(semitone, -12, 12, 0);
+        double tempo = MesinKolomSaklar.jepitAman(tempoFaktor, 0.2, 4.0, 1.0);
         if (in.length == 0 || (semi == 0 && tempo == 1.0)) return in.clone();
         if (semi == 0) {
             float[] out = regangFase(in, fs, 1.0 / tempo, 1.0);
@@ -80,7 +83,7 @@ public final class MesinNadaTempo extends MesinNadaTempoVocoder {
     /** Tempo tanpa mengubah nada: persen 50 = separuh kecepatan
      *  (durasi 2x), 100 = asli persis, 150 = 1,5x (durasi 0,67x). */
     public static float[] tempo(float[] in, int fs, double persen) {
-        double p = Math.max(20, Math.min(400, persen));
+        double p = MesinKolomSaklar.jepitAman(persen, 20, 400, 100);
         if (p == 100 || in.length == 0) return in.clone();
         float[] out = regangFase(in, fs, 100.0 / p, 1.0);
         jagaPuncak(in, out);

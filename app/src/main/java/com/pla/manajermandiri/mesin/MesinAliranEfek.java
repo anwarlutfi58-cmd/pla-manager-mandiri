@@ -1,0 +1,650 @@
+package com.pla.manajermandiri.mesin;
+
+/** Keadaan + proses per blok semua alat editor audio untuk
+ * pratinjau REAL TIME. Setiap metode membaca Parameter terkini
+ * pada blok itu juga: centang/kolom yang diubah Bos saat lagu
+ * berbunyi langsung berlaku pada blok berikutnya (≤1024 frame),
+ * tanpa render ulang, tanpa berhenti, tanpa salinan lagu penuh.
+ * Urutan tahap sama dengan rantai ekspor; ekspor tetap memakai
+ * rantai luring persis lama, berkas ini hanya pratinjau. */
+final class MesinAliranEfek extends MesinAliranDasar {
+    private final int fs;
+
+    // Pra-nada: pembersihan + dinamika
+    private final SaringanStereo takik50 = new SaringanStereo();
+    private final SaringanStereo takik100 = new SaringanStereo();
+    private final SaringanStereo desisLp = new SaringanStereo();
+    private final SaringanStereo hp1 = new SaringanStereo(), hp2 = new SaringanStereo();
+    private final SaringanStereo wm1 = new SaringanStereo(), wm2 = new SaringanStereo();
+    private float klikPrevL, klikPrevR;
+    private double envKomp, envGate, gainGate = 1;
+    private final SaringanStereo mbLp = new SaringanStereo();
+    private final SaringanStereo mbHpTengah = new SaringanStereo();
+    private final SaringanStereo mbLpTengah = new SaringanStereo();
+    private final SaringanStereo mbHp = new SaringanStereo();
+    private final float[] mbRendah, mbTengah, mbTinggi;
+    private final double[] envMb = new double[3];
+
+    // Pasca-nada
+    private double envAgc, gainAgc = 1, envPenstabil, gainPenstabil = 1;
+    private final GarisTunda tundaDoubler, tundaChorus;
+    private double faseChorus;
+    private final SaringanStereo whisperHp = new SaringanStereo();
+    private final SaringanStereo whisperLp = new SaringanStereo();
+    private double envBreath, gainBreath = 1;
+    private final SaringanStereo deessSibHp = new SaringanStereo();
+    private final SaringanStereo deessSibLp = new SaringanStereo();
+    private final SaringanStereo deessBadan1 = new SaringanStereo();
+    private final SaringanStereo deessBadan2 = new SaringanStereo();
+    private final SaringanStereo deessEq = new SaringanStereo();
+    private double envDeessS, envDeessB, dbDeess;
+    private final double[] phaserX = new double[8], phaserY = new double[8];
+    private double faseRobot, fase8d;
+    private final SaringanStereo telHp = new SaringanStereo(), telLp = new SaringanStereo();
+    private final SaringanStereo radioHp = new SaringanStereo(), radioLp = new SaringanStereo();
+    private double envRadio;
+    private final java.util.Random acakVinyl = new java.util.Random(12345);
+    private double klikVinyl;
+    private double gainVolume = 1;
+    private final SaringanStereo masterShelf = new SaringanStereo();
+    private final SaringanStereo[] eq = new SaringanStereo[16];
+    private double envLimiter, gainLimiter = 1;
+    private final Gema gemaRuangan, gemaUtama;
+    private double panKiri = 1, panKanan = 1;
+    private double envLoud, gainLoud = 1, puncakTerlihat = 0, gainPeak = 1;
+    private final GarisTunda tundaEko;
+    private double fase3d;
+    private final SaringanStereo[] xo = new SaringanStereo[5]; // 1W shelf+peak, 2-4W peak
+
+    MesinAliranEfek(int fs) {
+        this.fs = fs;
+        mbRendah = new float[2048]; mbTengah = new float[2048]; mbTinggi = new float[2048];
+        tundaDoubler = new GarisTunda(fs / 10);
+        tundaChorus = new GarisTunda(fs / 10);
+        tundaEko = new GarisTunda(fs * 3);
+        gemaRuangan = new Gema(fs);
+        gemaUtama = new Gema(fs);
+        for (int i = 0; i < 16; i++) eq[i] = new SaringanStereo();
+        for (int i = 0; i < 5; i++) xo[i] = new SaringanStereo();
+    }
+
+    void nolkan() {
+        SaringanStereo[] semua = {takik50, takik100, desisLp, hp1, hp2, wm1, wm2,
+                mbLp, mbHpTengah, mbLpTengah, mbHp, whisperHp, whisperLp,
+                deessSibHp, deessSibLp, deessBadan1, deessBadan2, deessEq,
+                telHp, telLp, radioHp, radioLp, masterShelf};
+        for (SaringanStereo s : semua) s.nolkan();
+        for (SaringanStereo s : eq) s.nolkan();
+        for (SaringanStereo s : xo) s.nolkan();
+        tundaDoubler.nolkan(); tundaChorus.nolkan(); tundaEko.nolkan();
+        gemaRuangan.nolkan(); gemaUtama.nolkan();
+        envKomp = envGate = envAgc = envPenstabil = envBreath = 0;
+        envRadio = envLimiter = envLoud = puncakTerlihat = 0;
+        envDeessS = envDeessB = dbDeess = 0;
+        gainGate = gainAgc = gainPenstabil = gainBreath = gainLimiter = 1;
+        gainVolume = gainLoud = gainPeak = panKiri = panKanan = 1;
+        java.util.Arrays.fill(envMb, 0);
+        java.util.Arrays.fill(phaserX, 0); java.util.Arrays.fill(phaserY, 0);
+    }
+
+    // ================= pra-nada =================
+    void pra(float[] buf, int frame, Parameter p) {
+        if (p.declick) declick(buf, frame);
+        if (p.dengung) {
+            takik50.pasang(50, 10, 0, Biquad.notch(fs, 50, 5));
+            takik100.pasang(100, 10, 0, Biquad.notch(fs, 100, 10));
+            takik50.proses(buf, frame); takik100.proses(buf, frame);
+            desisDinamis(buf, frame, 9000);
+        }
+        if (p.desis) desisDinamis(buf, frame, 11000);
+        if (p.highpass) {
+            hp1.pasang(80, 0, 0, Biquad.highPass(fs, 80, 0.7071));
+            hp2.pasang(80, 0, 0, Biquad.highPass(fs, 80, 0.7071));
+            hp1.proses(buf, frame); hp2.proses(buf, frame);
+        }
+        if (p.watermark) {
+            double f = Math.min(16000, fs * 0.45);
+            wm1.pasang(f, 0, 0, Biquad.lowPass(fs, f, 0.7071));
+            wm2.pasang(f, 0, 0, Biquad.lowPass(fs, f, 0.7071));
+            wm1.proses(buf, frame); wm2.proses(buf, frame);
+        }
+        if (p.kompresorAktif) kompresor(buf, frame, p);
+        if (p.multibandAktif) multiband(buf, frame, p);
+        if (p.gateAktif) gerbang(buf, frame, 0.02, true);
+    }
+
+    private void declick(float[] buf, int frame) {
+        for (int i = 0; i < frame; i++) {
+            float l = buf[i * 2], r = buf[i * 2 + 1];
+            if (Math.abs(l - klikPrevL) > 0.35) l = klikPrevL;
+            if (Math.abs(r - klikPrevR) > 0.35) r = klikPrevR;
+            buf[i * 2] = l; buf[i * 2 + 1] = r;
+            klikPrevL = l; klikPrevR = r;
+        }
+    }
+
+    /** Penekan desis: lowpass dinamis, makin tertutup saat sinyal
+     * pelan (desis terdengar), terbuka saat sinyal keras. */
+    private void desisDinamis(float[] buf, int frame, double fTerbuka) {
+        double rms = 0;
+        for (int i = 0; i < frame * 2; i++) rms += (double) buf[i] * buf[i];
+        rms = Math.sqrt(rms / Math.max(1, frame * 2));
+        double f = 3500 + (fTerbuka - 3500) * Math.min(1, rms / 0.15);
+        f = Math.min(f, fs * 0.45);
+        desisLp.pasang(Math.round(f / 250.0), 0, 0, Biquad.lowPass(fs, f, 0.7071));
+        desisLp.proses(buf, frame);
+    }
+
+    private void kompresor(float[] buf, int frame, Parameter p) {
+        double ambang = dbKeGain(jepit(p.ambangDb, -60, 0, -30));
+        double rasio = jepit(p.rasio, 1, 20, 5.5);
+        double serang = Math.exp(-1.0 / (jepit(p.attackMs, 1, 500, 100) / 1000.0 * fs));
+        double lepas = Math.exp(-1.0 / (jepit(p.releaseMs, 10, 2000, 500) / 1000.0 * fs));
+        for (int i = 0; i < frame; i++) {
+            double m = Math.max(Math.abs(buf[i * 2]), Math.abs(buf[i * 2 + 1]));
+            envKomp = m > envKomp ? serang * envKomp + (1 - serang) * m
+                    : lepas * envKomp + (1 - lepas) * m;
+            double g = 1;
+            if (envKomp > ambang && envKomp > 0) {
+                double lebihDb = 20 * Math.log10(envKomp / ambang);
+                g = dbKeGain(-lebihDb * (1 - 1.0 / rasio));
+            }
+            buf[i * 2] *= g; buf[i * 2 + 1] *= g;
+        }
+    }
+
+    private void multiband(float[] buf, int frame, Parameter p) {
+        double intensitas = jepit(p.intensitasMb, 0, 100, 50) / 100.0;
+        mbLp.pasang(200, 0, 0, Biquad.lowPass(fs, 200, 0.7071));
+        mbHpTengah.pasang(200, 0, 0, Biquad.highPass(fs, 200, 0.7071));
+        mbLpTengah.pasang(4000, 0, 0, Biquad.lowPass(fs, Math.min(4000, fs * 0.45), 0.7071));
+        mbHp.pasang(4000, 0, 0, Biquad.highPass(fs, Math.min(4000, fs * 0.45), 0.7071));
+        mbLp.prosesKe(buf, mbRendah, frame);
+        mbHpTengah.prosesKe(buf, mbTengah, frame);
+        mbLpTengah.proses(mbTengah, frame);
+        mbHp.prosesKe(buf, mbTinggi, frame);
+        float[][] pita = {mbRendah, mbTengah, mbTinggi};
+        double ambang = dbKeGain(-24 + intensitas * 12);
+        double rasio = 1 + intensitas * 5;
+        double makeup = 1 + intensitas * 0.5;
+        double koef = Math.exp(-1.0 / (0.05 * fs));
+        for (int b = 0; b < 3; b++) {
+            for (int i = 0; i < frame; i++) {
+                double m = Math.max(Math.abs(pita[b][i * 2]), Math.abs(pita[b][i * 2 + 1]));
+                envMb[b] = koef * envMb[b] + (1 - koef) * m;
+                double g = makeup;
+                if (envMb[b] > ambang && envMb[b] > 0)
+                    g *= dbKeGain(-20 * Math.log10(envMb[b] / ambang) * (1 - 1.0 / rasio));
+                pita[b][i * 2] *= g; pita[b][i * 2 + 1] *= g;
+            }
+        }
+        for (int i = 0; i < frame * 2; i++)
+            buf[i] = mbRendah[i] + mbTengah[i] + mbTinggi[i];
+    }
+
+    /** Gerbang derau/napas: di bawah ambang diredam landai. */
+    private void gerbang(float[] buf, int frame, double ambang, boolean utama) {
+        double koef = Math.exp(-1.0 / (0.01 * fs));
+        for (int i = 0; i < frame; i++) {
+            double m = Math.max(Math.abs(buf[i * 2]), Math.abs(buf[i * 2 + 1]));
+            if (utama) {
+                envGate = koef * envGate + (1 - koef) * m;
+                double target = envGate >= ambang ? 1 : 0.05;
+                gainGate += (target - gainGate) * 0.002;
+                buf[i * 2] *= gainGate; buf[i * 2 + 1] *= gainGate;
+            } else {
+                envBreath = koef * envBreath + (1 - koef) * m;
+                double target = envBreath >= ambang ? 1 : 0.2;
+                gainBreath += (target - gainBreath) * 0.002;
+                buf[i * 2] *= gainBreath; buf[i * 2 + 1] *= gainBreath;
+            }
+        }
+    }
+
+    // ================= pasca-nada =================
+    void pasca(float[] buf, int frame, Parameter p) {
+        if (p.penstabil && p.nadaSemitone != 0) penstabil(buf, frame);
+        // Vokal Pro
+        if (p.doubler) doubler(buf, frame);
+        if (p.whisper) {
+            whisperHp.pasang(1200, 0, 0, Biquad.highPass(fs, 1200, 0.7071));
+            double f = Math.min(7500, fs * 0.45);
+            whisperLp.pasang(f, 0, 0, Biquad.lowPass(fs, f, 0.7071));
+            whisperHp.proses(buf, frame); whisperLp.proses(buf, frame);
+            for (int i = 0; i < frame * 2; i++) buf[i] *= 1.4f;
+        }
+        if (p.breath) gerbang(buf, frame, 0.015, false);
+        if (p.deesser) deesser(buf, frame);
+        if (p.chorus) chorus(buf, frame);
+        if (p.karaoke) {
+            for (int i = 0; i < frame; i++) {
+                float s = (buf[i * 2] - buf[i * 2 + 1]) / 2f;
+                buf[i * 2] = s; buf[i * 2 + 1] = -s;
+            }
+        }
+        // Efek Spesial (chipmunk/deep/tape di tahap nada)
+        if (p.robot) robot(buf, frame);
+        if (p.telepon) bandpass(buf, frame, telHp, telLp, 300, 3000);
+        if (p.radio) radio(buf, frame);
+        if (p.delapanD) putarPan(buf, frame, 0.125, 1.0, true);
+        if (p.vinyl) vinyl(buf, frame);
+        // EQ & Master: volume, mastering sebelum EQ, EQ16, limiter
+        volumeMasterEq(buf, frame, p);
+        if (p.masteringPersen > 0 && p.ruanganIdx >= 1 && p.ruanganIdx <= 4) {
+            double[][] spec = {{0.9, 12, 7500, 0.22}, {1.6, 20, 6500, 0.28},
+                    {2.6, 32, 5200, 0.34}, {3.8, 45, 4200, 0.40}};
+            double[] sp = spec[p.ruanganIdx - 1];
+            gemaRuangan.proses(buf, frame, sp[0], sp[2], sp[3]);
+        }
+        // Stereo + Stereo Pro
+        stereo(buf, frame, p);
+        // Loudness
+        if (p.loudNorm || p.loudPeak || p.loudAgc) loudness(buf, frame, p);
+        // Echo & Reverb
+        if (p.ekoAktif) eko(buf, frame, p);
+        if (p.gemaAktif && p.ukuranRuangan > 0) {
+            double ukuran = jepit(p.ukuranRuangan, 0, 100, 50);
+            double lembut = jepit(p.kelembutanGema, 0, 100, 50);
+            gemaUtama.proses(buf, frame, 0.4 + ukuran / 100.0 * 2.6,
+                    9000 - lembut * 55, 0.15 + ukuran * 0.0035);
+        }
+        // 3D/Spatial
+        if (p.tigaDAktif && p.intensitas3d > 0) {
+            double hz = jepit(p.rotasiHz, 0.10, 2.0, 0.12);
+            double kuat = jepit(p.intensitas3d, 0, 100, 50) / 100.0;
+            if (p.arahUpDown) {
+                for (int i = 0; i < frame; i++) {
+                    fase3d += 2 * Math.PI * hz / fs;
+                    double g = (1 - kuat) + kuat * (0.55 + 0.45 * Math.sin(fase3d));
+                    buf[i * 2] *= g; buf[i * 2 + 1] *= g;
+                }
+            } else {
+                putarPan3d(buf, frame, hz, kuat);
+            }
+        }
+        // Crossover 4-Way
+        if (p.xoAktif) crossover(buf, frame, p);
+    }
+
+    private void penstabil(float[] buf, int frame) {
+        double koef = Math.exp(-1.0 / (0.150 * fs));
+        for (int i = 0; i < frame; i++) {
+            double m = Math.max(Math.abs(buf[i * 2]), Math.abs(buf[i * 2 + 1]));
+            envPenstabil = koef * envPenstabil + (1 - koef) * m;
+            double target = envPenstabil > 1e-6
+                    ? Math.max(0.25, Math.min(4.0, 0.45 / Math.max(envPenstabil, 0.05))) : 1;
+            gainPenstabil += (target - gainPenstabil) * 0.0005;
+            buf[i * 2] *= gainPenstabil; buf[i * 2 + 1] *= gainPenstabil;
+        }
+        limiterLangit(buf, frame, 0.95);
+    }
+
+    private void doubler(float[] buf, int frame) {
+        int tunda = Math.max(1, (int) (0.028 * fs));
+        for (int i = 0; i < frame; i++) {
+            float l = buf[i * 2], r = buf[i * 2 + 1];
+            buf[i * 2] = l * 0.85f + tundaDoubler.baca(tunda, 0) * 0.105f;
+            buf[i * 2 + 1] = r * 0.85f + tundaDoubler.baca(tunda, 1) * 0.105f;
+            tundaDoubler.tulis(l, r);
+        }
+    }
+
+    private void chorus(float[] buf, int frame) {
+        double dasar = 0.020 * fs, goyang = 0.007 * fs;
+        for (int i = 0; i < frame; i++) {
+            float l = buf[i * 2], r = buf[i * 2 + 1];
+            faseChorus += 2 * Math.PI * 0.8 / fs;
+            double t = dasar + goyang * Math.sin(faseChorus);
+            buf[i * 2] = l * 0.7f + tundaChorus.bacaHalus(t, 0) * 0.3f;
+            buf[i * 2 + 1] = r * 0.7f + tundaChorus.bacaHalus(t * 1.13, 1) * 0.3f;
+            tundaChorus.tulis(l, r);
+        }
+    }
+
+    /** De-esser dinamis persis algoritma luring: detektor sibilan
+     * bandpass 5-8 kHz x1,9 lawan badan lowpass 4 kHz, penekanan
+     * peaking 6,3 kHz Q0,9 sampai -12 dB, dB dihaluskan. */
+    private void deesser(float[] buf, int frame) {
+        double fSibLp = Math.min(8000, fs * 0.45);
+        double fBadan = Math.min(4000, fs * 0.4);
+        deessSibHp.pasang(5000, 0, 0, Biquad.highPass(fs, 5000, 0.7071));
+        deessSibLp.pasang(fSibLp, 0, 0, Biquad.lowPass(fs, fSibLp, 0.7071));
+        deessBadan1.pasang(fBadan, 0, 0, Biquad.lowPass(fs, fBadan, 0.7071));
+        deessBadan2.pasang(fBadan, 0, 0, Biquad.lowPass(fs, fBadan, 0.7071));
+        double serang = Math.exp(-1.0 / (0.0007 * fs));
+        double lepas = Math.exp(-1.0 / (0.030 * fs));
+        double koefSerang = 1 - Math.exp(-1.0 / (0.001 * fs));
+        double koefLepas = 1 - Math.exp(-1.0 / (0.040 * fs));
+        double pusat = Math.min(6300, fs * 0.40);
+        double w = 2 * Math.PI * pusat / fs;
+        double alpha = Math.sin(w) / (2 * 0.9), cw = Math.cos(w);
+        for (int i = 0; i < frame; i++) {
+            float l = buf[i * 2], r = buf[i * 2 + 1];
+            float sibL = deessSibLp.kiri.proses(deessSibHp.kiri.proses(l));
+            float sibR = deessSibLp.kanan.proses(deessSibHp.kanan.proses(r));
+            float badL = deessBadan2.kiri.proses(deessBadan1.kiri.proses(l));
+            float badR = deessBadan2.kanan.proses(deessBadan1.kanan.proses(r));
+            double ms = Math.max(Math.abs(sibL), Math.abs(sibR));
+            double mb = Math.max(Math.abs(badL), Math.abs(badR));
+            envDeessS = ms > envDeessS ? serang * envDeessS + (1 - serang) * ms
+                    : lepas * envDeessS + (1 - lepas) * ms;
+            envDeessB = mb > envDeessB ? serang * envDeessB + (1 - serang) * mb
+                    : lepas * envDeessB + (1 - lepas) * mb;
+            double sibKal = 1.9 * envDeessS;
+            double rasio = sibKal / Math.max(envDeessB, 1e-4);
+            double target = 0;
+            if (rasio > 0.5) {
+                double reduksi = Math.min(12, 1.2 * 20 * Math.log10(rasio / 0.5));
+                double faktor = Math.max(0, Math.min(1, (sibKal - 0.01) / 0.02));
+                target = -reduksi * faktor;
+            }
+            dbDeess += (target - dbDeess)
+                    * (target < dbDeess ? koefSerang : koefLepas);
+            double a = Math.pow(10, dbDeess / 40), a0 = 1 + alpha / a;
+            deessEq.kiri.b0 = deessEq.kanan.b0 = (1 + alpha * a) / a0;
+            deessEq.kiri.b1 = deessEq.kanan.b1 = -2 * cw / a0;
+            deessEq.kiri.b2 = deessEq.kanan.b2 = (1 - alpha * a) / a0;
+            deessEq.kiri.a1 = deessEq.kanan.a1 = -2 * cw / a0;
+            deessEq.kiri.a2 = deessEq.kanan.a2 = (1 - alpha / a) / a0;
+            buf[i * 2] = deessEq.kiri.proses(l);
+            buf[i * 2 + 1] = deessEq.kanan.proses(r);
+        }
+    }
+
+    private void robot(float[] buf, int frame) {
+        // Phaser 4 tingkat allpass bergoyang (robot lama phaser 0,4).
+        for (int i = 0; i < frame; i++) {
+            faseRobot += 2 * Math.PI * 0.5 / fs;
+            double g = 0.4 + 0.35 * Math.sin(faseRobot);
+            for (int kanal = 0; kanal < 2; kanal++) {
+                double x = buf[i * 2 + kanal];
+                double y = x;
+                for (int s = 0; s < 4; s++) {
+                    int idx = kanal * 4 + s;
+                    double keluar = -g * y + phaserX[idx] + g * phaserY[idx];
+                    phaserX[idx] = y; phaserY[idx] = keluar; y = keluar;
+                }
+                buf[i * 2 + kanal] = (float) (x * 0.5 + y * 0.5);
+            }
+        }
+    }
+
+    private void bandpass(float[] buf, int frame, SaringanStereo hp,
+                          SaringanStereo lp, double rendah, double tinggi) {
+        hp.pasang(rendah, 0, 0, Biquad.highPass(fs, rendah, 0.7071));
+        double f = Math.min(tinggi, fs * 0.45);
+        lp.pasang(f, 0, 0, Biquad.lowPass(fs, f, 0.7071));
+        hp.proses(buf, frame); lp.proses(buf, frame);
+    }
+
+    private void radio(float[] buf, int frame) {
+        bandpass(buf, frame, radioHp, radioLp, 400, 3400);
+        double koef = Math.exp(-1.0 / (0.02 * fs));
+        for (int i = 0; i < frame; i++) {
+            double m = Math.max(Math.abs(buf[i * 2]), Math.abs(buf[i * 2 + 1])) * 1.3;
+            envRadio = koef * envRadio + (1 - koef) * m;
+            double g = 1.3;
+            if (envRadio > 0.5) g *= dbKeGain(-20 * Math.log10(envRadio / 0.5) * 0.75);
+            buf[i * 2] *= g; buf[i * 2 + 1] *= g;
+        }
+    }
+
+    private void vinyl(float[] buf, int frame) {
+        for (int i = 0; i < frame; i++) {
+            if (acakVinyl.nextDouble() < 0.0004)
+                klikVinyl = (acakVinyl.nextDouble() - 0.5) * 0.5;
+            klikVinyl *= 0.82;
+            double desis = (acakVinyl.nextDouble() - 0.5) * 0.012;
+            buf[i * 2] = (float) (buf[i * 2] * 0.92 + klikVinyl + desis);
+            buf[i * 2 + 1] = (float) (buf[i * 2 + 1] * 0.92 + klikVinyl * 0.8 + desis);
+        }
+    }
+
+    private void volumeMasterEq(float[] buf, int frame, Parameter p) {
+        double targetVolume = 1;
+        boolean dorongan = false;
+        if (p.volumeAktif) {
+            double persen = jepit(p.volumePersen, 0, 200, 100);
+            targetVolume = persen / 100.0;
+            if (persen > 100) dorongan = true;
+        }
+        double mastering = jepit(p.masteringPersen, 0, 100, 0) / 100.0;
+        if (mastering > 0) {
+            dorongan = true;
+            double f = Math.min(8000, fs * 0.4);
+            masterShelf.pasang(Math.round(mastering * 20), 0, 0,
+                    Biquad.highShelf(fs, f, mastering * 3));
+        }
+        if (p.eqAktif) {
+            for (int i = 0; i < 16; i++) {
+                double db = jepit(p.eqDb[i], -15, 15, 0);
+                if (db > 0) dorongan = true;
+                eq[i].pasang(db, 0, 0, Biquad.peaking(fs,
+                        MesinEqCrossover.EQ16_FREK[i],
+                        MesinEqCrossover.EQ16_Q[i], db));
+            }
+        }
+        for (int i = 0; i < frame; i++) {
+            gainVolume += (targetVolume - gainVolume) * 0.002;
+            buf[i * 2] *= gainVolume; buf[i * 2 + 1] *= gainVolume;
+        }
+        if (mastering > 0) {
+            masterShelf.proses(buf, frame);
+            double dorong = 1 + mastering * 1.5;
+            for (int i = 0; i < frame * 2; i++) {
+                double x = buf[i] * dorong;
+                buf[i] = (float) (Math.tanh(x) / Math.tanh(dorong) * (0.7 + 0.3 * mastering));
+            }
+        }
+        if (p.eqAktif) for (int i = 0; i < 16; i++) {
+            if (jepit(p.eqDb[i], -15, 15, 0) != 0) eq[i].proses(buf, frame);
+        }
+        double limiter = jepit(p.limiterPersen, 0, 100, 0);
+        if (limiter > 0) {
+            double langit = dbKeGain(-limiter * 0.12); // 100% = -12 dB
+            limiterLangit(buf, frame, langit);
+        } else if (p.limiterPengaman && dorongan) {
+            limiterLangit(buf, frame, 0.95);
+        }
+    }
+
+    private void limiterLangit(float[] buf, int frame, double langit) {
+        double lepas = Math.exp(-1.0 / (0.08 * fs));
+        for (int i = 0; i < frame; i++) {
+            double m = Math.max(Math.abs(buf[i * 2]), Math.abs(buf[i * 2 + 1]));
+            envLimiter = Math.max(m, envLimiter * lepas);
+            double target = envLimiter > langit ? langit / envLimiter : 1;
+            gainLimiter = target < gainLimiter ? target
+                    : gainLimiter + (target - gainLimiter) * 0.001;
+            buf[i * 2] *= gainLimiter; buf[i * 2 + 1] *= gainLimiter;
+        }
+    }
+
+    private void stereo(float[] buf, int frame, Parameter p) {
+        double targetKiri = 1, targetKanan = 1;
+        if (p.panningAktif) {
+            double posisi = jepit(p.panningPoin, 0, 200, 100) - 100; // -100..100
+            targetKiri = posisi > 0 ? 1 - posisi / 100.0 : 1;
+            targetKanan = posisi < 0 ? 1 + posisi / 100.0 : 1;
+        }
+        double lebar = 0;
+        if (p.lebarAktif && p.lebarPersen > 0)
+            lebar = Math.max(lebar, jepit(p.lebarPersen, 0, 200, 0) / 100.0);
+        if (p.enhancerAktif && p.enhancerPersen > 0)
+            lebar = Math.max(lebar, jepit(p.enhancerPersen, 0, 100, 50) / 100.0);
+        boolean widener = p.widenerAktif
+                && (jepit(p.midPersen, 0, 200, 100) != 100
+                || jepit(p.sidePersen, 0, 200, 100) != 100);
+        double mid = widener ? jepit(p.midPersen, 0, 200, 100) / 100.0 : 1;
+        double side = widener ? jepit(p.sidePersen, 0, 200, 100) / 100.0 : 1;
+        if (lebar > 0) side *= 1 + lebar;
+        for (int i = 0; i < frame; i++) {
+            panKiri += (targetKiri - panKiri) * 0.002;
+            panKanan += (targetKanan - panKanan) * 0.002;
+            double l = buf[i * 2], r = buf[i * 2 + 1];
+            if (side != 1 || mid != 1) {
+                double m = (l + r) / 2 * mid, s = (l - r) / 2 * side;
+                l = m + s; r = m - s;
+            }
+            if (p.tukarKanal) { double t = l; l = r; r = t; }
+            buf[i * 2] = (float) (l * panKiri);
+            buf[i * 2 + 1] = (float) (r * panKanan);
+        }
+    }
+
+    private void loudness(float[] buf, int frame, Parameter p) {
+        double koef = Math.exp(-1.0 / (0.4 * fs));
+        for (int i = 0; i < frame; i++) {
+            double l = buf[i * 2], r = buf[i * 2 + 1];
+            double m = Math.max(Math.abs(l), Math.abs(r));
+            puncakTerlihat = Math.max(puncakTerlihat * 0.99999, m);
+            envLoud = koef * envLoud + (1 - koef) * m * m;
+            double target = 1;
+            if (p.loudNorm) {
+                double rms = Math.sqrt(envLoud);
+                if (rms > 1e-5)
+                    target = Math.max(0.2, Math.min(5, dbKeGain(-14) / rms));
+            } else if (p.loudPeak) {
+                if (puncakTerlihat > 1e-5)
+                    target = Math.max(0.2, Math.min(5, dbKeGain(-1) / puncakTerlihat));
+            } else if (p.loudAgc) {
+                double rms = Math.sqrt(envLoud);
+                if (rms > 1e-5)
+                    target = Math.max(0.25, Math.min(4, 0.45 / Math.max(rms, 0.05)));
+            }
+            gainLoud += (target - gainLoud) * 0.0008;
+            buf[i * 2] *= gainLoud; buf[i * 2 + 1] *= gainLoud;
+        }
+    }
+
+    private void eko(float[] buf, int frame, Parameter p) {
+        int tunda = (int) Math.round(jepit(p.delayMs, 0, 2000, 1000) / 1000.0 * fs);
+        tunda = Math.max(1, Math.min(tunda, tundaEko.kapasitas() - 1));
+        double umpan = jepit(p.feedbackPersen, 0, 100, 0) / 100.0 * 0.75;
+        for (int i = 0; i < frame; i++) {
+            float l = buf[i * 2], r = buf[i * 2 + 1];
+            float el = tundaEko.baca(tunda, 0), er = tundaEko.baca(tunda, 1);
+            buf[i * 2] = l + el * 0.35f;
+            buf[i * 2 + 1] = r + er * 0.35f;
+            tundaEko.tulis((float) (l + el * umpan), (float) (r + er * umpan));
+        }
+    }
+
+    private void putarPan(float[] buf, int frame, double hz, double kuat,
+                          boolean delapan) {
+        for (int i = 0; i < frame; i++) {
+            fase8d += 2 * Math.PI * hz / fs;
+            double s = Math.sin(fase8d);
+            double gl = (1 - kuat) + kuat * (0.5 - 0.5 * s);
+            double gr = (1 - kuat) + kuat * (0.5 + 0.5 * s);
+            // Jaga level tengah: skala 2x pada kuat penuh seperti 8D lama.
+            buf[i * 2] *= gl * 2; buf[i * 2 + 1] *= gr * 2;
+        }
+    }
+
+    private void putarPan3d(float[] buf, int frame, double hz, double kuat) {
+        for (int i = 0; i < frame; i++) {
+            fase3d += 2 * Math.PI * hz / fs;
+            double s = Math.sin(fase3d);
+            double gl = (1 - kuat) + kuat * (0.5 - 0.5 * s) * 2;
+            double gr = (1 - kuat) + kuat * (0.5 + 0.5 * s) * 2;
+            buf[i * 2] *= gl; buf[i * 2 + 1] *= gr;
+        }
+    }
+
+    /** Crossover editor persis rumus luring: 1W low-shelf 5/6 dB +
+     * peaking Q1,4 2,5/6 dB di titik; 2-4W peaking lebar wilayah. */
+    private void crossover(float[] buf, int frame, Parameter p) {
+        double batas = fs * 0.45;
+        for (int w = 0; w < 4; w++) {
+            double vol = jepit(p.xoV[w], 0, 200, 0);
+            if (vol <= 0) continue;
+            double db = vol * 0.06;
+            double titik = MesinEqCrossover.xoFrekuensi(w, jepit(p.xoF[w], 0, 100, 0));
+            if (w == 0) {
+                double f = Math.min(titik, batas);
+                xo[0].pasang(Math.round(f), Math.round(db * 10), 0,
+                        Biquad.lowShelf(fs, f, db * 5 / 6));
+                xo[1].pasang(Math.round(f), Math.round(db * 10), 1,
+                        Biquad.peaking(fs, f, 1.4, db * 2.5 / 6));
+                xo[0].proses(buf, frame); xo[1].proses(buf, frame);
+            } else {
+                double low = MesinEqCrossover.XO_RENTANG[w][0];
+                double center = Math.min(Math.sqrt(low * titik), batas);
+                double widthOct = Math.max(0.4,
+                        Math.log(Math.max(1.0, titik / low)) / Math.log(2) * 0.75);
+                double q = 1.0 / (2 * Math.sinh(Math.log(2) / 2 * widthOct));
+                xo[w + 1].pasang(Math.round(center), Math.round(db * 10), w,
+                        Biquad.peaking(fs, center, q, db));
+                xo[w + 1].proses(buf, frame);
+            }
+        }
+    }
+
+    /** Gema Schroeder: 4 comb berumpan-balik + 2 allpass; ekor,
+     * kelembutan (lowpass comb) dan campuran basah dari kolom. */
+    static final class Gema {
+        private final GarisTunda[] comb = new GarisTunda[4];
+        private final GarisTunda[] allpass = new GarisTunda[2];
+        private final int[] tundaComb, tundaAllpass;
+        private final double[] lpCombL = new double[4], lpCombR = new double[4];
+        private final int fs;
+
+        Gema(int fs) {
+            this.fs = fs;
+            double skala = fs / 44100.0;
+            int[] dasarComb = {1557, 1617, 1491, 1422};
+            int[] dasarAp = {225, 556};
+            tundaComb = new int[4]; tundaAllpass = new int[2];
+            for (int i = 0; i < 4; i++) {
+                tundaComb[i] = Math.max(2, (int) (dasarComb[i] * skala));
+                comb[i] = new GarisTunda(tundaComb[i] + 2);
+            }
+            for (int i = 0; i < 2; i++) {
+                tundaAllpass[i] = Math.max(2, (int) (dasarAp[i] * skala));
+                allpass[i] = new GarisTunda(tundaAllpass[i] + 2);
+            }
+        }
+
+        void nolkan() {
+            for (GarisTunda g : comb) g.nolkan();
+            for (GarisTunda g : allpass) g.nolkan();
+            java.util.Arrays.fill(lpCombL, 0); java.util.Arrays.fill(lpCombR, 0);
+        }
+
+        void proses(float[] buf, int frame, double ekorDetik,
+                    double lpHz, double basah) {
+            double umpan = Math.max(0.3, Math.min(0.92,
+                    Math.pow(0.001, tundaComb[0] / (double) fs
+                            / Math.max(0.1, ekorDetik))));
+            double koefLp = Math.exp(-2 * Math.PI
+                    * MesinKolomSaklar.jepitAman(lpHz, 500, 16000, 6000) / fs);
+            double campur = MesinKolomSaklar.jepitAman(basah, 0, 0.8, 0.3);
+            for (int i = 0; i < frame; i++) {
+                float l = buf[i * 2], r = buf[i * 2 + 1];
+                double basahL = 0, basahR = 0;
+                for (int c = 0; c < 4; c++) {
+                    float dl = comb[c].baca(tundaComb[c], 0);
+                    float dr = comb[c].baca(tundaComb[c], 1);
+                    lpCombL[c] = dl * (1 - koefLp) + lpCombL[c] * koefLp;
+                    lpCombR[c] = dr * (1 - koefLp) + lpCombR[c] * koefLp;
+                    comb[c].tulis((float) (l + lpCombL[c] * umpan),
+                            (float) (r + lpCombR[c] * umpan));
+                    basahL += dl; basahR += dr;
+                }
+                basahL *= 0.25; basahR *= 0.25;
+                for (int a = 0; a < 2; a++) {
+                    float dl = allpass[a].baca(tundaAllpass[a], 0);
+                    float dr = allpass[a].baca(tundaAllpass[a], 1);
+                    double yl = -0.5 * basahL + dl;
+                    double yr = -0.5 * basahR + dr;
+                    allpass[a].tulis((float) (basahL + 0.5 * yl),
+                            (float) (basahR + 0.5 * yr));
+                    basahL = yl; basahR = yr;
+                }
+                buf[i * 2] = (float) (l * (1 - campur * 0.5) + basahL * campur);
+                buf[i * 2 + 1] = (float) (r * (1 - campur * 0.5) + basahR * campur);
+            }
+        }
+    }
+}

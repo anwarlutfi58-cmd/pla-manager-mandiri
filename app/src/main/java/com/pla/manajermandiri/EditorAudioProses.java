@@ -2,39 +2,33 @@ package com.pla.manajermandiri;
 
 import com.pla.manajermandiri.mesin.MesinAudio;
 
-/** Rantai proses semua alat aktif editor audio (urutan tahap persis lama)
- * dan proses pratinjau contoh 60 detik. */
+/** Rantai proses luring semua alat aktif editor audio untuk
+ * ekspor/nada dering (urutan tahap persis lama). Pratinjau Putar
+ * real time blok demi blok ada di EditorAudioPratinjau/MesinAliran,
+ * tanpa contoh 60 detik. */
 abstract class EditorAudioProses extends EditorAudioTab {
     // ================= proses semua alat aktif =================
     static final class Hasil { float[] pcm; int fs; boolean adaAlat; }
 
-    /** Pratinjau: contoh 60 detik dihitung dari AWAL POTONGAN (persis
-     *  lama: -ss mulai potong lalu -t 60), bukan dari awal berkas. */
-    Hasil prosesPratinjau() {
-        if (!c("contoh60")) return proses(pcm, fs);
-        double mulai = c("tab_potong") && n("potong_selesai") > 0
-                ? Math.max(0, n("potong_mulai")) : 0;
-        float[] segmen = MesinAudio.potong(pcm, fs, mulai, mulai + 60);
-        // Potongan sudah diterapkan pada segmen; jangan potong dua kali.
-        boolean tabPotong = c("tab_potong");
-        stateCentang.put("tab_potong", false);
-        try {
-            Hasil h = proses(segmen, fs);
-            if (h.pcm.length > 60L * h.fs * 2)
-                h.pcm = MesinAudio.potong(h.pcm, h.fs, 0, 60);
-            return h;
-        } finally {
-            stateCentang.put("tab_potong", tabPotong);
+    Hasil proses(float[] sumber, int fsAwal) {
+        return proses(sumber, fsAwal, false);
+    }
+
+    Hasil proses(float[] sumber, int fsAwal, boolean abaikanPotong) {
+        // Serial: pratinjau, ekspor, dan nada dering tidak pernah
+        // menjalankan vocoder bersamaan (akar memori habis/crash).
+        synchronized (kunciProses) {
+            return prosesDalam(sumber, fsAwal, abaikanPotong);
         }
     }
 
-    Hasil proses(float[] sumber, int fsAwal) {
+    Hasil prosesDalam(float[] sumber, int fsAwal, boolean abaikanPotong) {
         float[] cur = sumber;
         int f = fsAwal;
 
         // Potong: centang tab adalah alatnya sendiri; persis lama,
         // potongan hanya berlaku bila Waktu Selesai bukan 00:00:00.
-        if (c("tab_potong") && n("potong_selesai") > 0) {
+        if (!abaikanPotong && c("tab_potong") && n("potong_selesai") > 0) {
             cur = MesinAudio.potong(cur, f, Math.max(0, n("potong_mulai")),
                     n("potong_selesai"));
             if (cur.length == 0) cur = new float[2];
@@ -73,8 +67,13 @@ abstract class EditorAudioProses extends EditorAudioTab {
         // tidak boleh melewati sebelum tahap ini (hanya diturunkan,
         // tidak pernah dinormalisasi naik).
         if (c("tab_nada")) {
-            double kecepatan = (jepit(n("kecepatan"), 0, 100) + 50) / 100.0;
-            double nada = (jepit(n("nada"), 0, 100) - 50) / 10.0;
+            // Cadangan 50 = normal: nilai tak sah tidak jadi 0 poin.
+            double kecepatan = (com.pla.manajermandiri.mesin
+                    .MesinKolomSaklar.jepitAman(n("kecepatan"), 0, 100, 50)
+                    + 50) / 100.0;
+            double nada = (com.pla.manajermandiri.mesin
+                    .MesinKolomSaklar.jepitAman(n("nada"), 0, 100, 50)
+                    - 50) / 10.0;
             if (kecepatan != 1.0 || nada != 0) {
                 double puncakAwal = MesinAudio.puncak(cur);
                 double rmsAwal = MesinAudio.rms(cur);
@@ -252,6 +251,7 @@ abstract class EditorAudioProses extends EditorAudioTab {
     }
 
     static double jepit(double v, double lo, double hi) {
-        return Math.max(lo, Math.min(hi, v));
+        return com.pla.manajermandiri.mesin.MesinKolomSaklar
+                .jepitAman(v, lo, hi, lo);
     }
 }

@@ -24,10 +24,9 @@ public class EditorAudioActivity extends EditorAudioCrossover {
             xoF[i] = f > 0 ? jepit(f, 0, 100) : 0;
             xoV[i] = v > 0 ? jepit(v, 0, 200) : 0;
         }
-        // Ruangan mastering + contoh 60 detik + pilihan ekspor tersimpan.
+        // Ruangan mastering + pilihan ekspor tersimpan.
         ruanganIdx = Math.max(0, Math.min(RUANGAN.length - 1,
                 p.getInt("mastering_room", 0)));
-        stateCentang.put("contoh60", p.getBoolean("preview_limit_60", false));
         muatPilihanEkspor(p);
         gambar();
         // Berkas masuk persis lama: extra "file_path"/"path", data

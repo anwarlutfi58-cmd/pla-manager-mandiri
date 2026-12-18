@@ -71,7 +71,7 @@ public class PemisahSuaraActivity extends PemisahSuaraStatusAplikasi {
             if (kode == null || kode.toString().trim().isEmpty()) return;
             final PendingResult tertunda = goAsync();
             AdbMandiri.cobaKodePairing(context, kode.toString().trim(), (ok, pesan) -> {
-                if (ok) Ui.nadaSelesai(context);
+                if (ok) Ui.nadaSelesai(context, Ui.NADA_PEMISAH);
                 AdbMandiri.tutupNotifikasiPairing(context);
                 NotificationManager nm = (NotificationManager)
                         context.getSystemService(Context.NOTIFICATION_SERVICE);

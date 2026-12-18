@@ -213,13 +213,44 @@ abstract class BerkasKepalaDaftar extends BerkasDasar {
     // ===== Tandai =====
 
     List<File> berkasDitandai() {
+        // Tanpa f.exists() per berkas: pemeriksaan disk ribuan tanda
+        // di utas layar ikut membuat delay; berkas yang sudah hilang
+        // ditangani jujur di utas latar saat aksi dijalankan.
         List<File> hasil = new ArrayList<>();
-        for (String p : ditandai) {
-            File f = new File(p);
-            if (f.exists()) hasil.add(f);
-        }
+        for (String p : ditandai) hasil.add(new File(p));
         hasil.sort((a, b) -> a.getName().compareToIgnoreCase(b.getName()));
         return hasil;
+    }
+
+    /** Perbarui SATU baris tanda saja (centang + label TalkBack dari
+     * label dasar tersimpan, tanpa stat/format ulang). */
+    void perbaruiBarisTanda(String jalur) {
+        BarisTanda b = barisTanda.get(jalur);
+        if (b == null) return;
+        boolean on = ditandai.contains(jalur);
+        if (b.centang != null && b.centang.isChecked() != on)
+            b.centang.setChecked(on);
+        if (b.teksBaris != null && b.labelDasar != null)
+            b.teksBaris.setContentDescription(
+                    b.labelDasar + (on ? ", ditandai" : ""));
+    }
+
+    /** Hapus baris berkas terhapus dari daftar tampil seketika:
+     * barisnya dicabut, daftar lain tidak digambar ulang. */
+    void cabutBarisDariDaftar(List<File> berkas) {
+        Set<String> jalur = new HashSet<>();
+        for (File f : berkas) jalur.add(f.getAbsolutePath());
+        semuaBerkas.removeIf(f -> jalur.contains(f.getAbsolutePath()));
+        berkasTerurutKini.removeIf(f -> jalur.contains(f.getAbsolutePath()));
+        semuaMedia.removeIf(f -> jalur.contains(f.getAbsolutePath()));
+        butirKini.removeIf(f -> jalur.contains(f.getAbsolutePath()));
+        butirTersaringKategori.removeIf(
+                f -> jalur.contains(f.getAbsolutePath()));
+        for (String p : jalur) {
+            BarisTanda b = barisTanda.remove(p);
+            if (b != null && b.baris != null && wadahDaftar != null)
+                wadahDaftar.removeView(b.baris);
+        }
     }
 
     void tandaiSemua() {
@@ -233,7 +264,10 @@ abstract class BerkasKepalaDaftar extends BerkasDasar {
         modeTandai = true;
         ditandai.clear();
         if (!semua) ditandai.addAll(dapat);
-        gambarDaftar();
+        // Hanya centang/label baris tampil yang diselaraskan,
+        // daftar tidak dibangun ulang.
+        for (String jalur : new ArrayList<>(barisTanda.keySet()))
+            perbaruiBarisTanda(jalur);
         perbaruiUiPilihan();
     }
 
@@ -241,21 +275,26 @@ abstract class BerkasKepalaDaftar extends BerkasDasar {
         if (kategoriMode() && f.isDirectory()) return;
         modeTandai = true;
         ditandai.add(f.getAbsolutePath());
-        gambarDaftar();
+        perbaruiBarisTanda(f.getAbsolutePath());
         perbaruiUiPilihan();
     }
 
     void alihTanda(File f) {
         if (kategoriMode() && f.isDirectory()) return;
-        if (!ditandai.remove(f.getAbsolutePath())) ditandai.add(f.getAbsolutePath());
+        // Seketika: satu tanda = satu baris + bilah jumlah saja.
+        MesinDaftar.alihTanda(ditandai, f.getAbsolutePath());
         modeTandai = !ditandai.isEmpty();
-        gambarDaftar();
+        perbaruiBarisTanda(f.getAbsolutePath());
         perbaruiUiPilihan();
     }
 
     void tutupModeTandai() {
         modeTandai = false;
-        ditandai.clear();
+        if (!ditandai.isEmpty()) {
+            List<String> lama = new ArrayList<>(ditandai);
+            ditandai.clear();
+            for (String jalur : lama) perbaruiBarisTanda(jalur);
+        }
         perbaruiUiPilihan();
     }
 
@@ -298,9 +337,9 @@ abstract class BerkasKepalaDaftar extends BerkasDasar {
             if (!format.isEmpty()) sb.append(", format ").append(format);
             sb.append(", ").append(tanggalButir(f));
         }
-        if (ditandai.contains(f.getAbsolutePath())) sb.append(", ditandai");
         return sb.toString();
     }
+
 
     String metaButir(File f) {
         String format = ekstensi(f).toUpperCase(Locale.getDefault());
@@ -311,33 +350,32 @@ abstract class BerkasKepalaDaftar extends BerkasDasar {
 
     void gambarDaftar() {
         wadahDaftar.removeAllViews();
+        barisTanda.clear();
         List<File> daftar = kategoriMode() ? butirTersaringKategori : berkasTerurutKini;
         int sampai = MesinDaftar.sudahTampil(daftar.size(), halamanTampil);
         for (int i = 0; i < sampai; i++) {
             File f = daftar.get(i);
-            // Baris berkas PERSIS item_file.xml lama: padding 8dp,
-            // nama 15sp tebal maks 2 baris, jumlah folder 13sp di
-            // kanan baris nama, detail 12sp di bawahnya, tombol
-            // Opsi lainnya setinggi 40dp di kanan. Dulu satu tombol
-            // dua baris selebar layar (nama+detail sama besar,
-            // huruf kapital semua) sehingga terlihat besar-besar.
-            // Label TalkBack baris tetap labelButir utuh, satu kali.
+            // Baris berkas: padding 8dp, nama 15sp tebal maks
+            // 2 baris, jumlah folder 13sp, detail 12sp di bawahnya,
+            // lalu tombol centang di KANAN (nama dulu, geser, baru
+            // centang — Bos 18 Des 2026). TIDAK ada titik-tiga/Opsi
+            // lainnya per baris: Opsi lainnya hanya di bilah bawah
+            // sebelah Hapus saat menandai. Label TalkBack baris
+            // nama utuh satu kali, centang "Tandai <nama>".
             LinearLayout baris = new LinearLayout(this);
             baris.setOrientation(LinearLayout.HORIZONTAL);
             baris.setGravity(Gravity.CENTER_VERTICAL);
             int padBaris = Ui.dp(this, 8);
             baris.setPadding(padBaris, padBaris, padBaris, padBaris);
-            if (!kategoriMode()) {
-                CheckBox centang = new CheckBox(this);
-                centang.setContentDescription("Tandai " + f.getName());
-                centang.setChecked(ditandai.contains(f.getAbsolutePath()));
-                WarnaAksen.terapkan(this, centang);
-                centang.setOnClickListener(v -> alihTanda(f));
-                baris.addView(centang);
-            }
+            BarisTanda bt = new BarisTanda();
+            bt.baris = baris;
             LinearLayout teksBaris = new LinearLayout(this);
             teksBaris.setOrientation(LinearLayout.VERTICAL);
-            teksBaris.setContentDescription(labelButir(f));
+            bt.teksBaris = teksBaris;
+            bt.labelDasar = labelButir(f);
+            teksBaris.setContentDescription(bt.labelDasar
+                    + (ditandai.contains(f.getAbsolutePath())
+                            ? ", ditandai" : ""));
             teksBaris.setFocusable(true);
             teksBaris.setOnClickListener(v -> {
                 if (modeTandai) alihTanda(f);
@@ -380,22 +418,20 @@ abstract class BerkasKepalaDaftar extends BerkasDasar {
             }
             baris.addView(teksBaris, new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            if (!kategoriMode()) {
-                Button opsi = new Button(this);
-                opsi.setText("Opsi lainnya");
-                opsi.setContentDescription("Opsi lainnya");
-                WarnaAksen.terapkan(this, opsi);
-                opsi.setTextSize(12);
-                opsi.setAllCaps(false);
-                opsi.setMinHeight(Ui.dp(this, 40));
-                opsi.setMinimumHeight(Ui.dp(this, 40));
-                opsi.setMinWidth(0);
-                opsi.setMinimumWidth(0);
-                opsi.setPadding(Ui.dp(this, 8), 0, Ui.dp(this, 8), 0);
-                opsi.setOnClickListener(v -> menuBerkas(f));
-                baris.addView(opsi);
+            // Centang di kanan sesudah nama, di semua daftar
+            // (penjelajah, kategori, Unduhan). Folder asal kategori
+            // tidak ditandai, jadi tanpa centang.
+            if (!(kategoriMode() && f.isDirectory())) {
+                CheckBox centang = new CheckBox(this);
+                centang.setContentDescription("Tandai " + f.getName());
+                centang.setChecked(ditandai.contains(f.getAbsolutePath()));
+                WarnaAksen.terapkan(this, centang);
+                centang.setOnClickListener(v -> alihTanda(f));
+                baris.addView(centang);
+                bt.centang = centang;
             }
             wadahDaftar.addView(baris);
+            barisTanda.put(f.getAbsolutePath(), bt);
         }
         if (MesinDaftar.masihAda(daftar.size(), halamanTampil)) {
             int sisa = daftar.size() - sampai;

@@ -24,7 +24,11 @@ import java.util.Locale;
  * Pengubah suara: rekam mikrofon (izin runtime diminta dulu), efek
  * Robot/Tupai/Berat/Gema/Asli bisa diputar DAN disimpan semua, nama
  * berkas unik tidak menimpa. Nol pustaka orang lain.
- * Menu masuk "Pengubah Suara" ada di Beranda dekat PLA Edit Audio.
+ * Bukan menu Beranda bawaan (persis lama: efek robot/tupai/berat
+ * ada di editor audio tab Efek Spesial); layar ini hanya terbuka
+ * dari kartu Beranda bila Bos menyalakan sendiri saklar
+ * "Tampilkan Menu Pengubah Suara" di Pengaturan, Fitur dan Editor.
+ * Jangan tertukar dengan Pemisah Suara.
  */
 public class PengubahSuaraActivity extends Activity {
     static final String[] EFEK = {"Robot", "Tupai pitch naik",
@@ -214,7 +218,7 @@ public class PengubahSuaraActivity extends Activity {
                             + tujuan.getAbsolutePath();
                     info.setText(teks);
                     Ui.toast(this, teks);
-                    Ui.nadaSelesai(this);
+                    Ui.nadaSelesai(this, Ui.NADA_EDITOR_AUDIO);
                 });
             } catch (Exception e) {
                 runOnUiThread(() -> Ui.toast(this,

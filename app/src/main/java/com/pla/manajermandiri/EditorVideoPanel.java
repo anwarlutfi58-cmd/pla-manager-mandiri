@@ -60,13 +60,13 @@ abstract class EditorVideoPanel extends EditorVideoDasar {
         LinearLayout isi = new LinearLayout(this);
         Ui.judul(this, isi, "Video Studio Pro");
         Ui.tombol(this, isi, "▶️ Putar Hasil Video", v -> putarHasil());
-        Ui.tombol(this, isi, "🔧 Alat Video Lanjutan (Potong/Mute/GIF)",
+        Ui.tombol(this, isi, "🔧 Alat Video Lanjutan (Potong/Percepat)",
                 v -> dialogAlatLanjutan());
         Ui.tombol(this, isi, "📤 Ekspor Video", v -> dialogEkspor());
         String path = Ui.pathDariIntent(this, "video-masuk.mp4");
-        if (path == null || path.isEmpty()) {
-            Ui.tombol(this, isi, "Pilih Video", v -> pilih(50, "video/*", false));
-        }
+        // Tanpa tombol Pilih Video tersendiri di atas: memilih video
+        // sudah ada di daftar alat layar yang sama (alat "Video"),
+        // satu jalan saja supaya tidak dobel.
         info = Ui.teks(this, isi, "Belum ada media dipilih");
         pratinjau = new VideoView(this);
         pratinjau.setContentDescription("Pratinjau video");
@@ -115,6 +115,8 @@ abstract class EditorVideoPanel extends EditorVideoDasar {
                 tombolAlat[i].setContentDescription("Kompres ukuran video");
             else if (ALAT[i].equals("Putar Video"))
                 tombolAlat[i].setContentDescription("Putar video 90 derajat");
+            else if (ALAT[i].equals("Putar"))
+                tombolAlat[i].setContentDescription("Putar orientasi layar");
         }
     }
 
@@ -174,7 +176,20 @@ abstract class EditorVideoPanel extends EditorVideoDasar {
                     || (ALAT[i].equals("Jadikan GIF") && gifAktif);
             String label = aktif ? ALAT[i] + " (Aktif)" : ALAT[i];
             tombolAlat[i].setText(label);
-            tombolAlat[i].setContentDescription(label);
+            // Keterangan TalkBack khusus dipertahankan (tidak ditimpa
+            // label): "Putar" (orientasi) dan "Putar Video" (90
+            // derajat) fungsinya beda, harus terbaca beda.
+            String keterangan;
+            switch (ALAT[i]) {
+                case "Putar": keterangan = "Putar orientasi layar"; break;
+                case "Putar Video": keterangan = "Putar video 90 derajat"; break;
+                case "Ambil Suara": keterangan = "Ambil suara saja dari video"; break;
+                case "Ambil Gambar": keterangan = "Ambil gambar dari video"; break;
+                case "Kompres": keterangan = "Kompres ukuran video"; break;
+                default: keterangan = label;
+            }
+            tombolAlat[i].setContentDescription(aktif
+                    ? keterangan + ", aktif" : keterangan);
         }
     }
 

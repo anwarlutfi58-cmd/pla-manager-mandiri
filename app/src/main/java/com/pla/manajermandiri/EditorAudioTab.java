@@ -40,9 +40,9 @@ abstract class EditorAudioTab extends EditorAudioDasar {
     // Tab 1: Nada & Kecepatan
     void gambarTabNadaKecepatan(LinearLayout isi) {
         centang(isi, "tab_nada", "Aktifkan Nada dan Kecepatan");
-        Ui.teks(this, isi, "Penggeser di halaman ini bekerja bila kotak "
-                + "di atas dicentang. Menggeser penggeser akan mencentang "
-                + "kotak itu sendiri, jadi boleh langsung menggeser. Nada "
+        Ui.teks(this, isi, "Kolom angka di halaman ini bekerja bila kotak "
+                + "di atas dicentang. Mengubah kolom akan mencentang "
+                + "kotak itu sendiri, jadi boleh langsung mengubah angka. Nada "
                 + "mengubah tinggi rendah suara tanpa mengubah kecepatan. "
                 + "Kecepatan mengubah cepat lambat suara tanpa mengubah "
                 + "nada. Angka 50 berarti suara asli, tidak diubah.");

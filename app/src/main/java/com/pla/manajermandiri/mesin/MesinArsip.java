@@ -20,8 +20,9 @@ import java.util.zip.ZipEntry;
  * ada (persis lama, tanpa nama unik), tetapi jalur keluar folder
  * tujuan (../, zip-slip) ditolak demi keamanan. Nol berkas
  * terekstrak adalah galat, supaya pemanggil tidak membunyikan nada
- * sukses. RAR/7z asli (dikenali dari tanda tangannya) jujur belum
- * didukung; berkas .rar/.7z yang ternyata ZIP salah nama tetap
+ * sukses. RAR/7z asli (dikenali dari tanda tangannya) diteruskan
+ * ke MesinArsipRar7z (termasuk terkompresi dan 7z AES berkunci
+ * sandi); berkas .rar/.7z yang ternyata ZIP salah nama tetap
  * diekstrak sebagai ZIP.
  */
 public final class MesinArsip {
@@ -29,6 +30,16 @@ public final class MesinArsip {
 
     /** Ekstrak arsip ke folder tujuan. Mengembalikan jumlah berkas. */
     public static int ekstrak(File arsip, File tujuan) throws IOException {
+        return ekstrak(arsip, tujuan, null);
+    }
+
+    /**
+     * Ekstrak dengan kata sandi untuk 7z AES-256 (null = belum ada
+     * sandi; lihat MesinArsipRar7z.PerluSandiException dan
+     * SandiSalahException).
+     */
+    public static int ekstrak(File arsip, File tujuan, char[] sandi)
+            throws IOException {
         String nama = arsip.getName().toLowerCase(java.util.Locale.US);
         tujuan.mkdirs();
         if (nama.endsWith(".tar.gz") || nama.endsWith(".tgz")) {
@@ -57,9 +68,10 @@ public final class MesinArsip {
             }
             return 1;
         }
-        // RAR/7z asli: mesin RAR/7z mandiri (stored + LZMA/LZMA2/BCJ).
+        // RAR/7z asli: mesin RAR/7z mandiri (terkompresi + AES sandi).
         String jenisAsli = jenisRar7z(arsip);
-        if (jenisAsli != null) return MesinArsipRar7z.ekstrak(arsip, tujuan);
+        if (jenisAsli != null)
+            return MesinArsipRar7z.ekstrak(arsip, tujuan, sandi);
         // ZIP, dan percobaan terakhir untuk .rar/.7z salah nama.
         int n = 0;
         try (ZipInputStream z = new ZipInputStream(new FileInputStream(arsip))) {

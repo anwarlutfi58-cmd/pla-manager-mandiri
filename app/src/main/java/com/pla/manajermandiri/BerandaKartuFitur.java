@@ -108,14 +108,23 @@ abstract class BerandaKartuFitur extends BerandaLayar {
             Boolean bawaan = kartuBawaan.get(e.getKey());
             boolean tampil;
             if (bawaan == null) {
-                // Migrasi persis lama: kunci tampil belum ada ->
-                // ikut eq_enabled; tampil_equalizer = kunci mandiri
-                // sebelumnya, dibaca sebelum eq_enabled.
-                tampil = p.contains(e.getKey())
-                        ? p.getBoolean(e.getKey(), false)
-                        : p.contains("tampil_equalizer")
-                                ? p.getBoolean("tampil_equalizer", false)
-                                : p.getBoolean("eq_enabled", false);
+                // Saklar tampil terpisah dari saklar layanan, pola
+                // equalizer: Equalizer show_equalizer_on_home
+                // (migrasi tampil_equalizer, lalu eq_enabled);
+                // Pemisah Suara show_pemisah_on_home (migrasi ikut
+                // pemisah_aktif lama supaya tombol tidak hilang
+                // sendiri). Sesudah kunci tampil ada, mematikan
+                // layanan di dalam menu tidak menghilangkan tombol.
+                boolean pemisah = "show_pemisah_on_home".equals(e.getKey());
+                String kunciLama = pemisah ? null : "tampil_equalizer";
+                String kunciLayanan = pemisah ? "pemisah_aktif" : "eq_enabled";
+                tampil = com.pla.manajermandiri.mesin.MesinKolomSaklar
+                        .tampilKartu(p.contains(e.getKey()),
+                                p.getBoolean(e.getKey(), false),
+                                kunciLama != null && p.contains(kunciLama),
+                                kunciLama != null
+                                        && p.getBoolean(kunciLama, false),
+                                p.getBoolean(kunciLayanan, false));
             } else {
                 tampil = p.getBoolean(e.getKey(), bawaan);
             }

@@ -192,7 +192,7 @@ abstract class PemisahSuaraAdbDialog extends PemisahSuaraKeluaran {
                             (ok, pesan) ->
                             runOnUiThread(() -> {
                                 if (ok) {
-                                    Ui.nadaSelesai(this);
+                                    Ui.nadaSelesai(this, Ui.NADA_PEMISAH);
                                     Toast.makeText(this, "ADB tersambung. "
                                             + "Sesudah ini sambungan pulih "
                                             + "sendiri sesudah HP dinyalakan "

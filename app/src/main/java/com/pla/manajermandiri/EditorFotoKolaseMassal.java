@@ -164,7 +164,7 @@ abstract class EditorFotoKolaseMassal extends EditorFotoSimpan {
             runOnUiThread(() -> {
                 Ui.toast(this, "Selesai: " + jumlah + " dari " + daftar.size()
                         + " foto tersimpan di PlaProjects/Massal");
-                if (jumlah > 0) Ui.nadaSelesai(this);
+                if (jumlah > 0) Ui.nadaSelesai(this, Ui.NADA_EDITOR_FOTO);
             });
         }).start();
     }

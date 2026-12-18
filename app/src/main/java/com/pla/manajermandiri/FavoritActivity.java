@@ -116,7 +116,9 @@ public class FavoritActivity extends Activity {
                         .apply();
                 tampil();
             });
-            hapus.setContentDescription("Hapus");
+            // Label TalkBack menyebut berkasnya: tiap butir tombol
+            // Hapusnya sama, tanpa nama tidak bisa dibedakan.
+            hapus.setContentDescription("Hapus " + f.getName() + " dari Favorit");
         }
     }
 }

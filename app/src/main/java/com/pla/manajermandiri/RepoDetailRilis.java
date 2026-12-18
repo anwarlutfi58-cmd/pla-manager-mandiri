@@ -189,7 +189,7 @@ abstract class RepoDetailRilis extends RepoDetailUnduhApk {
                 return;
             }
             notifikasi("Unduhan selesai", berkas.getName());
-            Ui.nadaSelesai(this); // titik bunyi lama: aset rilis selesai diunduh
+            Ui.nadaSelesai(this, Ui.NADA_REPO_UNDUH); // titik bunyi lama: aset rilis selesai diunduh
             boolean apk = berkas.getName().toLowerCase(Locale.US).endsWith(".apk");
             String[] aksi = apk
                     ? new String[]{"Instal APK", "Bagikan APK", "Periksa Isi APK", "Tutup"}

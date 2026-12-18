@@ -81,7 +81,7 @@ abstract class AplikasiAksi extends AplikasiAksiDialog {
                         kirim.setClipData(ClipData.newRawUri("APK", uri));
                         kirim.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                         startActivity(Intent.createChooser(kirim, "Bagikan APK via"));
-                        Ui.nadaSelesai(this);
+                        Ui.nadaSelesai(this, Ui.NADA_KIRIM);
                     } catch (Exception e) {
                         Toast.makeText(this, "Gagal: " + e.getMessage(),
                                 Toast.LENGTH_SHORT).show();
@@ -121,7 +121,7 @@ abstract class AplikasiAksi extends AplikasiAksiDialog {
                     Toast.makeText(this, "Berhasil dicadangkan ke:\n"
                                     + tujuan.getAbsolutePath(),
                             Toast.LENGTH_LONG).show();
-                    Ui.nadaSelesai(this);
+                    Ui.nadaSelesai(this, Ui.NADA_APLIKASI);
                 });
             } catch (Exception e) {
                 runOnUiThread(() -> Toast.makeText(this,

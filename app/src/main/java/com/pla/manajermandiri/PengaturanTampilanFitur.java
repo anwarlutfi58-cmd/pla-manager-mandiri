@@ -76,7 +76,10 @@ abstract class PengaturanTampilanFitur extends PengaturanMenu {
         halaman("Fitur dan Editor", "fitur");
         saklar("Tampilkan Menu Edit Gambar", null, "tampil_edit_foto", false);
         saklar("Tampilkan Menu Edit Audio", null, "tampil_edit_audio", false);
-        saklar("Tampilkan Menu Pengubah Suara", null, "tampil_pengubah_suara", true);
+        // Bawaan MATI persis lama: Pengubah Suara bukan menu Beranda;
+        // hanya tampil bila Bos menyalakan saklar ini sendiri.
+        // (Beda dari Pemisah Suara: tombolnya di Suara dan Equalizer.)
+        saklar("Tampilkan Menu Pengubah Suara", null, "tampil_pengubah_suara", false);
         saklar("Tampilkan Menu Edit Video", null, "tampil_edit_video", false);
         saklar("Tampilkan Pembuat Aplikasi (PLA Buat APK) di Beranda & Manajer Aplikasi",
                 null, "tampil_buat_apk", false);

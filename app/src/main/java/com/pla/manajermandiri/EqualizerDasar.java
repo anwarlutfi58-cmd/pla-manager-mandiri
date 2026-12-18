@@ -14,7 +14,7 @@ import android.view.Gravity;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.LinearLayout;
-import android.widget.SeekBar;
+import android.widget.EditText;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -28,8 +28,8 @@ abstract class EqualizerDasar extends Activity {
     // ---------- jembatan antar-bagian (isi di berkas bagiannya) ----------
     abstract void nyalakanInduk();
     abstract void muatKeadaan();
-    abstract SeekBar penggeser(LinearLayout isi, int maks, int nilaiAwal, int langkahTombol,
-                               String keterangan, java.util.function.IntConsumer berubah);
+    abstract EditText kolomEq(LinearLayout isi, int bawah, int atas, int nilaiAwal,
+                              String keterangan, java.util.function.IntConsumer berubah);
     abstract void gambarLabelBass();
     abstract void gambarLabelWay(int way);
     abstract void gambarLabelPita(int pita);
@@ -73,19 +73,19 @@ abstract class EqualizerDasar extends Activity {
 
     Switch saklar;
 
-    SeekBar geserBass;
+    EditText kolomBass;
 
     TextView[] labelFrekWay = new TextView[4];
 
     TextView[] labelVolWay = new TextView[4];
 
-    SeekBar[] geserFrekWay = new SeekBar[4];
+    EditText[] kolomFrekWay = new EditText[4];
 
-    SeekBar[] geserVolWay = new SeekBar[4];
+    EditText[] kolomVolWay = new EditText[4];
 
     TextView[] labelPita = new TextView[32];
 
-    SeekBar[] geserPita = new SeekBar[32];
+    EditText[] kolomPita = new EditText[32];
 
     boolean abaikan = false;
 

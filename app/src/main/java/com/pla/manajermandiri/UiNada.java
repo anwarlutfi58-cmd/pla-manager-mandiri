@@ -22,21 +22,73 @@ import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.util.Locale;
 
-/** Bagian nada Ui: nada selesai persis CompletionSound lama.
- * Ubah nada selesai hanya di berkas ini.
+/** Bagian nada Ui: nada selesai berbeda-beda per aktivitas
+ * (melodinya di mesin/MesinSuara; jenis UMUM persis
+ * CompletionSound lama). Saklarnya tetap satu, prefs nada_selesai.
+ * Ubah pemutaran nada selesai hanya di berkas ini.
  * Kelas induk Ui, bukan kelas tersendiri. */
 abstract class UiNada extends UiPindai {
-    // ===== Nada selesai, persis CompletionSound lama =====
+    // ===== Nada selesai per aktivitas =====
     // Lewat MediaPlayer (jalur MEDIA, volume media) dari berkas WAV
-    // cache pla_selesai_v2.wav; bunyi baru MEMOTONG bunyi lama yang
-    // masih berbunyi. Bukan AudioTrack USAGE_ASSISTANCE_SONIFICATION.
+    // cache pla_selesai_v3_<jenis>.wav; bunyi baru MEMOTONG bunyi
+    // lama yang masih berbunyi. Bukan AudioTrack
+    // USAGE_ASSISTANCE_SONIFICATION. Saklar tetap satu untuk semua
+    // jenis: prefs nada_selesai.
+
+    // Jenis nada, diteruskan dari MesinSuara supaya pemanggil cukup
+    // menulis Ui.NADA_SALIN dan seterusnya.
+    public static final String NADA_UMUM =
+            com.pla.manajermandiri.mesin.MesinSuara.UMUM;
+    public static final String NADA_SALIN =
+            com.pla.manajermandiri.mesin.MesinSuara.SALIN;
+    public static final String NADA_PINDAH =
+            com.pla.manajermandiri.mesin.MesinSuara.PINDAH;
+    public static final String NADA_GANTI_NAMA =
+            com.pla.manajermandiri.mesin.MesinSuara.GANTI_NAMA;
+    public static final String NADA_HAPUS =
+            com.pla.manajermandiri.mesin.MesinSuara.HAPUS;
+    public static final String NADA_KIRIM =
+            com.pla.manajermandiri.mesin.MesinSuara.KIRIM;
+    public static final String NADA_BUAT =
+            com.pla.manajermandiri.mesin.MesinSuara.BUAT;
+    public static final String NADA_EKSTRAK =
+            com.pla.manajermandiri.mesin.MesinSuara.EKSTRAK;
+    public static final String NADA_ZIP =
+            com.pla.manajermandiri.mesin.MesinSuara.ZIP;
+    public static final String NADA_EDITOR_AUDIO =
+            com.pla.manajermandiri.mesin.MesinSuara.EDITOR_AUDIO;
+    public static final String NADA_EDITOR_FOTO =
+            com.pla.manajermandiri.mesin.MesinSuara.EDITOR_FOTO;
+    public static final String NADA_EDITOR_VIDEO =
+            com.pla.manajermandiri.mesin.MesinSuara.EDITOR_VIDEO;
+    public static final String NADA_PDF =
+            com.pla.manajermandiri.mesin.MesinSuara.PDF;
+    public static final String NADA_SEGARKAN =
+            com.pla.manajermandiri.mesin.MesinSuara.SEGARKAN;
+    public static final String NADA_PEMISAH =
+            com.pla.manajermandiri.mesin.MesinSuara.PEMISAH;
+    public static final String NADA_APLIKASI =
+            com.pla.manajermandiri.mesin.MesinSuara.APLIKASI;
+    public static final String NADA_SAMPAH =
+            com.pla.manajermandiri.mesin.MesinSuara.SAMPAH;
+    public static final String NADA_REPO_UNDUH =
+            com.pla.manajermandiri.mesin.MesinSuara.REPO_UNDUH;
+    public static final String NADA_REPO_UNGGAH =
+            com.pla.manajermandiri.mesin.MesinSuara.REPO_UNGGAH;
 
     private static volatile MediaPlayer pemutarNada;
 
+    /** Nada selesai umum (arpeggio lama) untuk yang tak terklasifikasi. */
     public static void nadaSelesai(Context c) {
+        nadaSelesai(c, NADA_UMUM);
+    }
+
+    /** Nada selesai khas satu aktivitas; jenis asing jatuh ke umum. */
+    public static void nadaSelesai(Context c, String jenis) {
         try {
             if (!prefs(c).getBoolean("nada_selesai", true)) return;
-            File wav = pastikanWav(c);
+            File wav = pastikanWav(c,
+                    com.pla.manajermandiri.mesin.MesinSuara.jenisNada(jenis));
             if (wav == null) return;
             lepasPemutarNada();
             MediaPlayer mp = new MediaPlayer();
@@ -59,12 +111,15 @@ abstract class UiNada extends UiPindai {
         pemutarNada = null;
     }
 
-    private static File pastikanWav(Context c) {
-        // Nama diberi versi (v2) supaya cache bunyi lama tidak dipakai lagi.
-        File out = new File(c.getCacheDir(), "pla_selesai_v2.wav");
+    private static File pastikanWav(Context c, String jenis) {
+        // Nama diberi versi (v3) dan jenis supaya cache bunyi lama
+        // (satu nada untuk semua) tidak dipakai lagi dan tiap
+        // aktivitas punya berkasnya sendiri.
+        File out = new File(c.getCacheDir(),
+                "pla_selesai_v3_" + jenis + ".wav");
         if (out.exists() && out.length() > 0) return out;
         try {
-            short[] pcm = com.pla.manajermandiri.mesin.MesinSuara.pcmNadaSelesai();
+            short[] pcm = com.pla.manajermandiri.mesin.MesinSuara.pcmNada(jenis);
             int sampleRate = com.pla.manajermandiri.mesin.MesinSuara.SAMPLE_RATE;
             try (FileOutputStream fos = new FileOutputStream(out)) {
                 tulisKepalaWav(fos, pcm.length * 2, sampleRate);

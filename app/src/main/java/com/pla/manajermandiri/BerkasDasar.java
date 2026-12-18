@@ -48,8 +48,8 @@ abstract class BerkasDasar extends Activity {
     abstract void jadikanZipBersama(List<File> berkas);
     abstract void ekstrakSatu(File f, boolean arsip);
     abstract void lihatIsiZip(File f);
-    abstract void dialogSalinPindahPenjelajah(List<File> berkas, boolean pindah);
-    abstract void salinPindahKategori(List<File> berkas, boolean pindah);
+    abstract void salinKePapan(List<File> berkas, boolean pindah);
+    abstract void gambarDaftar();
     abstract void tempelDiSini();
     abstract void mulaiTransfer(List<File> sumber, File folderTujuan, boolean pindah, Runnable selesai);
     abstract void notifBerkas(String judul, String pesan, long sembunyiMs);
@@ -89,6 +89,18 @@ abstract class BerkasDasar extends Activity {
 
     final Set<String> ditandai = new HashSet<>();
 
+    /** Baris yang sedang tampil, per jalur: menandai/menghapus tanda
+     * hanya memperbarui baris ini + bilah jumlah, TIDAK menggambar
+     * ulang seluruh daftar (itu sebab lemot/delay tiap tanda). */
+    static final class BarisTanda {
+        android.view.View baris;
+        CheckBox centang;
+        LinearLayout teksBaris;
+        String labelDasar;
+    }
+
+    final Map<String, BarisTanda> barisTanda = new HashMap<>();
+
     boolean modeTandai = false, resumePertama = true, sembunyiTitikTerakhir;
 
     Set<String> tersembunyiTerakhir = new HashSet<>();
@@ -96,6 +108,10 @@ abstract class BerkasDasar extends Activity {
     int halamanTampil = 1;
 
     final ExecutorService latar = Executors.newSingleThreadExecutor();
+
+    /** Hapus berkas ditandai antre sendiri, tidak menunggu
+     * pemindaian folder/MediaStore di utas latar bersama. */
+    final ExecutorService latarHapus = Executors.newSingleThreadExecutor();
 
     volatile int generasi = 0;
 
@@ -324,17 +340,24 @@ abstract class BerkasDasar extends Activity {
         int padPilihan = Ui.dp(this, 8);
         bilahPilihan.setPadding(padPilihan, padPilihan, padPilihan, padPilihan);
         bilahPilihan.setVisibility(View.GONE);
+        // Salin/Pindah bilah tandai masuk papan salinan (satu,
+        // banyak, folder sama saja): sesudahnya pengguna pergi
+        // memilih tujuan Memori Telepon/Kartu SD dan foldernya,
+        // bilah Tempel menunggu di bawah. Mode tandai ditutup
+        // supaya bilah tandai tidak tertutup bilah Tempel.
         tombolBaris(bilahPilihan, "Salin", v -> {
             List<File> f = berkasDitandai();
             if (f.isEmpty()) return;
-            if (kategoriMode()) salinPindahKategori(f, false);
-            else { dialogSalinPindahPenjelajah(f, false); tutupModeTandai(); }
+            salinKePapan(f, false);
+            tutupModeTandai();
+            gambarDaftar();
         });
         tombolBaris(bilahPilihan, kategoriMode() ? "Pindah" : "Pindahkan", v -> {
             List<File> f = berkasDitandai();
             if (f.isEmpty()) return;
-            if (kategoriMode()) salinPindahKategori(f, true);
-            else { dialogSalinPindahPenjelajah(f, true); tutupModeTandai(); }
+            salinKePapan(f, true);
+            tutupModeTandai();
+            gambarDaftar();
         });
         tombolBaris(bilahPilihan, "Ganti Nama", v -> {
             List<File> f = berkasDitandai();
@@ -348,7 +371,10 @@ abstract class BerkasDasar extends Activity {
             if (kategoriMode()) konfirmasiHapusKategori(f);
             else dialogHapusPenjelajah(f);
         });
-        tombolBaris(bilahPilihan, "Lainnya", v -> {
+        // Opsi lainnya HANYA di sini: bilah bawah sebelah Hapus,
+        // saat menandai. Menu berkas lama tetap terjangkau lewat
+        // tombol ini (satu tanda = menu berkas, banyak = menu banyak).
+        tombolBaris(bilahPilihan, "Opsi lainnya", v -> {
             List<File> f = berkasDitandai();
             if (f.size() == 1) menuBerkas(f.get(0));
             else if (f.size() > 1) menuBanyak(f);
@@ -394,13 +420,19 @@ abstract class BerkasDasar extends Activity {
 
     void perbaruiBilahTempel() {
         if (bilahTempel == null) return;
-        boolean tampil = !papanSalin.isEmpty()
-                && (!kategoriMode() || folderKategori != null);
+        // Bilah Tempel tidak hilang sendiri: selama papan salinan
+        // terisi ia tampil di layar Berkas mana pun (penjelajah
+        // Memori Telepon/Kartu SD folder mana pun, kategori),
+        // sampai ditempel berhasil atau Batalkan diketuk.
+        boolean tampil = !papanSalin.isEmpty();
         bilahTempel.setVisibility(tampil ? View.VISIBLE : View.GONE);
         if (tampil) {
             String label = "Tempel (" + papanSalin.size() + " berkas)";
             btnTempel.setText(label);
-            btnTempel.setContentDescription(label + " di folder ini");
+            btnTempel.setContentDescription(kategoriMode()
+                    && folderKategori == null
+                    ? label + ", pilih folder tujuan dulu"
+                    : label + " di folder ini");
         }
     }
 }

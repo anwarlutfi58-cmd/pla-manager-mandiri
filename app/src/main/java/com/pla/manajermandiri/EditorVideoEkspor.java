@@ -192,7 +192,7 @@ abstract class EditorVideoEkspor extends EditorVideoDialogEkspor {
                     if (mode == 0) {
                         Ui.toast(this, "\u2705 Berhasil! Tekan 'Putar Hasil Video'"
                                 + (cat != null ? ". " + cat : ""));
-                        Ui.nadaSelesai(this);
+                        Ui.nadaSelesai(this, Ui.NADA_EDITOR_VIDEO);
                         // Saklar reset sesudah ekspor sukses, persis lama.
                         balikAktif = false; muteAktif = false;
                         gifAktif = false; cepat2x = false;

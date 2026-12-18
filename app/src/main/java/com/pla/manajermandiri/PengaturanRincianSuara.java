@@ -85,8 +85,23 @@ abstract class PengaturanRincianSuara extends PengaturanDiagnostik {
         judulBagian("Suara Operasi Berkas", "Bagian Suara Operasi Berkas");
         saklarNadaSelesai();
         judulBagian("Pemisah Suara", null);
-        saklarToast("Aktifkan Pemisah Suara", null, "pemisah_aktif", false,
-                "Pemisah Suara diaktifkan.", "Pemisah Suara dimatikan.", false);
+        // Saklar ini HANYA memunculkan/menghilangkan tombol Pemisah
+        // Suara di Beranda (show_pemisah_on_home, pola equalizer).
+        // Ia tidak menyalakan/mematikan layanan — layanan dinyalakan
+        // saklar "Pisahkan suara aplikasi" di menu Pemisah Suara,
+        // dan mematikan layanan di sana tidak menghilangkan tombol.
+        // Migrasi: kunci tampil belum ada -> ikut pemisah_aktif lama.
+        boolean bawaanPisah = com.pla.manajermandiri.mesin
+                .MesinKolomSaklar.tampilKartu(
+                        Ui.prefs(this).contains("show_pemisah_on_home"),
+                        Ui.prefs(this).getBoolean("show_pemisah_on_home", false),
+                        false, false,
+                        Ui.prefs(this).getBoolean("pemisah_aktif", false));
+        saklarToast("Tampilkan Tombol Pemisah Suara di Beranda",
+                "Tampilkan Tombol Pemisah Suara di Beranda",
+                "show_pemisah_on_home", bawaanPisah,
+                "Tombol Pemisah Suara ditampilkan di Beranda.",
+                "Tombol Pemisah Suara disembunyikan dari Beranda.", false);
     }
 
     void saklarNadaSelesai() {

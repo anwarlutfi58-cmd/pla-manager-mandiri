@@ -12,8 +12,9 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.zip.*;
 
-/** Bagian ZIP/ekstrak/lihat isi dan salin-pindah (dialog tujuan, pemilih
- * folder, tempel papan salinan) layar Berkas. */
+/** Bagian ZIP/ekstrak/lihat isi dan tempel papan salinan layar
+ * Berkas. Salin/Pindah masuk papan (BerkasMenu.salinKePapan);
+ * tujuan dipilih dengan pergi ke foldernya lalu ketuk Tempel. */
 abstract class BerkasZipSalin extends BerkasMenu {
     // ===== ZIP / ekstrak / lihat isi =====
 
@@ -30,7 +31,7 @@ abstract class BerkasZipSalin extends BerkasMenu {
             runOnUiThread(() -> {
                 if (kategoriMode()) {
                     notifBerkas("ZIP selesai", "Berhasil", 3000);
-                    Ui.nadaSelesai(this);
+                    Ui.nadaSelesai(this, Ui.NADA_ZIP);
                     segarkanKategori();
                 } else {
                     muatFolder(folderKini);
@@ -63,7 +64,7 @@ abstract class BerkasZipSalin extends BerkasMenu {
                 } catch (Exception ignored) {}
                 runOnUiThread(() -> {
                     notifBerkas("ZIP selesai", keluar.getName(), 3000);
-                    Ui.nadaSelesai(this);
+                    Ui.nadaSelesai(this, Ui.NADA_ZIP);
                     tutupModeTandai();
                     gambarDaftar();
                 });
@@ -103,25 +104,46 @@ abstract class BerkasZipSalin extends BerkasMenu {
     }
 
     void ekstrakSatu(File f, boolean arsip) {
+        ekstrakDenganSandi(f, arsip, null);
+    }
+
+    void ekstrakDenganSandi(File f, boolean arsip, char[] sandi) {
         notifBerkas("Ekstrak", f.getName(), 3000);
         latar.execute(() -> {
             File tujuan = new File(f.getParentFile(), namaTanpaEkstensi(f.getName()));
             int jumlah = 0;
             String galat = null;
+            boolean perluSandi = false;
+            boolean sandiSalah = false;
             try {
-                jumlah = arsip ? MesinArsip.ekstrak(f, tujuan)
+                jumlah = arsip ? MesinArsip.ekstrak(f, tujuan, sandi)
                         : MesinBerkas.ekstrakZip(f, tujuan);
                 if (jumlah <= 0)
                     galat = "Arsip tidak berisi berkas yang bisa diekstrak.";
+            } catch (MesinArsipRar7z.PerluSandiException e) {
+                perluSandi = true;
+            } catch (MesinArsipRar7z.SandiSalahException e) {
+                sandiSalah = true;
             } catch (Exception e) {
-                // Jujur: 0 berkas / RAR / 7z asli gagal, tanpa nada
-                // dan tanpa toast sukses.
+                // Jujur: 0 berkas / varian belum terbukti gagal,
+                // tanpa nada dan tanpa toast sukses.
                 galat = e.getMessage() != null ? e.getMessage()
                         : "Ekstrak gagal: " + e.getClass().getSimpleName();
             }
             final String galatAkhir = galat;
             final int jumlahAkhir = jumlah;
+            final boolean perluSandiAkhir = perluSandi;
+            final boolean sandiSalahAkhir = sandiSalah;
             runOnUiThread(() -> {
+                if (perluSandiAkhir || sandiSalahAkhir) {
+                    // Arsip 7z AES terkunci: tanya kata sandi, nada
+                    // ekstrak hanya sesudah benar-benar berhasil.
+                    dialogSandiArsip(f, arsip, sandiSalahAkhir
+                            ? "Kata sandi salah \u2014 arsip ini belum bisa "
+                                    + "dibuka. Coba lagi, atau batalkan."
+                            : null);
+                    return;
+                }
                 if (galatAkhir != null) {
                     notifBerkas("Ekstrak gagal", galatAkhir, 5000);
                     Ui.toastPanjang(this, "Ekstrak gagal: " + galatAkhir);
@@ -132,7 +154,7 @@ abstract class BerkasZipSalin extends BerkasMenu {
                 if (kategoriMode()) {
                     notifBerkas("Ekstrak selesai",
                             "Berhasil, " + jumlahAkhir + " berkas", 3000);
-                    Ui.nadaSelesai(this);
+                    Ui.nadaSelesai(this, Ui.NADA_EKSTRAK);
                     segarkanKategori();
                 } else {
                     muatFolder(folderKini);
@@ -141,6 +163,30 @@ abstract class BerkasZipSalin extends BerkasMenu {
                 }
             });
         });
+    }
+
+    void dialogSandiArsip(File f, boolean arsip, String pesanGalat) {
+        EditText kolom = new EditText(this);
+        kolom.setHint("Kata sandi arsip");
+        kolom.setContentDescription("Kata sandi untuk membuka arsip ini");
+        kolom.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        kolom.setSingleLine(true);
+        AlertDialog.Builder pembangun = new AlertDialog.Builder(this)
+                .setTitle("Arsip Terkunci Kata Sandi")
+                .setView(kolom)
+                .setPositiveButton("Ekstrak", (d, w) ->
+                        ekstrakDenganSandi(f, arsip,
+                                kolom.getText().toString().toCharArray()))
+                .setNegativeButton("Batal", (d, w) -> {
+                    notifBerkas("Ekstrak dibatalkan",
+                            "Arsip terkunci kata sandi, belum diekstrak.",
+                            3000);
+                    Ui.toastPanjang(this, "Ekstrak dibatalkan: arsip "
+                            + "terkunci kata sandi, belum diekstrak.");
+                });
+        if (pesanGalat != null) pembangun.setMessage(pesanGalat);
+        pembangun.show();
     }
 
     void lihatIsiZip(File f) {
@@ -168,136 +214,6 @@ abstract class BerkasZipSalin extends BerkasMenu {
         });
     }
 
-    // ===== Salin/Pindah dialog tujuan + pemilih folder =====
-
-    void dialogSalinPindahPenjelajah(List<File> berkas, boolean pindah) {
-        String[] opsi = {"Memori Internal", "Kartu SD", "Folder Saat Ini"};
-        new AlertDialog.Builder(this)
-                .setTitle((pindah ? "Pindah " : "Salin ") + berkas.size() + " item ke...")
-                .setItems(opsi, (d, w) -> {
-                    File akar;
-                    if (w == 0) akar = Environment.getExternalStorageDirectory();
-                    else if (w == 1) akar = Penyimpanan.akarSdLama(this);
-                    else akar = folderKini;
-                    if (akar == null) {
-                        Ui.toast(this, "Kartu SD tidak ditemukan");
-                        return;
-                    }
-                    tampilPemilihFolder(akar, dipilih ->
-                            mulaiTransfer(berkas, dipilih, pindah,
-                                    () -> muatFolder(folderKini)));
-                })
-                .show();
-    }
-
-    void salinPindahKategori(List<File> berkas, boolean pindah) {
-        String[] opsi = {"Memori Internal", "Kartu SD", "Folder Unduhan"};
-        new AlertDialog.Builder(this)
-                .setTitle((pindah ? "Pindah " : "Salin ") + berkas.size() + " file ke...")
-                .setItems(opsi, (d, w) -> {
-                    File akar;
-                    if (w == 0) akar = Environment.getExternalStorageDirectory();
-                    else if (w == 1) akar = Penyimpanan.akarSdLama(this);
-                    else akar = Environment.getExternalStoragePublicDirectory(
-                            Environment.DIRECTORY_DOWNLOADS);
-                    if (akar == null) {
-                        Ui.toast(this, "Tujuan tidak tersedia");
-                        return;
-                    }
-                    tampilPemilihFolder(akar, dipilih ->
-                            mulaiTransfer(berkas, dipilih, pindah,
-                                    this::segarkanKategori));
-                })
-                .show();
-    }
-
-    interface PemilihFolder { void dipilih(File folder); }
-
-    void tampilPemilihFolder(File mulai, PemilihFolder pemilih) {
-        String akarInternal = Environment.getExternalStorageDirectory().getAbsolutePath();
-        File sd = Penyimpanan.akarSdLama(this);
-        String akarSd = sd != null ? sd.getAbsolutePath() : null;
-        String batas;
-        if (mulai.getAbsolutePath().equals(akarInternal)
-                || mulai.getAbsolutePath().startsWith(akarInternal + "/"))
-            batas = akarInternal;
-        else if (akarSd != null && (mulai.getAbsolutePath().equals(akarSd)
-                || mulai.getAbsolutePath().startsWith(akarSd + "/")))
-            batas = akarSd;
-        else batas = mulai.getAbsolutePath();
-
-        final File[] kini = {mulai};
-        List<File> entri = new ArrayList<>(); // null = naik
-        List<String> label = new ArrayList<>();
-        float kepadatan = getResources().getDisplayMetrics().density;
-        TextView teksJalur = new TextView(this);
-        teksJalur.setTextSize(14);
-        teksJalur.setPadding((int) (16 * kepadatan), (int) (12 * kepadatan),
-                (int) (16 * kepadatan), (int) (4 * kepadatan));
-        ListView daftar = new ListView(this);
-        ArrayAdapter<String> adapter = new ArrayAdapter<>(this,
-                android.R.layout.simple_list_item_1, label);
-        daftar.setAdapter(adapter);
-        LinearLayout wadah = new LinearLayout(this);
-        wadah.setOrientation(LinearLayout.VERTICAL);
-        wadah.addView(teksJalur);
-        wadah.addView(daftar, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                (int) (getResources().getDisplayMetrics().heightPixels * 0.45)));
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("Pilih Folder Tujuan")
-                .setView(wadah)
-                .setPositiveButton("Pilih folder ini", (d, w) -> pemilih.dipilih(kini[0]))
-                .setNegativeButton("Batal", null)
-                .create();
-        Runnable[] muatUlang = new Runnable[1];
-        muatUlang[0] = () -> {
-            File dir = kini[0];
-            String labelJalur = MesinPenyimpanan.labelPenyimpanan(
-                    dir.getAbsolutePath(), akarInternal, akarSd);
-            teksJalur.setText("Folder sekarang: " + labelJalur);
-            teksJalur.setContentDescription("Folder sekarang: " + labelJalur
-                    + ". Ketuk nama folder untuk masuk ke dalamnya, atau ketuk "
-                    + "tombol Pilih folder ini untuk memakai folder ini.");
-            latar.execute(() -> {
-                boolean titik = sembunyiTitik();
-                Set<String> sembunyi = tersembunyi();
-                List<File> sub = new ArrayList<>();
-                File[] anak = dir.listFiles();
-                if (anak != null) for (File a : anak) {
-                    if (!a.isDirectory()) continue;
-                    if (titik && jalurBertitik(a.getAbsolutePath())) continue;
-                    if (MesinDaftar.tersembunyiOlehPengguna(a.getAbsolutePath(), sembunyi))
-                        continue;
-                    sub.add(a);
-                }
-                sub.sort((a, b) -> a.getName().toLowerCase(Locale.US)
-                        .compareTo(b.getName().toLowerCase(Locale.US)));
-                runOnUiThread(() -> {
-                    if (!kini[0].equals(dir)) return;
-                    entri.clear();
-                    label.clear();
-                    if (!dir.getAbsolutePath().equals(batas)
-                            && dir.getParentFile() != null) {
-                        entri.add(null);
-                        label.add("Naik ke folder atas");
-                    }
-                    for (File a : sub) { entri.add(a); label.add(a.getName()); }
-                    adapter.notifyDataSetChanged();
-                });
-            });
-        };
-        daftar.setOnItemClickListener((parent, view, posisi, id) -> {
-            File tujuan = posisi < entri.size() ? entri.get(posisi) : null;
-            if (tujuan == null) {
-                if (kini[0].getParentFile() != null) kini[0] = kini[0].getParentFile();
-            } else kini[0] = tujuan;
-            muatUlang[0].run();
-        });
-        muatUlang[0].run();
-        dialog.show();
-    }
-
     // ===== Tempel papan salinan =====
 
     void tempelDiSini() {
@@ -315,9 +231,20 @@ abstract class BerkasZipSalin extends BerkasMenu {
             return;
         }
         File tujuan = kategoriMode() ? folderKategori : folderKini;
-        if (tujuan == null) return;
+        if (tujuan == null) {
+            // Akar kategori bukan folder tujuan: papan tetap terisi,
+            // arahkan ke folder tujuan di penjelajah.
+            Ui.toastPanjang(this, "Pilih folder tujuan dulu di Memori "
+                    + "Telepon atau Kartu SD, lalu ketuk Tempel.");
+            return;
+        }
         mulaiTransfer(butir, tujuan, pindah, () -> {
-            if (pindah && !BerkasTransfer.transferBerhenti && BerkasTransfer.transferGagal == 0) {
+            // Sesudah tempel berhasil papan bersih (salin maupun
+            // pindah). Berhenti/gagal/semua dilewati: papan tetap
+            // terisi supaya bisa dicoba di tujuan lain atau Batalkan.
+            if (!BerkasTransfer.transferBerhenti
+                    && BerkasTransfer.transferGagal == 0
+                    && BerkasTransfer.transferSelesai > 0) {
                 papanSalin.clear();
                 papanPindah = false;
             }

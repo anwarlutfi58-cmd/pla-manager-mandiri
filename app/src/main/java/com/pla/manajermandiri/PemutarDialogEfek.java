@@ -19,7 +19,7 @@ import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.widget.SeekBar;
+import android.widget.EditText;
 import android.widget.Switch;
 import android.widget.TextView;
 
@@ -52,9 +52,42 @@ abstract class PemutarDialogEfek extends PemutarEfekMesin {
         return t;
     }
 
+    /** Kolom angka dialog efek (bukan penggeser, Bos 18 Des 2026):
+     * berlaku seketika saat diketik, kosong/tidak sah diabaikan. */
+    EditText kolomDialog(LinearLayout isi, int bawah, int atas, int awal,
+                         String keterangan,
+                         java.util.function.IntConsumer berubah) {
+        EditText e = new EditText(this);
+        int nilaiAwal = com.pla.manajermandiri.mesin.MesinKolomSaklar
+                .jepitIntAman(awal, bawah, atas, bawah);
+        e.setText(String.valueOf(nilaiAwal));
+        e.setTextSize(14);
+        e.setMinHeight(Ui.dp(this, 48));
+        e.setPadding(Ui.dp(this, 12), Ui.dp(this, 8),
+                Ui.dp(this, 12), Ui.dp(this, 8));
+        e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER
+                | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+                | android.text.InputType.TYPE_NUMBER_FLAG_SIGNED);
+        e.setContentDescription(keterangan);
+        WarnaAksen.terapkan(this, e);
+        e.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int st, int c, int af) {}
+            public void onTextChanged(CharSequence s, int st, int b, int c) {}
+            public void afterTextChanged(android.text.Editable s) {
+                Double v = com.pla.manajermandiri.mesin.MesinKolomSaklar
+                        .parseKolom(s.toString());
+                if (v != null) berubah.accept(com.pla.manajermandiri
+                        .mesin.MesinKolomSaklar.jepitIntAman(
+                                v, bawah, atas, nilaiAwal));
+            }
+        });
+        isi.addView(e);
+        return e;
+    }
+
     /**
      * Dialog Efek Suara Pemutar persis lama: Equalizer Global
-     * menyala = penggeser global itu sendiri (32 pita + Bass Boost
+     * menyala = kolom global itu sendiri (32 pita + Bass Boost
      * Global, simpanan sama) + tombol layar global; mati =
      * Equalizer Pemutar + Penguat Bass Pemutar saja.
      */
@@ -73,9 +106,9 @@ abstract class PemutarDialogEfek extends PemutarEfekMesin {
         if (Ui.prefs(this).getBoolean("eq_enabled", false)) {
             kepalaDialog(isi, "Mengikuti Equalizer Global");
             catatanDialog(isi, "Equalizer Global sedang MENYALA. Suara pemutar "
-                    + "ini diproses oleh Equalizer Global, dan penggeser di "
+                    + "ini diproses oleh Equalizer Global, dan kolom di "
                     + "bawah ini adalah setelan Equalizer Global itu sendiri — "
-                    + "menggesernya mengubah setelan global saat itu juga. "
+                    + "mengubahnya mengubah setelan global saat itu juga. "
                     + "Equalizer Pemutar dan Penguat Bass Pemutar TIDAK ikut "
                     + "bekerja dalam keadaan ini, agar satu lagu tidak "
                     + "diproses dua kali.");
@@ -91,26 +124,16 @@ abstract class PemutarDialogEfek extends PemutarEfekMesin {
             labelBass.setText("Bass Boost Global: " + bassPersen + "%");
             labelBass.setPadding(0, 16, 0, 0);
             isi.addView(labelBass);
-            SeekBar geserBass = new SeekBar(this);
-            geserBass.setMax(1000);
-            geserBass.setProgress(bassPersen * 10);
-            geserBass.setContentDescription(
-                    "Penggeser Bass Boost Global, " + bassPersen + " persen");
-            geserBass.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-                public void onProgressChanged(SeekBar sb, int p, boolean dariPengguna) {
-                    if (!dariPengguna) return;
-                    Ui.prefs(PemutarDialogEfek.this).edit()
-                            .putInt("eq_bass_boost", p)
-                            .putInt("eq_bass_persen", p / 10).apply();
-                    EqualizerActivity.terapkanDariPrefs(PemutarDialogEfek.this);
-                    labelBass.setText("Bass Boost Global: " + (p / 10) + "%");
-                    sb.setContentDescription("Penggeser Bass Boost Global, "
-                            + (p / 10) + " persen");
-                }
-                public void onStartTrackingTouch(SeekBar sb) {}
-                public void onStopTrackingTouch(SeekBar sb) {}
-            });
-            isi.addView(geserBass);
+            kolomDialog(isi, 0, 100, bassPersen,
+                    "Kolom Bass Boost Global, " + bassPersen + " persen",
+                    persen -> {
+                        Ui.prefs(PemutarDialogEfek.this).edit()
+                                .putInt("eq_bass_boost", persen * 10)
+                                .putInt("eq_bass_persen", persen).apply();
+                        EqualizerActivity.terapkanDariPrefs(
+                                PemutarDialogEfek.this);
+                        labelBass.setText("Bass Boost Global: " + persen + "%");
+                    });
 
             for (int frek : FREK_GLOBAL) {
                 String teksFrek = frek >= 1000 ? (frek / 1000) + " kHz" : frek + " Hz";
@@ -119,33 +142,23 @@ abstract class PemutarDialogEfek extends PemutarEfekMesin {
                 label.setText(teksFrek + " : " + db + " dB");
                 label.setPadding(0, 16, 0, 0);
                 isi.addView(label);
-                SeekBar geser = new SeekBar(this);
-                geser.setMax(30);
-                geser.setProgress(db + 15);
-                geser.setContentDescription("Pita Equalizer Global " + teksFrek
-                        + ", " + db + " desibel");
-                geser.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-                    public void onProgressChanged(SeekBar sb, int p, boolean dariPengguna) {
-                        if (!dariPengguna) return;
-                        int dbBaru = p - 15;
-                        Ui.prefs(PemutarDialogEfek.this).edit()
-                                .putInt("eq_band_" + frek, dbBaru).apply();
-                        EqualizerActivity.terapkanDariPrefs(PemutarDialogEfek.this);
-                        label.setText(teksFrek + " : " + dbBaru + " dB");
-                        sb.setContentDescription("Pita Equalizer Global "
-                                + teksFrek + ", " + dbBaru + " desibel");
-                    }
-                    public void onStartTrackingTouch(SeekBar sb) {}
-                    public void onStopTrackingTouch(SeekBar sb) {}
-                });
-                isi.addView(geser);
+                kolomDialog(isi, -15, 15, db,
+                        "Kolom Pita Equalizer Global " + teksFrek
+                                + ", " + db + " desibel",
+                        dbBaru -> {
+                            Ui.prefs(PemutarDialogEfek.this).edit()
+                                    .putInt("eq_band_" + frek, dbBaru).apply();
+                            EqualizerActivity.terapkanDariPrefs(
+                                    PemutarDialogEfek.this);
+                            label.setText(teksFrek + " : " + dbBaru + " dB");
+                        });
             }
             Ui.tombol(this, isi, "Buka Layar Equalizer Global", v ->
                     startActivity(new Intent(this, EqualizerActivity.class)));
         } else {
             kepalaDialog(isi, "Equalizer Pemutar");
             catatanDialog(isi, "Hanya untuk musik yang diputar di aplikasi "
-                    + "ini. Menggeser pita langsung mengubah bunyi saat itu "
+                    + "ini. Mengubah kolom pita langsung mengubah bunyi saat itu "
                     + "juga, selagi lagu diputar.");
             LinearLayout wadahPita = new LinearLayout(this);
             wadahPita.setOrientation(LinearLayout.VERTICAL);
@@ -172,7 +185,7 @@ abstract class PemutarDialogEfek extends PemutarEfekMesin {
 
             kepalaDialog(isi, "Penguat Bass Pemutar");
             catatanDialog(isi, "Hanya untuk musik yang diputar di aplikasi "
-                    + "ini. Menggeser kekuatan langsung mengubah bunyi saat "
+                    + "ini. Mengubah kolom kekuatan langsung mengubah bunyi saat "
                     + "itu juga.");
             Switch saklarBass = new Switch(this);
             saklarBass.setText("Aktifkan Penguat Bass Pemutar");
@@ -184,27 +197,16 @@ abstract class PemutarDialogEfek extends PemutarEfekMesin {
             labelBass.setText("Bass Pemutar: " + bassPersen + "%");
             labelBass.setPadding(0, 12, 0, 0);
             isi.addView(labelBass);
-            SeekBar geserBass = new SeekBar(this);
-            geserBass.setMax(100);
-            geserBass.setProgress(bassPersen);
-            geserBass.setEnabled(bassPemutarAktif());
-            geserBass.setContentDescription(
-                    "Penggeser Bass Pemutar, " + bassPersen + " persen");
-            geserBass.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-                public void onProgressChanged(SeekBar sb, int p, boolean dariPengguna) {
-                    if (!dariPengguna) return;
-                    Ui.prefs(PemutarDialogEfek.this).edit()
-                            .putInt("player_bass_strength", p * 10)
-                            .putInt("player_bass_persen", p).apply();
-                    terapkanKekuatanBass();
-                    labelBass.setText("Bass Pemutar: " + p + "%");
-                    sb.setContentDescription("Penggeser Bass Pemutar, "
-                            + p + " persen");
-                }
-                public void onStartTrackingTouch(SeekBar sb) {}
-                public void onStopTrackingTouch(SeekBar sb) {}
-            });
-            isi.addView(geserBass);
+            EditText kolomBass = kolomDialog(isi, 0, 100, bassPersen,
+                    "Kolom Bass Pemutar, " + bassPersen + " persen",
+                    persen -> {
+                        Ui.prefs(PemutarDialogEfek.this).edit()
+                                .putInt("player_bass_strength", persen * 10)
+                                .putInt("player_bass_persen", persen).apply();
+                        terapkanKekuatanBass();
+                        labelBass.setText("Bass Pemutar: " + persen + "%");
+                    });
+            kolomBass.setEnabled(bassPemutarAktif());
             saklarBass.setOnCheckedChangeListener((v, on) -> {
                 Ui.prefs(this).edit().putBoolean("player_bass_enabled", on)
                         .putBoolean("player_bass_aktif", on).apply();
@@ -216,7 +218,7 @@ abstract class PemutarDialogEfek extends PemutarEfekMesin {
                 } else {
                     lepasBassPemutar();
                 }
-                geserBass.setEnabled(on);
+                kolomBass.setEnabled(on);
             });
         }
 

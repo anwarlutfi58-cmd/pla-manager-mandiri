@@ -169,7 +169,13 @@ abstract class BerandaLayar extends BerandaDasar {
                 "image/*", KODE_PILIH_GAMBAR));
         kartuFitur("PLA Edit Audio", "tampil_edit_audio", false, v -> pilihBerkas(
                 "audio/*", KODE_PILIH_AUDIO));
-        kartuFitur("Pengubah Suara", "tampil_pengubah_suara", true,
+        // Pengubah Suara TIDAK tampil bawaan di Beranda (persis
+        // lama: tidak ada menu Beranda Pengubah Suara; efek robot/
+        // tupai/berat ada di editor audio tab Efek Spesial). Kartu
+        // ini hanya muncul bila Bos menyalakan sendiri saklar
+        // "Tampilkan Menu Pengubah Suara" di Pengaturan, Fitur dan
+        // Editor. Jangan tertukar dengan Pemisah Suara di bawah.
+        kartuFitur("Pengubah Suara", "tampil_pengubah_suara", false,
                 v -> buka(PengubahSuaraActivity.class));
         kartuFitur("PLA Edit Video", "tampil_edit_video", false,
                 v -> buka(EditorVideoActivity.class));
@@ -181,7 +187,12 @@ abstract class BerandaLayar extends BerandaDasar {
         // tampilnya, menyembunyikannya tidak menghentikan layanan.
         kartuFitur("Equalizer 32 Band", "show_equalizer_on_home", null,
                 v -> buka(EqualizerActivity.class));
-        kartuFitur("Pemisah Suara", "pemisah_aktif", false,
+        // Tombol Pemisah Suara mengikuti HANYA saklar Pengaturan
+        // (show_pemisah_on_home, pola equalizer); saklar di dalam
+        // menu Pemisah Suara (pemisah_aktif) hanya menyalakan/
+        // mematikan layanannya, tidak menghilangkan tombol ini.
+        // Migrasi: kunci tampil belum ada -> ikut pemisah_aktif lama.
+        kartuFitur("Pemisah Suara", "show_pemisah_on_home", null,
                 v -> buka(PemisahSuaraActivity.class));
 
         // Mini player pemutar terakhir PERSIS lama: melayang di

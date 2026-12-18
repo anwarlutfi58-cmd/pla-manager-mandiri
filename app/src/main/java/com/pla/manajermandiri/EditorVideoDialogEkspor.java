@@ -59,20 +59,15 @@ abstract class EditorVideoDialogEkspor extends EditorVideoBerkas {
             Ui.toast(this, "Pilih video dulu lewat tombol \uD83C\uDFAC di baris alat!");
             return;
         }
-        String[] alat = {"Potong Video (Trim)", "Hapus Suara (Mute)",
-                "Percepat Video 2x", "Jadikan GIF"};
+        // Hanya pilihan lain: Mute dan Jadikan GIF sudah ada di
+        // daftar alat layar yang sama, tidak diulang di sini.
+        String[] alat = {"Potong Video (Trim)", "Percepat Video 2x"};
         new AlertDialog.Builder(this).setTitle("Alat Video Lanjutan")
                 .setItems(alat, (d, w) -> {
                     if (w == 0) dialogTrim();
-                    else if (w == 1) {
-                        muteAktif = true; segarkanSaklar();
-                        Ui.toast(this, "Suara akan dihapus saat ekspor");
-                    } else if (w == 2) {
+                    else {
                         cepat2x = true;
                         Ui.toast(this, "Video akan dipercepat 2x saat ekspor");
-                    } else {
-                        gifAktif = true; segarkanSaklar();
-                        Ui.toast(this, "Video akan diubah jadi GIF saat ekspor");
                     }
                 }).show();
     }

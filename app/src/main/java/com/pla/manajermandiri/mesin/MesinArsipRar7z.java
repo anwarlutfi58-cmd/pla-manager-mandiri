@@ -13,27 +13,79 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.zip.CRC32;
+import java.util.zip.CheckedOutputStream;
 
 /**
  * Ekstrak RAR dan 7z buatan sendiri (nol pustaka orang), pelengkap
  * {@link MesinArsip} yang menangani ZIP/TAR/GZ. Yang didukung:
- * RAR4 tersimpan (metode 0x30), RAR5 tersimpan (metode 0), dan 7z
- * dengan penyandi Copy, LZMA, LZMA2 (decoder LZMA ditulis sendiri
- * dari spesifikasi format: range coder, literal/match/rep), serta
- * saringan Delta dan BCJ x86 (03 03 01 03) dalam rantai penyandi.
- * Varian lain (RAR
- * terkompresi, 7z PPMd/BCJ2/BZip2/Deflate/AES, kepala terenkripsi,
- * multi-volume) ditolak dengan IOException yang menyebut variannya
- * persis, supaya pemanggil bisa memberi tahu pengguna apa adanya.
- * Jalur keluar folder tujuan (../, zip-slip) ditolak. CRC32 berkas
- * diperiksa bila arsip menyediakannya. Ekstrak menggabung ke folder
- * tujuan dan menimpa berkas yang sudah ada, persis MesinArsip.
+ * RAR4 tersimpan dan terkompresi LZ (metode 0x30-0x35, versi
+ * algoritma 29, solid, saringan Delta/E8/E8E9/RGB/Audio), RAR5
+ * tersimpan dan terkompresi (metode 0-5, solid), dan 7z folder
+ * graf penyandi umum multi-aliran dengan penyandi Copy, LZMA,
+ * LZMA2, Deflate, BZip2, BCJ2, saringan Delta dan BCJ x86, serta
+ * AES-256 berkunci sandi (termasuk kepala terenkripsi) bila sandi
+ * diberikan. Varian yang belum terbukti (blok PPM RAR4, saringan
+ * Itanium RAR4, penyandi PPMd 7z, blok BZip2 acak sangat lama,
+ * multi-volume, kepala RAR terenkripsi) ditolak dengan IOException
+ * berbahasa Indonesia yang menyebut variannya persis. Jalur keluar
+ * folder tujuan (../, zip-slip) ditolak. CRC32 berkas diperiksa
+ * bila arsip menyediakannya. Ekstrak menggabung ke folder tujuan
+ * dan menimpa berkas yang sudah ada, persis MesinArsip.
  */
 public final class MesinArsipRar7z {
     private MesinArsipRar7z() {}
 
+    /** Arsip 7z AES-256 memerlukan kata sandi yang belum diberikan. */
+    public static final class PerluSandiException extends IOException {
+        public PerluSandiException(String pesan) { super(pesan); }
+    }
+
+    /** Kata sandi yang diberikan tidak membuka arsip 7z AES-256. */
+    public static final class SandiSalahException extends IOException {
+        public SandiSalahException(String pesan) { super(pesan); }
+    }
+
+    /** Keadaan bersama satu ekstrak: sandi dan tanda AES ditemui. */
+    static final class Konteks {
+        final char[] sandi;
+        boolean adaAes;
+        Konteks(char[] sandi) { this.sandi = sandi; }
+    }
+
     /** Ekstrak arsip RAR/7z ke folder tujuan. Mengembalikan jumlah berkas. */
     public static int ekstrak(File arsip, File tujuan) throws IOException {
+        return ekstrak(arsip, tujuan, null);
+    }
+
+    /**
+     * Ekstrak dengan kata sandi untuk 7z AES-256 (null = belum ada
+     * sandi; arsip terkunci lalu melempar {@link PerluSandiException},
+     * sandi yang tidak membuka melempar {@link SandiSalahException}).
+     */
+    public static int ekstrak(File arsip, File tujuan, char[] sandi)
+            throws IOException {
+        Konteks konteks = new Konteks(sandi);
+        try {
+            return ekstrakDalam(arsip, tujuan, konteks);
+        } catch (PerluSandiException | SandiSalahException e) {
+            throw e;
+        } catch (IOException e) {
+            // AES dibuka dengan sandi tetapi isinya tidak utuh:
+            // penyebabnya sandi salah (atau arsip rusak). Penolakan
+            // varian dan jalur berbahaya tetap apa adanya.
+            String pesan = e.getMessage() == null ? "" : e.getMessage();
+            if (sandi != null && konteks.adaAes
+                    && !pesan.contains("belum bisa")
+                    && !pesan.contains("jalur berbahaya"))
+                throw new SandiSalahException("Kata sandi arsip salah "
+                        + "atau arsip 7z AES-256 rusak; arsip belum "
+                        + "bisa dibuka.");
+            throw e;
+        }
+    }
+
+    private static int ekstrakDalam(File arsip, File tujuan,
+            Konteks konteks) throws IOException {
         byte[] tanda = new byte[8];
         int baca = 0;
         try (InputStream in = new FileInputStream(arsip)) {
@@ -60,7 +112,7 @@ public final class MesinArsipRar7z {
         if (baca >= 6 && tanda[0] == 0x37 && tanda[1] == 0x7A
                 && tanda[2] == (byte) 0xBC && tanda[3] == (byte) 0xAF
                 && tanda[4] == 0x27 && tanda[5] == 0x1C)
-            return ekstrak7z(arsip, tujuan);
+            return ekstrak7z(arsip, tujuan, konteks);
         throw new IOException("Arsip ini bukan RAR/7z (tanda tangannya "
                 + "tidak cocok) sehingga tidak bisa diekstrak mesin "
                 + "arsip RAR/7z mandiri.");
@@ -98,6 +150,14 @@ public final class MesinArsipRar7z {
             sisa -= r;
         }
         return crc.getValue();
+    }
+
+    /** Aliran keluaran yang membuang semua byte (keadaan solid tetap jalan). */
+    static OutputStream aliranBuang() {
+        return new OutputStream() {
+            @Override public void write(int b) {}
+            @Override public void write(byte[] b, int off, int len) {}
+        };
     }
 
     static void lewatiTepat(InputStream in, long ukuran) throws IOException {
@@ -139,10 +199,12 @@ public final class MesinArsipRar7z {
         return v;
     }
 
-    // ================= RAR4 (tersimpan) =================
+    // ================= RAR4 (tersimpan + terkompresi LZ) =================
 
     static int ekstrakRar4(File arsip, File tujuan) throws IOException {
         int jumlah = 0;
+        boolean arsipSolid = false;
+        DekoderRar4 dekoder = new DekoderRar4();
         try (InputStream in = new BufferedInputStream(
                 new FileInputStream(arsip), 65536)) {
             lewatiTepat(in, 7); // tanda tangan = blok penanda 0x72
@@ -174,6 +236,7 @@ public final class MesinArsipRar7z {
                 }
                 if (jenis == 0x7B) break; // blok akhir
                 if (jenis == 0x73) { // kepala utama
+                    arsipSolid = (bendera & 0x0008) != 0;
                     if ((bendera & 0x0080) != 0)
                         throw new IOException("RAR4 dengan kepala terenkripsi "
                                 + "(sandi) belum bisa diekstrak mesin mandiri.");
@@ -184,15 +247,17 @@ public final class MesinArsipRar7z {
                     lewatiTepat(in, ukuranTambahan);
                     continue;
                 }
-                // Kepala berkas: isi sisaKepala mulai PACK_SIZE.
-                if (sisaKepala.length < 25)
+                // Kepala berkas: ADD_SIZE adalah PACK_SIZE, jadi
+                // sisaKepala mulai di UNP_SIZE (bukan PACK_SIZE).
+                if (sisaKepala.length < 21)
                     throw new IOException("Kepala berkas RAR4 rusak.");
-                long ukuranPaket = u32le(sisaKepala, 0);
-                long ukuranAsli = u32le(sisaKepala, 4);
-                long crcBerkas = u32le(sisaKepala, 9);
-                int metode = sisaKepala[18] & 0xFF;
-                int ukuranNama = u16le(sisaKepala, 19);
-                int pos = 25;
+                long ukuranPaket = ukuranTambahan;
+                long ukuranAsli = u32le(sisaKepala, 0);
+                long crcBerkas = u32le(sisaKepala, 5);
+                int versiUnp = sisaKepala[13] & 0xFF;
+                int metode = sisaKepala[14] & 0xFF;
+                int ukuranNama = u16le(sisaKepala, 15);
+                int pos = 21;
                 if ((bendera & 0x0100) != 0) { // berkas besar
                     if (sisaKepala.length < pos + 8 + ukuranNama)
                         throw new IOException("Kepala berkas RAR4 rusak.");
@@ -219,31 +284,36 @@ public final class MesinArsipRar7z {
                     lewatiTepat(in, ukuranPaket);
                     continue;
                 }
-                if (metode != 0x30)
-                    throw new IOException("RAR4 terkompresi (metode 0x"
-                            + hex((byte) metode) + ", algoritma RAR) belum "
-                            + "bisa diekstrak mesin mandiri; yang didukung "
-                            + "baru RAR4 tersimpan (metode 0x30).");
-                if (ukuranPaket != ukuranAsli)
-                    throw new IOException("Arsip RAR4 rusak: ukuran tersimpan "
-                            + "tidak sama dengan ukuran asli berkas \""
-                            + nama + "\".");
                 File keluar = berkasAman(tujuan, nama);
-                if (keluar.getCanonicalPath()
-                        .equals(tujuan.getCanonicalPath())) {
-                    lewatiTepat(in, ukuranPaket);
-                    continue;
+                boolean buang = keluar.getCanonicalPath()
+                        .equals(tujuan.getCanonicalPath());
+                if (!buang) {
+                    File induk = keluar.getParentFile();
+                    if (induk != null) induk.mkdirs();
                 }
-                File induk = keluar.getParentFile();
-                if (induk != null) induk.mkdirs();
-                long crc;
-                try (OutputStream out = new FileOutputStream(keluar)) {
-                    crc = salinTepat(in, out, ukuranPaket);
+                // Semua berkas bukan folder lewat dekoder (termasuk
+                // tersimpan dan kosong) supaya kamus solid utuh.
+                boolean solid = arsipSolid && (bendera & 0x0010) != 0;
+                CRC32 crc = new CRC32();
+                OutputStream dasarKeluar = buang ? aliranBuang()
+                        : new FileOutputStream(keluar);
+                try (OutputStream out = new CheckedOutputStream(dasarKeluar, crc)) {
+                    if (metode == 0x30 && versiUnp != 29) {
+                        // Tersimpan versi lama: salin apa adanya.
+                        if (ukuranPaket != ukuranAsli)
+                            throw new IOException("Arsip RAR4 rusak: "
+                                    + "ukuran tersimpan tidak sama dengan "
+                                    + "ukuran asli berkas \"" + nama + "\".");
+                        salinTepat(in, out, ukuranPaket);
+                    } else {
+                        dekoder.dekode(in, ukuranPaket, ukuranAsli, metode,
+                                versiUnp, solid, out);
+                    }
                 }
-                if (crc != crcBerkas)
+                if (crc.getValue() != crcBerkas)
                     throw new IOException("CRC32 berkas \"" + nama
                             + "\" tidak cocok; arsip RAR4 rusak.");
-                jumlah++;
+                if (!buang) jumlah++;
             }
         }
         if (jumlah == 0)
@@ -317,7 +387,7 @@ public final class MesinArsipRar7z {
         return s;
     }
 
-    // ================= RAR5 (tersimpan) =================
+    // ================= RAR5 (tersimpan + terkompresi) =================
 
     /** Pembaca vint RAR5 / UINT64 7z dari larik byte. */
     static final class Pembaca {
@@ -381,6 +451,7 @@ public final class MesinArsipRar7z {
 
     static int ekstrakRar5(File arsip, File tujuan) throws IOException {
         int jumlah = 0;
+        DekoderRar5 dekoder = new DekoderRar5();
         try (InputStream in = new BufferedInputStream(
                 new FileInputStream(arsip), 65536)) {
             lewatiTepat(in, 8); // tanda tangan
@@ -437,6 +508,7 @@ public final class MesinArsipRar7z {
                         ? u32le(p.ambil(4), 0) : -1;
                 long infoKompresi = p.vint();
                 int metode = (int) ((infoKompresi >> 7) & 0x7);
+                p.vint(); // sistem operasi tuan rumah
                 long panjangNama = p.vint();
                 if (panjangNama > p.sisa())
                     throw new IOException("Kepala berkas RAR5 rusak (nama).");
@@ -474,32 +546,34 @@ public final class MesinArsipRar7z {
                     lewatiTepat(in, ukuranData);
                     continue;
                 }
-                if (metode != 0)
-                    throw new IOException("RAR5 terkompresi (metode " + metode
-                            + ", algoritma RAR) belum bisa diekstrak mesin "
-                            + "mandiri; yang didukung baru RAR5 tersimpan "
-                            + "(metode 0).");
-                if ((benderaBerkas & 0x0008) == 0
-                        && ukuranData != ukuranAsli)
-                    throw new IOException("Arsip RAR5 rusak: ukuran tersimpan "
-                            + "tidak sama dengan ukuran asli berkas \""
-                            + nama + "\".");
+                if ((benderaBerkas & 0x0008) != 0 && metode != 0)
+                    throw new IOException("RAR5 terkompresi dengan ukuran "
+                            + "asli tidak diketahui di kepala berkas \""
+                            + nama + "\" belum bisa diekstrak mesin "
+                            + "mandiri.");
                 File keluar = berkasAman(tujuan, nama);
-                if (keluar.getCanonicalPath()
-                        .equals(tujuan.getCanonicalPath())) {
-                    lewatiTepat(in, ukuranData);
-                    continue;
+                boolean buang = keluar.getCanonicalPath()
+                        .equals(tujuan.getCanonicalPath());
+                if (!buang) {
+                    File induk = keluar.getParentFile();
+                    if (induk != null) induk.mkdirs();
                 }
-                File induk = keluar.getParentFile();
-                if (induk != null) induk.mkdirs();
-                long crc;
-                try (OutputStream out = new FileOutputStream(keluar)) {
-                    crc = salinTepat(in, out, ukuranData);
+                // Semua berkas bukan folder lewat dekoder (termasuk
+                // tersimpan dan kosong) supaya kamus solid utuh.
+                if ((benderaBerkas & 0x0008) != 0)
+                    ukuranAsli = ukuranData; // tersimpan, ukuran tak diketahui
+                boolean solid = (infoKompresi & 0x40) != 0;
+                CRC32 crc = new CRC32();
+                OutputStream dasarKeluar = buang ? aliranBuang()
+                        : new FileOutputStream(keluar);
+                try (OutputStream out = new CheckedOutputStream(dasarKeluar, crc)) {
+                    dekoder.dekode(in, ukuranData, ukuranAsli,
+                            infoKompresi, solid, out);
                 }
-                if (crcBerkas >= 0 && crc != crcBerkas)
+                if (crcBerkas >= 0 && crc.getValue() != crcBerkas)
                     throw new IOException("CRC32 berkas \"" + nama
                             + "\" tidak cocok; arsip RAR5 rusak.");
-                jumlah++;
+                if (!buang) jumlah++;
             }
         }
         if (jumlah == 0)
@@ -519,7 +593,7 @@ public final class MesinArsipRar7z {
     static final class Folder7z {
         final List<Penyandi7z> penyandi = new ArrayList<>();
         int[][] pasanganIkat = new int[0][]; // [indeksMasuk, indeksKeluar]
-        int indeksMasukPaket; // aliran masuk global yang menerima data paket
+        int[] daftarMasukPaket = new int[0]; // masukan global penerima paket, urutan berkas
         long[] ukuranKeluarPenyandi = new long[0];
         long ukuranBongkar;
         long crc;
@@ -552,19 +626,23 @@ public final class MesinArsipRar7z {
         final List<Berkas7z> berkas = new ArrayList<>();
     }
 
-    /** Aliran masuk terbatas di atas RandomAccessFile. */
+    /** Aliran masuk terbatas pada sejumlah byte dari aliran dasar. */
     static final class AliranTerbatas extends InputStream {
-        private final RandomAccessFile raf;
+        private final InputStream dasar;
         long sisa;
 
-        AliranTerbatas(RandomAccessFile raf, long ukuran) {
-            this.raf = raf;
+        AliranTerbatas(InputStream dasar, long ukuran) {
+            this.dasar = dasar;
             this.sisa = ukuran;
+        }
+
+        @Override public void close() throws IOException {
+            dasar.close();
         }
 
         @Override public int read() throws IOException {
             if (sisa <= 0) return -1;
-            int b = raf.read();
+            int b = dasar.read();
             if (b >= 0) sisa--;
             return b;
         }
@@ -572,13 +650,23 @@ public final class MesinArsipRar7z {
         @Override public int read(byte[] b, int off, int len)
                 throws IOException {
             if (sisa <= 0) return -1;
-            int r = raf.read(b, off, (int) Math.min(len, sisa));
+            int r = dasar.read(b, off, (int) Math.min(len, sisa));
             if (r > 0) sisa -= r;
             return r;
         }
+
+        /** Buang sisa byte yang belum terbaca (baca-buang, bukan lompat). */
+        void buangSisa() throws IOException {
+            byte[] buf = new byte[8192];
+            while (sisa > 0) {
+                int r = read(buf, 0, (int) Math.min(buf.length, sisa));
+                if (r < 0) break;
+            }
+        }
     }
 
-    static int ekstrak7z(File arsip, File tujuan) throws IOException {
+    static int ekstrak7z(File arsip, File tujuan, Konteks konteks)
+            throws IOException {
         try (RandomAccessFile raf = new RandomAccessFile(arsip, "r")) {
             if (raf.length() < 32)
                 throw new IOException("Arsip 7z terpotong (kepala tanda tangan).");
@@ -592,9 +680,28 @@ public final class MesinArsipRar7z {
             byte[] kepalaMentah = new byte[(int) ukuranKepala];
             raf.seek(32 + geserKepala);
             raf.readFully(kepalaMentah);
-            Kepala7z kepala = bacaKepala7z(raf, kepalaMentah, 0);
-            if (kepala.aliran == null)
-                throw new IOException("Arsip 7z tidak berisi aliran data.");
+            Kepala7z kepala = bacaKepala7z(arsip, raf, kepalaMentah, 0, konteks);
+            if (kepala.aliran == null) {
+                // Hanya folder/berkas kosong tanpa aliran data.
+                int jumlahKosong = 0;
+                for (Berkas7z b : kepala.berkas) {
+                    if (b.anti) continue;
+                    File keluar = berkasAman(tujuan, b.nama);
+                    if (b.folder) {
+                        keluar.mkdirs();
+                    } else {
+                        File induk = keluar.getParentFile();
+                        if (induk != null) induk.mkdirs();
+                        try (OutputStream out = new FileOutputStream(keluar)) {
+                            // berkas kosong
+                        }
+                        jumlahKosong++;
+                    }
+                }
+                if (jumlahKosong == 0)
+                    throw new IOException("Arsip 7z tidak berisi berkas.");
+                return jumlahKosong;
+            }
             // Bagi subaliran folder ke berkas yang punya aliran, berurutan.
             int indeksBerkasAliran = 0;
             List<Berkas7z> beraliran = new ArrayList<>();
@@ -636,21 +743,29 @@ public final class MesinArsipRar7z {
             int indeksPaketGlobal = 0;
             for (int fi = 0; fi < kepala.aliran.folder.size(); fi++) {
                 Folder7z f = kepala.aliran.folder.get(fi);
-                if (indeksPaketGlobal >= kepala.aliran.ukuranPaket.length)
+                int jumlahPaket = f.daftarMasukPaket.length;
+                if (indeksPaketGlobal + jumlahPaket
+                        > kepala.aliran.ukuranPaket.length)
                     throw new IOException("Arsip 7z rusak (aliran paket kurang).");
-                long ukuranPaket = kepala.aliran.ukuranPaket[indeksPaketGlobal++];
+                long[] posisiPaket = new long[jumlahPaket];
+                long[] ukuranPaket = new long[jumlahPaket];
+                for (int i = 0; i < jumlahPaket; i++) {
+                    ukuranPaket[i] =
+                            kepala.aliran.ukuranPaket[indeksPaketGlobal++];
+                    posisiPaket[i] = 32 + kepala.aliran.posPaket + geserPaket;
+                    geserPaket += ukuranPaket[i];
+                }
                 List<Berkas7z> isiFolder = new ArrayList<>();
                 for (Berkas7z b : beraliran)
                     if (b.indeksFolder == fi) isiFolder.add(b);
                 PemisahBerkas pemisah = new PemisahBerkas(tujuan, isiFolder);
-                dekodeFolder7z(raf, 32 + kepala.aliran.posPaket + geserPaket,
-                        ukuranPaket, f, pemisah);
+                dekodeFolder7z(arsip, posisiPaket, ukuranPaket, f, pemisah,
+                        konteks);
                 long crcFolder = pemisah.selesai();
                 if (f.adaCrc && crcFolder != f.crc)
                     throw new IOException("CRC32 folder 7z tidak cocok; "
                             + "arsip rusak.");
                 jumlah += isiFolder.size();
-                geserPaket += ukuranPaket;
             }
             if (jumlah == 0)
                 throw new IOException("Arsip 7z tidak berisi berkas.");
@@ -659,8 +774,9 @@ public final class MesinArsipRar7z {
     }
 
     /** Baca kepala 7z; kepala terkode (0x17) dibongkar lalu dibaca ulang. */
-    static Kepala7z bacaKepala7z(RandomAccessFile raf, byte[] mentah,
-            int kedalaman) throws IOException {
+    static Kepala7z bacaKepala7z(File arsip, RandomAccessFile raf,
+            byte[] mentah, int kedalaman, Konteks konteks)
+            throws IOException {
         if (kedalaman > 4)
             throw new IOException("Kepala 7z terkode bertumpuk terlalu dalam.");
         Pembaca p = new Pembaca(mentah);
@@ -669,13 +785,21 @@ public final class MesinArsipRar7z {
             InfoAliran7z aliran = bacaInfoAliran7z(p);
             ByteArrayOutputStream hasil = new ByteArrayOutputStream();
             long geserPaket = 0;
+            int indeksPaket = 0;
             for (int fi = 0; fi < aliran.folder.size(); fi++) {
                 Folder7z f = aliran.folder.get(fi);
                 if (f.ukuranBongkar > 256L * 1024 * 1024)
                     throw new IOException("Kepala 7z terkode terlalu besar.");
-                if (fi >= aliran.ukuranPaket.length)
+                int jumlahPaket = f.daftarMasukPaket.length;
+                if (indeksPaket + jumlahPaket > aliran.ukuranPaket.length)
                     throw new IOException("Arsip 7z rusak (aliran paket kepala).");
-                long ukuranPaket = aliran.ukuranPaket[fi];
+                long[] posisiPaket = new long[jumlahPaket];
+                long[] ukuranPaket = new long[jumlahPaket];
+                for (int i = 0; i < jumlahPaket; i++) {
+                    ukuranPaket[i] = aliran.ukuranPaket[indeksPaket++];
+                    posisiPaket[i] = 32 + aliran.posPaket + geserPaket;
+                    geserPaket += ukuranPaket[i];
+                }
                 CRC32 crc = new CRC32();
                 OutputStream pembungkus = new OutputStream() {
                     @Override public void write(int b) {
@@ -687,14 +811,14 @@ public final class MesinArsipRar7z {
                         crc.update(b, off, len);
                     }
                 };
-                dekodeFolder7z(raf, 32 + aliran.posPaket + geserPaket,
-                        ukuranPaket, f, pembungkus);
+                dekodeFolder7z(arsip, posisiPaket, ukuranPaket, f,
+                        pembungkus, konteks);
                 if (f.adaCrc && crc.getValue() != f.crc)
                     throw new IOException("CRC32 kepala 7z terkode tidak "
                             + "cocok; arsip rusak.");
-                geserPaket += ukuranPaket;
             }
-            return bacaKepala7z(raf, hasil.toByteArray(), kedalaman + 1);
+            return bacaKepala7z(arsip, raf, hasil.toByteArray(),
+                    kedalaman + 1, konteks);
         }
         if (id != 0x01) // kHeader
             throw new IOException("Arsip 7z rusak (kepala diawali 0x"
@@ -850,18 +974,27 @@ public final class MesinArsipRar7z {
                 masukTerikat[f.pasanganIkat[i][0]] = true;
         }
         int jumlahPaket = totalMasuk - jumlahPasangan;
-        if (jumlahPaket != 1) {
-            for (Penyandi7z s : f.penyandi)
-                if (idSama(s.id, 0x03, 0x03, 0x01, 0x1B))
-                    throw new IOException("7z dengan penyandi BCJ2 "
-                            + "(03 03 01 1B) belum bisa diekstrak mesin "
-                            + "mandiri.");
-            throw new IOException("7z dengan folder multi-aliran-paket ("
-                    + jumlahPaket + " aliran) belum bisa diekstrak mesin "
-                    + "mandiri.");
+        if (jumlahPaket < 1)
+            throw new IOException("Arsip 7z rusak (folder tanpa aliran "
+                    + "paket).");
+        f.daftarMasukPaket = new int[jumlahPaket];
+        if (jumlahPaket == 1) {
+            for (int i = 0; i < totalMasuk; i++)
+                if (!masukTerikat[i]) f.daftarMasukPaket[0] = i;
+        } else {
+            // Banyak aliran paket: indeks masukan globalnya tersimpan
+            // di kepala folder, urutan berkas.
+            boolean[] sudah = new boolean[totalMasuk];
+            for (int i = 0; i < jumlahPaket; i++) {
+                long indeks = p.uint64();
+                if (indeks < 0 || indeks >= totalMasuk
+                        || masukTerikat[(int) indeks] || sudah[(int) indeks])
+                    throw new IOException("Arsip 7z rusak (indeks aliran "
+                            + "paket).");
+                sudah[(int) indeks] = true;
+                f.daftarMasukPaket[i] = (int) indeks;
+            }
         }
-        for (int i = 0; i < totalMasuk; i++)
-            if (!masukTerikat[i]) f.indeksMasukPaket = i;
         return f;
     }
 
@@ -1110,92 +1243,206 @@ public final class MesinArsipRar7z {
     static IOException penyandiTidakDidukung(Penyandi7z s) {
         return new IOException("7z dengan penyandi " + namaPenyandi7z(s.id)
                 + " belum bisa diekstrak mesin mandiri; yang didukung "
-                + "Copy, LZMA, LZMA2, Delta, dan BCJ x86.");
+                + "Copy, LZMA, LZMA2, Deflate, BZip2, BCJ2, Delta, "
+                + "BCJ x86, dan AES-256 berkunci sandi.");
     }
 
-    /** Urutkan penyandi folder dari sisi paket ke sisi keluaran. */
-    static List<Penyandi7z> urutanPenyandi(Folder7z f) throws IOException {
-        for (Penyandi7z s : f.penyandi)
-            if (s.aliranMasuk != 1 || s.aliranKeluar != 1)
-                throw penyandiTidakDidukung(s);
-        // Indeks aliran global per penyandi (masuk = keluar = urutan).
-        List<Penyandi7z> urutan = new ArrayList<>();
-        int sekarang = f.indeksMasukPaket;
-        boolean[] terpakai = new boolean[f.penyandi.size()];
-        while (true) {
-            if (sekarang < 0 || sekarang >= f.penyandi.size()
-                    || terpakai[sekarang])
-                throw new IOException("Arsip 7z rusak (rantai penyandi).");
-            terpakai[sekarang] = true;
-            urutan.add(f.penyandi.get(sekarang));
-            int berikut = -1;
-            for (int[] pasangan : f.pasanganIkat)
-                if (pasangan[1] == sekarang) berikut = pasangan[0];
-            if (berikut < 0) break;
-            sekarang = berikut;
+    /**
+     * Bongkar satu folder 7z ke aliran keluaran akhir mengikuti graf
+     * ikat penyandinya: tiap masukan global diberi makan aliran paket
+     * (posisi/ukuran sejajar {@code Folder7z.daftarMasukPaket}) atau
+     * keluaran global yang terikat padanya. Penyandi didekode begitu
+     * semua masukannya siap; keluaran antara lewat berkas sementara
+     * supaya folder besar tidak ditampung di memori. Keluaran global
+     * yang tidak terikat adalah hasil folder. Bentuk yang tercakup:
+     * rantai seri (AES sisi paket, kompresor, saringan Delta/BCJ
+     * sesudahnya, AES saja = Copy sesudah dekripsi) dan cabang BCJ2
+     * empat masukan.
+     */
+    static void dekodeFolder7z(File arsip, long[] posisiPaket,
+            long[] ukuranPaket, Folder7z f, OutputStream keluarAkhir,
+            Konteks konteks) throws IOException {
+        int jumlahPenyandi = f.penyandi.size();
+        int[] awalMasuk = new int[jumlahPenyandi];
+        int[] awalKeluar = new int[jumlahPenyandi];
+        int totalMasuk = 0;
+        int totalKeluar = 0;
+        for (int i = 0; i < jumlahPenyandi; i++) {
+            awalMasuk[i] = totalMasuk;
+            totalMasuk += f.penyandi.get(i).aliranMasuk;
+            awalKeluar[i] = totalKeluar;
+            totalKeluar += f.penyandi.get(i).aliranKeluar;
         }
-        if (urutan.size() != f.penyandi.size())
-            throw new IOException("Arsip 7z rusak (rantai penyandi).");
-        return urutan;
-    }
+        int[] ikatMasuk = new int[totalMasuk]; // masukan -> keluaran, -1 paket
+        java.util.Arrays.fill(ikatMasuk, -1);
+        boolean[] keluarTerikat = new boolean[totalKeluar];
+        for (int[] pasangan : f.pasanganIkat) {
+            if (pasangan[0] < 0 || pasangan[0] >= totalMasuk
+                    || pasangan[1] < 0 || pasangan[1] >= totalKeluar)
+                throw new IOException("Arsip 7z rusak (pasangan ikat).");
+            ikatMasuk[pasangan[0]] = pasangan[1];
+            keluarTerikat[pasangan[1]] = true;
+        }
+        int[] paketUntuk = new int[totalMasuk];
+        java.util.Arrays.fill(paketUntuk, -1);
+        for (int i = 0; i < f.daftarMasukPaket.length; i++)
+            paketUntuk[f.daftarMasukPaket[i]] = i;
+        int keluarAkhirIndeks = -1;
+        for (int i = 0; i < totalKeluar; i++)
+            if (!keluarTerikat[i]) keluarAkhirIndeks = i;
+        if (keluarAkhirIndeks < 0)
+            throw new IOException("Arsip 7z rusak (folder tanpa keluaran).");
 
-    /** Bongkar satu folder 7z ke aliran keluaran akhir. */
-    static void dekodeFolder7z(RandomAccessFile raf, long posisiPaket,
-            long ukuranPaket, Folder7z f, OutputStream keluarAkhir)
-            throws IOException {
-        List<Penyandi7z> urutan = urutanPenyandi(f);
-        // Saringan sesudah penyandi pertama membungkus keluaran akhir,
-        // dari yang terakhir (paling dekat berkas) ke yang kedua.
-        OutputStream keluar = keluarAkhir;
-        List<Saringan> saringan = new ArrayList<>();
-        for (int i = urutan.size() - 1; i >= 1; i--) {
-            Penyandi7z s = urutan.get(i);
-            if (idSama(s.id, 0x00)) {
-                // Copy di tengah rantai: tanpa perubahan.
-            } else if (idSama(s.id, 0x03)) {
-                SaringanDelta delta = new SaringanDelta(keluar, s.sifat);
-                saringan.add(delta);
-                keluar = delta;
-            } else if (idSama(s.id, 0x03, 0x03, 0x01, 0x03)) {
-                SaringanBcjX86 bcj = new SaringanBcjX86(keluar, s.sifat);
-                saringan.add(bcj);
-                keluar = bcj;
-            } else {
-                throw penyandiTidakDidukung(s);
+        File[] sementara = new File[totalKeluar];
+        boolean[] selesai = new boolean[totalKeluar];
+        boolean[] penyandiSelesai = new boolean[jumlahPenyandi];
+        int tersisa = jumlahPenyandi;
+        try {
+            while (tersisa > 0) {
+                boolean maju = false;
+                for (int i = 0; i < jumlahPenyandi; i++) {
+                    if (penyandiSelesai[i]) continue;
+                    Penyandi7z penyandi = f.penyandi.get(i);
+                    boolean siap = true;
+                    for (int j = 0; j < penyandi.aliranMasuk; j++) {
+                        int masuk = awalMasuk[i] + j;
+                        if (ikatMasuk[masuk] >= 0
+                                && !selesai[ikatMasuk[masuk]]) siap = false;
+                        if (ikatMasuk[masuk] < 0 && paketUntuk[masuk] < 0)
+                            throw new IOException("Arsip 7z rusak "
+                                    + "(masukan folder tanpa sumber).");
+                    }
+                    if (!siap) continue;
+                    // Buka semua masukan penyandi ini.
+                    InputStream[] masukAliran =
+                            new InputStream[penyandi.aliranMasuk];
+                    long[] masukUkuran = new long[penyandi.aliranMasuk];
+                    for (int j = 0; j < penyandi.aliranMasuk; j++) {
+                        int masuk = awalMasuk[i] + j;
+                        if (ikatMasuk[masuk] >= 0) {
+                            masukUkuran[j] = f.ukuranKeluarPenyandi[
+                                    ikatMasuk[masuk]];
+                            masukAliran[j] = new AliranTerbatas(
+                                    new BufferedInputStream(
+                                            new FileInputStream(sementara[
+                                                    ikatMasuk[masuk]]), 65536),
+                                    masukUkuran[j]);
+                        } else {
+                            // Aliran paket sendiri-sendiri: BCJ2
+                            // membaca empat masukannya bergantian.
+                            int pi = paketUntuk[masuk];
+                            masukUkuran[j] = ukuranPaket[pi];
+                            InputStream berkasMasuk =
+                                    new FileInputStream(arsip);
+                            long lewati = posisiPaket[pi];
+                            while (lewati > 0) {
+                                long dilompati = berkasMasuk.skip(lewati);
+                                if (dilompati <= 0) {
+                                    if (berkasMasuk.read() < 0) break;
+                                    dilompati = 1;
+                                }
+                                lewati -= dilompati;
+                            }
+                            masukAliran[j] = new AliranTerbatas(
+                                    new BufferedInputStream(berkasMasuk,
+                                            65536),
+                                    ukuranPaket[pi]);
+                        }
+                    }
+                    int keluarIndeks = awalKeluar[i];
+                    long ukuranKeluar =
+                            f.ukuranKeluarPenyandi[keluarIndeks];
+                    boolean akhir = keluarIndeks == keluarAkhirIndeks
+                            && penyandi.aliranKeluar == 1;
+                    OutputStream keluar;
+                    if (akhir) {
+                        keluar = keluarAkhir;
+                    } else {
+                        sementara[keluarIndeks] = File.createTempFile(
+                                "pla-7z-", ".tmp");
+                        keluar = new java.io.BufferedOutputStream(
+                                new FileOutputStream(sementara[keluarIndeks]),
+                                65536);
+                    }
+                    try {
+                        dekodePenyandi7z(penyandi, masukAliran, masukUkuran,
+                                ukuranKeluar, keluar, konteks);
+                        keluar.flush();
+                    } finally {
+                        if (!akhir) keluar.close();
+                        for (InputStream aliran : masukAliran) {
+                            try { aliran.close(); } catch (IOException abaikan) {}
+                        }
+                    }
+                    selesai[keluarIndeks] = true;
+                    penyandiSelesai[i] = true;
+                    tersisa--;
+                    maju = true;
+                }
+                if (!maju)
+                    throw new IOException("Arsip 7z rusak (graf penyandi "
+                            + "folder tidak bisa diurai).");
             }
+        } finally {
+            for (File berkas : sementara)
+                if (berkas != null) berkas.delete();
         }
-        raf.seek(posisiPaket);
-        AliranTerbatas masuk = new AliranTerbatas(raf, ukuranPaket);
-        Penyandi7z pertama = urutan.get(0);
-        if (idSama(pertama.id, 0x00)) { // Copy
-            if (ukuranPaket != f.ukuranBongkar)
-                throw new IOException("Arsip 7z rusak (ukuran Copy).");
-            salinTepat(masuk, keluar, ukuranPaket);
-        } else if (idSama(pertama.id, 0x03, 0x01, 0x01)) { // LZMA
-            dekodeLzma7z(masuk, ukuranPaket, f.ukuranBongkar,
-                    pertama.sifat, keluar);
-        } else if (idSama(pertama.id, 0x21)) { // LZMA2
-            dekodeLzma2(masuk, ukuranPaket, f.ukuranBongkar,
-                    pertama.sifat, keluar);
-        } else if (idSama(pertama.id, 0x03)) { // Delta saja: pompa
-            SaringanDelta delta = new SaringanDelta(keluar, pertama.sifat);
-            saringan.add(delta);
-            salinTepat(masuk, delta, ukuranPaket);
-        } else if (idSama(pertama.id, 0x03, 0x03, 0x01, 0x03)) {
-            // BCJ x86 saja (tanpa kompresi): pompa lewat saringan.
-            SaringanBcjX86 bcj = new SaringanBcjX86(keluar, pertama.sifat);
-            saringan.add(bcj);
-            salinTepat(masuk, bcj, ukuranPaket);
-        } else {
-            throw penyandiTidakDidukung(pertama);
-        }
-        // Selesai menurut urutan aliran data (saringan pertama dulu),
-        // supaya ekor tertahan BCJ mengalir ke saringan berikutnya
-        // sebelum saringan itu sendiri ditutup. Daftar saringan
-        // tersusun terbalik dari urutan aliran (pembungkusan).
-        for (int i = saringan.size() - 1; i >= 0; i--)
-            saringan.get(i).selesai();
         keluarAkhir.flush();
+    }
+
+    /** Dekode satu penyandi folder 7z dari masukannya ke keluaran. */
+    static void dekodePenyandi7z(Penyandi7z s, InputStream[] masukAliran,
+            long[] masukUkuran, long ukuranKeluar, OutputStream keluar,
+            Konteks konteks) throws IOException {
+        if (idSama(s.id, 0x03, 0x03, 0x01, 0x1B)) { // BCJ2, 4 masukan
+            if (masukAliran.length != 4 || s.aliranKeluar != 1)
+                throw new IOException("Arsip 7z rusak (penyandi BCJ2 "
+                        + "bukan 4 masukan 1 keluaran).");
+            MesinBcj2.dekode(masukAliran, masukUkuran, ukuranKeluar, keluar);
+            return;
+        }
+        if (masukAliran.length != 1 || s.aliranKeluar != 1)
+            throw penyandiTidakDidukung(s);
+        InputStream masuk = masukAliran[0];
+        long ukuranMasuk = masukUkuran[0];
+        if (idSama(s.id, 0x06, 0xF1, 0x07, 0x01)) { // AES-256
+            konteks.adaAes = true;
+            if (konteks.sandi == null)
+                throw new PerluSandiException("Arsip 7z terenkripsi "
+                        + "kata sandi (AES-256); kata sandi diperlukan "
+                        + "untuk membuka.");
+            InputStream terbuka = new AliranTerbatas(
+                    MesinAes7z.dekripsi(masuk, s.sifat, konteks.sandi),
+                    ukuranKeluar);
+            salinTepat(terbuka, keluar, ukuranKeluar);
+        } else if (idSama(s.id, 0x00)) { // Copy
+            if (ukuranMasuk != ukuranKeluar)
+                throw new IOException("Arsip 7z rusak (ukuran Copy).");
+            salinTepat(masuk, keluar, ukuranKeluar);
+        } else if (idSama(s.id, 0x03, 0x01, 0x01)) { // LZMA
+            dekodeLzma7z(masuk, ukuranMasuk, ukuranKeluar, s.sifat, keluar);
+        } else if (idSama(s.id, 0x21)) { // LZMA2
+            dekodeLzma2((AliranTerbatas) masuk, ukuranMasuk, ukuranKeluar,
+                    s.sifat, keluar);
+        } else if (idSama(s.id, 0x04, 0x01, 0x08)) { // Deflate
+            MesinDeflate.dekode(masuk, ukuranMasuk, ukuranKeluar, keluar);
+        } else if (idSama(s.id, 0x04, 0x02, 0x02)) { // BZip2
+            MesinBzip2.dekode(masuk, ukuranMasuk, ukuranKeluar, keluar);
+        } else if (idSama(s.id, 0x03)) { // Delta
+            SaringanDelta delta = new SaringanDelta(keluar, s.sifat);
+            salinTepat(masuk, delta, ukuranKeluar);
+            delta.selesai();
+        } else if (idSama(s.id, 0x03, 0x03, 0x01, 0x03)) { // BCJ x86
+            SaringanBcjX86 bcj = new SaringanBcjX86(keluar, s.sifat);
+            salinTepat(masuk, bcj, ukuranKeluar);
+            bcj.selesai();
+        } else if (idSama(s.id, 0x03, 0x04, 0x01)) { // PPMd
+            throw new IOException("7z dengan penyandi PPMd belum bisa "
+                    + "diekstrak mesin mandiri; varian PPMd masih "
+                    + "dikerjakan dan belum terbukti.");
+        } else {
+            throw penyandiTidakDidukung(s);
+        }
     }
 
     /** Keluaran folder yang dibagi ke berkas-berkas subaliran berurutan. */
@@ -1907,7 +2154,7 @@ public final class MesinArsipRar7z {
     }
 
     /** Penyandi LZMA 7z: sifat 5 byte (lc/lp/pb + ukuran kamus LE). */
-    static void dekodeLzma7z(AliranTerbatas masuk, long ukuranPaket,
+    static void dekodeLzma7z(InputStream masuk, long ukuranPaket,
             long ukuranBongkar, byte[] sifat, OutputStream keluar)
             throws IOException {
         if (sifat == null || sifat.length != 5)
@@ -2016,17 +2263,15 @@ public final class MesinArsipRar7z {
             if (ukuranPaketPotongan > masuk.sisa)
                 throw new IOException("Aliran LZMA2 terpotong (potongan).");
             AliranTerbatas potongan =
-                    new AliranTerbatas(masuk.raf, ukuranPaketPotongan);
+                    new AliranTerbatas(masuk, ukuranPaketPotongan);
             dekoder.mulaiAliran(potongan, keluar);
             long hasil = dekoder.dekode(ukuranBongkarPotongan);
             if (hasil != ukuranBongkarPotongan)
                 throw new IOException("Potongan LZMA2 berhenti di " + hasil
                         + " dari " + ukuranBongkarPotongan + " byte.");
-            // Lewati sisa byte potongan yang tidak terpakai decoder.
-            if (potongan.sisa > 0) {
-                masuk.raf.seek(masuk.raf.getFilePointer() + potongan.sisa);
-            }
-            masuk.sisa -= ukuranPaketPotongan;
+            // Buang sisa byte potongan yang tidak terpakai decoder
+            // dengan membaca (aliran AES tidak bisa dilompati).
+            potongan.buangSisa();
             dihasilkan += hasil;
         }
         if (dihasilkan != ukuranBongkar)
