@@ -79,7 +79,6 @@ abstract class PemutarLayananNotifikasi extends PemutarLayananPutar {
                     .setCategory(Notification.CATEGORY_TRANSPORT)
                     .setStyle(new Notification.MediaStyle()
                             .setShowActionsInCompactView(0, 1, 2)
-                            .setCancelButtonIntent(tutup)
                             .setMediaSession(sesiMedia != null
                                     ? sesiMedia.getSessionToken() : null))
                     .addAction(android.R.drawable.ic_media_previous,
