@@ -34,6 +34,7 @@
         <activity android:name=".EditorFotoActivity" android:exported="false"/>
         <activity android:name=".EditorVideoActivity" android:exported="false"/>
         <activity android:name=".PdfActivity" android:exported="false"/>
+        <activity android:name=".PdfReaderActivity" android:exported="false"/>
         <activity android:name=".TeksActivity" android:exported="false"/>
         <activity android:name=".ZipActivity" android:exported="false"/>
         <activity android:name=".AplikasiActivity" android:exported="false"/>

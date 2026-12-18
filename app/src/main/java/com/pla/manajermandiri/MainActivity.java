@@ -79,7 +79,14 @@ public class MainActivity extends Activity {
         kategori("Audio", "audio");
         kategori("Video", "video");
         kategori("Dokumen", "dokumen");
-        kategori("Download", "unduhan");
+        Button unduhan = Ui.tombol(this, isi, "Download", v -> {
+            Intent i = new Intent(this, BerkasActivity.class);
+            i.putExtra("path", Environment.getExternalStoragePublicDirectory(
+                    Environment.DIRECTORY_DOWNLOADS).getAbsolutePath());
+            startActivity(i);
+        });
+        unduhan.setContentDescription("Download");
+        btnKategori.put("unduhan", unduhan);
         Button aplikasi = Ui.tombol(this, isi, "Aplikasi, Ketuk untuk lihat",
                 v -> buka(AplikasiActivity.class));
         aplikasi.setContentDescription("Aplikasi, Ketuk untuk lihat");
@@ -106,7 +113,7 @@ public class MainActivity extends Activity {
             Button b = Ui.tombol(this, isi, "TXT ke PDF", v -> buka(PdfActivity.class));
             b.setContentDescription("PLA TXT ke PDF");
         }
-        if (p.getBoolean("tampil_equalizer", true))
+        if (p.getBoolean("tampil_equalizer", false))
             Ui.tombol(this, isi, "Equalizer 32 Band", v -> buka(EqualizerActivity.class));
         if (p.getBoolean("pemisah_aktif", false))
             Ui.tombol(this, isi, "Pemisah Suara", v -> buka(PemisahSuaraActivity.class));
@@ -146,7 +153,7 @@ public class MainActivity extends Activity {
                     pasangLabel(btnInternal, "Memori Internal, " + internal);
                     pasangLabel(btnSd, "Kartu SD, " + sdInfo);
                     btnSd.setOnClickListener(v -> {
-                        if (sd == null) { Ui.toast(this, "Kartu SD tidak ditemukan"); return; }
+                        if (sd == null) { Ui.toast(this, "SD tidak ada"); return; }
                         Intent i = new Intent(this, BerkasActivity.class);
                         i.putExtra("path", sd.getAbsolutePath());
                         startActivity(i);
@@ -175,7 +182,7 @@ public class MainActivity extends Activity {
         }
     }
     Button tombolPenyimpanan(String nama, File folder) {
-        String label = nama + ", memuat";
+        String label = nama;
         Button b = Ui.tombol(this, isi, label, v -> {
             File tujuan = folder;
             if (tujuan == null) tujuan = Penyimpanan.akarSd(this);
@@ -188,7 +195,7 @@ public class MainActivity extends Activity {
         return b;
     }
     void kategori(String nama, String kunci) {
-        String label = nama + ", memuat";
+        String label = nama;
         Button b = Ui.tombol(this, isi, label, v -> {
             Intent i = new Intent(this, BerkasActivity.class);
             i.putExtra("kategori", kunci);
