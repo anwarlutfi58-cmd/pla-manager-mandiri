@@ -11,4 +11,5 @@ tulisan sendiri), pengubah suara, Equalizer 32 Band + crossover 4-way,
 PLA Edit Foto, PLA Edit Video, PLA TXT ke PDF berwatermark dan kata
 sandi, editor teks, ZIP, Aplikasi, Proyek, Favorit, Sampah, Cloud,
 PLA Buat APK (PLA GitHub 13 menu + 40 menu repo), Pemisah Suara per
-aplikasi, Pengaturan berkelompok, nada selesai.
+aplikasi (pairing nirkabel SPAKE2 + TLS 1.3 tulisan sendiri, kode 6
+angka lewat notifikasi), Pengaturan berkelompok, nada selesai.

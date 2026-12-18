@@ -50,17 +50,21 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *    lewat perintah shell, dengan pembuktian pid benar-benar hilang.
  *  - Notifikasi berkode isian (RemoteInput) untuk alur pairing.
  *
- * BATAS JUJUR (belum terbukti, jangan diklaim berfungsi):
- *  Pairing nirkabel Android 11+ memakai jabat tangan SPAKE2 di atas
- *  TLS dengan sertifikat hasil pairing, dan port _adb-tls-connect
- *  hanya menerima sambungan TLS itu. Jabat tangan SPAKE2/TLS tersebut
- *  BELUM diimplementasikan di versi nol ini. Akibatnya:
- *   - Kode pairing bisa diterima (notifikasi / kolom cadangan) dan
- *     port pairing bisa ditemukan, tetapi pairing-nya sendiri belum jadi.
- *   - Sambungan polos ke port TLS akan ditolak/diputus adbd; pesan
- *     kegagalannya menyebut kemungkinan itu apa adanya.
- *  Protokol polos di atas baru terbukti jalan bila adbd mendengarkan
- *  tanpa TLS dan kunci kita sudah diizinkan di perangkat.
+ * Pairing nirkabel Android 11+ juga diimplementasikan dari nol:
+ *  TLS 1.3 buatan sendiri (MesinTls) ke port pairing dengan
+ *  sertifikat tanda tangan sendiri dari kunci RSA yang sama,
+ *  material ekspor TLS 64 byte label "adb-label" digabung kode
+ *  6 angka menjadi kata sandi SPAKE2 Edwards25519 buatan sendiri
+ *  (MesinSpake2), lalu PeerInfo berisi kunci publik ADB dikirim
+ *  terenkripsi AES-128-GCM. Sesudah terpairing, sambungan ke port
+ *  _adb-tls-connect naik lewat STLS ke TLS yang sama, baru CNXN
+ *  dan shell berjalan di dalamnya.
+ *
+ * BATAS JUJUR: SPAKE2, TLS, dan PeerInfo terbukti uji terukur di CI
+ * (Alice/Bob kunci sama, kode salah gagal dekripsi, jabat tangan
+ * TLS 1.3 melawan server Java dengan sertifikat klien). Yang hanya
+ * bisa dibuktikan di HP Bos adalah adbd perangkatnya sendiri
+ * menerima pairing dan sambungan STLS ini.
  */
 public final class AdbMandiri {
     private AdbMandiri() {}
@@ -81,6 +85,7 @@ public final class AdbMandiri {
     private static final int CMD_OKAY = 0x59414b4f;
     private static final int CMD_CLSE = 0x45534c43;
     private static final int CMD_WRTE = 0x45545257;
+    private static final int CMD_STLS = 0x534c5453;
     private static final int AUTH_TOKEN = 1;
     private static final int AUTH_SIGNATURE = 2;
     private static final int AUTH_RSAPUBLICKEY = 3;
@@ -115,6 +120,28 @@ public final class AdbMandiri {
         Files.write(fPribadi.toPath(), kp.getPrivate().getEncoded());
         Files.write(fPublik.toPath(), kp.getPublic().getEncoded());
         return kp;
+    }
+
+    /** Sertifikat x509 tanda tangan sendiri dari kunci yang sama, disimpan sekali. */
+    public static synchronized byte[] sertifikat(Context c) throws Exception {
+        File f = new File(folderKunci(c), "sertifikat.der");
+        if (f.exists()) {
+            byte[] lama = Files.readAllBytes(f.toPath());
+            try {
+                java.security.cert.Certificate sert = java.security.cert.CertificateFactory
+                        .getInstance("X.509").generateCertificate(
+                                new java.io.ByteArrayInputStream(lama));
+                // Kunci di sertifikat harus sama dengan kunci PeerInfo pairing.
+                if (java.util.Arrays.equals(sert.getPublicKey().getEncoded(),
+                        pasanganKunci(c).getPublic().getEncoded())) return lama;
+            } catch (Exception abaikan) {
+                // Sertifikat rusak/basi: buat ulang di bawah.
+            }
+        }
+        byte[] der = com.pla.manajermandiri.mesin.MesinTls
+                .buatSertifikatSendiri(pasanganKunci(c), "pla@mandiri");
+        Files.write(f.toPath(), der);
+        return der;
     }
 
     /**
@@ -239,24 +266,42 @@ public final class AdbMandiri {
         return buf;
     }
 
-    /** Satu sambungan ADB polos yang sudah lolos CNXN/AUTH. */
+    /**
+     * Satu sambungan ADB yang sudah lolos CNXN. Bila adbd menjawab
+     * STLS (port nirkabel), sambungan naik ke TLS 1.3 buatan sendiri
+     * dengan sertifikat hasil pairing, lalu CNXN diulang di dalamnya.
+     * Bila adbd menjawab AUTH (port polos), tanda tangan RSA dipakai.
+     */
     private static final class Sambungan implements Closeable {
         final Socket soket;
-        final InputStream masuk;
-        final OutputStream keluar;
+        InputStream masuk;
+        OutputStream keluar;
 
-        Sambungan(String host, int port, KeyPair kunci) throws Exception {
+        Sambungan(Context c, String host, int port, KeyPair kunci) throws Exception {
             soket = new Socket();
             soket.connect(new InetSocketAddress(host, port), 8000);
-            soket.setSoTimeout(10000);
+            soket.setSoTimeout(15000);
             masuk = soket.getInputStream();
             keluar = soket.getOutputStream();
             kirim(keluar, CMD_CNXN, VERSI_PROTOKOL, MAKS_DATA,
                     "host::\0".getBytes(StandardCharsets.UTF_8));
             boolean sudahKirimPublik = false;
-            for (int putaran = 0; putaran < 6; putaran++) {
+            boolean sudahTls = false;
+            for (int putaran = 0; putaran < 8; putaran++) {
                 Pesan p = terima(masuk);
                 if (p.perintah == CMD_CNXN) return; // tersambung
+                if (p.perintah == CMD_STLS && !sudahTls) {
+                    kirim(keluar, CMD_STLS, VERSI_PROTOKOL, 0, null);
+                    com.pla.manajermandiri.mesin.MesinTls.Sambungan tls =
+                            com.pla.manajermandiri.mesin.MesinTls
+                                    .sambung(soket, kunci, sertifikat(c));
+                    masuk = tls.masuk;
+                    keluar = tls.keluar;
+                    sudahTls = true;
+                    kirim(keluar, CMD_CNXN, VERSI_PROTOKOL, MAKS_DATA,
+                            "host::\0".getBytes(StandardCharsets.UTF_8));
+                    continue;
+                }
                 if (p.perintah == CMD_AUTH && p.arg0 == AUTH_TOKEN) {
                     if (!sudahKirimPublik && putaran > 0) {
                         // Tanda tangan ditolak: tawarkan kunci publik (perangkat
@@ -309,7 +354,7 @@ public final class AdbMandiri {
     public static void jalankanPerintah(Context c, String host, int port,
                                         String perintah, Hasil hasil) {
         new Thread(() -> {
-            try (Sambungan s = new Sambungan(host, port, pasanganKunci(c))) {
+            try (Sambungan s = new Sambungan(c, host, port, pasanganKunci(c))) {
                 hasil.selesai(true, s.shell(perintah));
             } catch (Exception e) {
                 hasil.selesai(false, sebabSambungan(e));
@@ -320,8 +365,8 @@ public final class AdbMandiri {
     private static String sebabSambungan(Exception e) {
         String m = e.getMessage();
         return "Sambungan ADB gagal: " + (m != null ? m : e.getClass().getSimpleName())
-                + ". Port nirkabel Android hanya menerima TLS hasil pairing;"
-                + " pairing SPAKE2 belum terbukti di versi ini.";
+                + ". Pastikan Debugging nirkabel menyala dan sudah pairing"
+                + " dengan kode 6 angka.";
     }
 
     // ------------------------------------------------------------- penolong
@@ -346,7 +391,7 @@ public final class AdbMandiri {
                         + " " + kutip(jalurPeta) + " " + kutip(jalurStatus)
                         + " >/dev/null 2>&1 & echo PLA_PID:$!";
                 String keluar;
-                try (Sambungan s = new Sambungan(host, port, pasanganKunci(c))) {
+                try (Sambungan s = new Sambungan(c, host, port, pasanganKunci(c))) {
                     keluar = s.shell(perintah);
                 }
                 int pid = -1;
@@ -396,7 +441,7 @@ public final class AdbMandiri {
 
     /** Periksa pid lewat shell (kill -0). Melempar bila sambungan gagal. */
     private static boolean pidHidup(Context c, String host, int port, int pid) throws Exception {
-        try (Sambungan s = new Sambungan(host, port, pasanganKunci(c))) {
+        try (Sambungan s = new Sambungan(c, host, port, pasanganKunci(c))) {
             String keluar = s.shell("kill -0 " + pid + " 2>/dev/null && echo HIDUP || echo MATI");
             return keluar.contains("HIDUP");
         }
@@ -471,7 +516,7 @@ public final class AdbMandiri {
                             + " terbukti mati, pid sudah tidak ada.");
                     return;
                 }
-                try (Sambungan s = new Sambungan(host, port, pasanganKunci(c))) {
+                try (Sambungan s = new Sambungan(c, host, port, pasanganKunci(c))) {
                     s.shell("kill " + pid + " 2>/dev/null; echo SELESAI");
                 }
                 Thread.sleep(1200);
@@ -480,7 +525,7 @@ public final class AdbMandiri {
                             + " terbukti mati sesudah kill.");
                     return;
                 }
-                try (Sambungan s = new Sambungan(host, port, pasanganKunci(c))) {
+                try (Sambungan s = new Sambungan(c, host, port, pasanganKunci(c))) {
                     s.shell("kill -9 " + pid + " 2>/dev/null; echo SELESAI");
                 }
                 Thread.sleep(1200);
@@ -537,6 +582,19 @@ public final class AdbMandiri {
                     public void onResolveFailed(NsdServiceInfo i, int kode) { }
                     public void onServiceResolved(NsdServiceInfo i) {
                         String host = i.getHost() != null ? i.getHost().getHostAddress() : "";
+                        // Layanan di HP ini sendiri: sambung lewat loopback,
+                        // lebih pasti daripada alamat Wi-Fi yang bisa berubah.
+                        try {
+                            java.util.Enumeration<java.net.NetworkInterface> antarmuka =
+                                    java.net.NetworkInterface.getNetworkInterfaces();
+                            while (antarmuka.hasMoreElements()) {
+                                java.util.Enumeration<java.net.InetAddress> alamat =
+                                        antarmuka.nextElement().getInetAddresses();
+                                while (alamat.hasMoreElements())
+                                    if (host.equals(alamat.nextElement().getHostAddress()))
+                                        host = "127.0.0.1";
+                            }
+                        } catch (Exception ignored) { }
                         akhiri(true, host, i.getPort(),
                                 "Port " + (pairing ? "pairing" : "sambungan")
                                         + " ketemu di " + host + " port " + i.getPort() + ".");
@@ -615,15 +673,16 @@ public final class AdbMandiri {
     }
 
     /**
-     * Coba pairing dengan kode 6 angka.
-     * JUJUR: port pairing dicari dan keterjangkauannya diperiksa, kode
-     * disimpan, TETAPI jabat tangan SPAKE2/TLS pairing Android belum
-     * diimplementasikan di versi nol ini, jadi hasilnya selalu belum
-     * tersambung dan pesannya menyebut itu. Tidak diklaim berfungsi.
+     * Pairing sungguhan dengan kode 6 angka, persis alur pla-Manager lama:
+     * TLS 1.3 ke port pairing, material ekspor digabung kode menjadi kata
+     * sandi SPAKE2, tukar pesan SPAKE2, kirim PeerInfo kunci publik ADB
+     * terenkripsi AES-128-GCM, terima PeerInfo perangkat. Dekripsi balasan
+     * yang berhasil adalah bukti kode benar dan kunci kita diterima adbd.
+     * Sesudah itu port sambungan dicari dan shell diuji echo.
      */
     public static void cobaKodePairing(Context c, String kode, Hasil hasil) {
-        Ui.prefs(c).edit().putString("adb_kode_pairing", kode == null ? "" : kode.trim()).apply();
-        if (kode == null || kode.trim().length() != 6) {
+        String kodeBersih = kode == null ? "" : kode.trim();
+        if (kodeBersih.length() != 6) {
             hasil.selesai(false, "Kode pairing harus 6 angka.");
             return;
         }
@@ -633,17 +692,98 @@ public final class AdbMandiri {
                 return;
             }
             new Thread(() -> {
-                boolean terjangkau = false;
-                try (Socket s = new Socket()) {
-                    s.connect(new InetSocketAddress(host, port), 6000);
-                    terjangkau = true;
-                } catch (Exception ignored) { }
-                hasil.selesai(false, (terjangkau
-                        ? "Port pairing " + port + " terjangkau dan kode tersimpan. "
-                        : "Port pairing " + port + " ketemu tetapi tidak terjangkau. ")
-                        + "Jabat tangan pairing SPAKE2/TLS belum terbukti di versi ini,"
-                        + " jadi sambungan ADB belum jadi.");
-            }, "adb-coba-pairing").start();
+                try {
+                    pairingKe(c, host, port, kodeBersih);
+                    Ui.prefs(c).edit().putBoolean("adb_terpairing", true).apply();
+                } catch (Exception e) {
+                    String m = e.getMessage();
+                    hasil.selesai(false, "Pairing belum berhasil: "
+                            + (m != null ? m : e.getClass().getSimpleName())
+                            + ". Pastikan kode 6 angka masih tampil di Pengaturan"
+                            + " Pengembang dan belum kedaluwarsa, lalu coba lagi.");
+                    return;
+                }
+                // Buktikan sambungan sesudah pairing: cari port sambungan,
+                // naik STLS, jalankan echo lewat shell.
+                temukanPort(c, false, (ok2, host2, port2, pesan2) -> {
+                    if (!ok2) {
+                        hasil.selesai(true, "Pairing berhasil, kunci diterima perangkat."
+                                + " Port sambungan belum ketemu: " + pesan2);
+                        return;
+                    }
+                    Ui.prefs(c).edit().putString("adb_host", host2)
+                            .putInt("adb_port", port2).apply();
+                    jalankanPerintah(c, host2, port2, "echo PLA_PAIRING_OK",
+                            (ok3, keluar) -> hasil.selesai(true,
+                                    "Pairing berhasil, kunci diterima perangkat. "
+                                            + (ok3 && keluar.contains("PLA_PAIRING_OK")
+                                                    ? "Sambungan TLS terbukti, shell menjawab."
+                                                    : "Sambungan sesudah pairing belum terbukti: "
+                                                            + keluar)));
+                });
+            }, "adb-pairing").start();
         });
+    }
+
+    /** Satu sesi pairing ke port pairing adbd. Melempar bila gagal. */
+    private static void pairingKe(Context c, String host, int port, String kode)
+            throws Exception {
+        KeyPair kunci = pasanganKunci(c);
+        try (Socket soket = new Socket()) {
+            soket.connect(new InetSocketAddress(host, port), 8000);
+            soket.setSoTimeout(15000);
+            com.pla.manajermandiri.mesin.MesinTls.Sambungan tls =
+                    com.pla.manajermandiri.mesin.MesinTls
+                            .sambung(soket, kunci, sertifikat(c));
+            byte[] material = tls.eksporMaterial(
+                    "adb-label\0".getBytes(StandardCharsets.UTF_8), 64);
+            byte[] kodeByte = kode.getBytes(StandardCharsets.UTF_8);
+            byte[] kataSandi = new byte[kodeByte.length + material.length];
+            System.arraycopy(kodeByte, 0, kataSandi, 0, kodeByte.length);
+            System.arraycopy(material, 0, kataSandi, kodeByte.length, material.length);
+
+            com.pla.manajermandiri.mesin.MesinSpake2.Konteks spake =
+                    new com.pla.manajermandiri.mesin.MesinSpake2.Konteks(true,
+                            "adb pair client\0".getBytes(StandardCharsets.UTF_8),
+                            "adb pair server\0".getBytes(StandardCharsets.UTF_8),
+                            kataSandi);
+            tulisPaketPairing(tls.keluar, 0, spake.buatPesan());
+            byte[] pesanLawan = bacaPaketPairing(tls.masuk, 0);
+            spake.prosesPesan(pesanLawan);
+
+            byte[] peerInfo = com.pla.manajermandiri.mesin.MesinSpake2.buatPeerInfo(
+                    com.pla.manajermandiri.mesin.MesinSpake2.PEER_INFO_KUNCI_RSA,
+                    kunciPublikAdb((RSAPublicKey) kunci.getPublic()));
+            tulisPaketPairing(tls.keluar, 1, spake.enkripsi(peerInfo));
+            byte[] balasanSandi = bacaPaketPairing(tls.masuk, 1);
+            try {
+                spake.dekripsi(balasanSandi);
+            } catch (Exception e) {
+                throw new Exception("kode pairing salah atau sudah kedaluwarsa");
+            }
+        }
+    }
+
+    /** Kepala paket pairing: versi 1, jenis, panjang muatan big-endian. */
+    private static void tulisPaketPairing(OutputStream out, int jenis, byte[] muatan)
+            throws Exception {
+        out.write(new byte[]{1, (byte) jenis,
+                (byte) (muatan.length >> 24), (byte) (muatan.length >> 16),
+                (byte) (muatan.length >> 8), (byte) muatan.length});
+        out.write(muatan);
+        out.flush();
+    }
+
+    private static byte[] bacaPaketPairing(InputStream in, int jenisHarap) throws Exception {
+        byte[] kepala = bacaPenuh(in, 6);
+        if (kepala[0] != 1)
+            throw new Exception("versi paket pairing tidak dikenal: " + kepala[0]);
+        if (kepala[1] != (byte) jenisHarap)
+            throw new Exception("jenis paket pairing tidak sesuai: " + kepala[1]);
+        int panjang = ((kepala[2] & 0xff) << 24) | ((kepala[3] & 0xff) << 16)
+                | ((kepala[4] & 0xff) << 8) | (kepala[5] & 0xff);
+        if (panjang < 0 || panjang > 65536)
+            throw new Exception("panjang paket pairing tidak wajar: " + panjang);
+        return bacaPenuh(in, panjang);
     }
 }
