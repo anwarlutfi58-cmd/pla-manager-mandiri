@@ -884,13 +884,13 @@ public final class UjiMesin {
                 "nada/kecepatan normal 50/50 suara asli persis");
         // Tempo 0,5x: durasi 2x, nada tetap 440; 1,5x: durasi 0,67x
         float[] ntTempo50 = MesinAudio.tempo(nt440, fs, 50);
-        double[] ntUT50 = ntUkur.apply(ntTempo50, 440);
+        double[] ntUT50 = ntUkur.apply(ntTempo50, 440.0);
         cek(Math.abs(ntTempo50.length - nt440.length * 2) <= 4
                         && Math.abs(ntUT50[0] - 440) <= 3 && ntUT50[1] < -50,
                 "tempo 0,5x durasi 2x nada tetap " + ntUT50[0]
                         + " Hz artefak " + ntUT50[1] + " dB");
         float[] ntTempo150 = MesinAudio.tempo(nt440, fs, 150);
-        double[] ntUT150 = ntUkur.apply(ntTempo150, 440);
+        double[] ntUT150 = ntUkur.apply(ntTempo150, 440.0);
         cek(Math.abs(ntTempo150.length / (double) nt440.length - 0.667) < 0.01
                         && Math.abs(ntUT150[0] - 440) <= 3 && ntUT150[1] < -50,
                 "tempo 1,5x durasi 0,67x nada tetap " + ntUT150[0]
