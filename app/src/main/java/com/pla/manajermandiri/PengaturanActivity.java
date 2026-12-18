@@ -316,10 +316,8 @@ public class PengaturanActivity extends Activity {
     }
 
     // ===== Editor Teks dan Aksesibilitas =====
-    static final String[] NAMA_WARNA = {
-            "Biru", "Merah", "Merah Muda", "Ungu", "Biru Dongker", "Biru Muda",
-            "Toska", "Hijau", "Hijau Muda", "Hijau Lumut", "Kuning", "Oranye",
-            "Cokelat", "Abu-abu", "Hitam", "Putih", "Emas", "Perak", "Magenta", "Marun"};
+    // 20 nama warna persis lama, satu sumber di WarnaAksen.
+    static final String[] NAMA_WARNA = WarnaAksen.NAMA;
 
     void halamanTeks() {
         halaman("Editor Teks dan Aksesibilitas");
@@ -347,6 +345,7 @@ public class PengaturanActivity extends Activity {
             RadioButton rb = new RadioButton(this);
             rb.setId(android.view.View.generateViewId());
             rb.setText((i + 1) + ". " + NAMA_WARNA[i]);
+            WarnaAksen.terapkan(this, rb);
             rb.setContentDescription("Warna " + (i + 1) + ", " + NAMA_WARNA[i]
                     + (i == terpilih ? ", terpilih" : ""));
             grup.addView(rb);
@@ -365,6 +364,9 @@ public class PengaturanActivity extends Activity {
             for (int i = 0; i < tombolWarna.length; i++)
                 tombolWarna[i].setContentDescription("Warna " + (i + 1) + ", "
                         + NAMA_WARNA[i] + (i == idx ? ", terpilih" : ""));
+            // Terapkan SEKARANG ke layar ini; layar lain di tumpukan
+            // dibuat ulang PlaAppMandiri saat kembali tampil.
+            WarnaAksen.terapkanPohon(this, getWindow().getDecorView());
             Ui.toast(this, "Warna aksen diganti: Nomor " + (idx + 1) + " — "
                     + NAMA_WARNA[idx] + ". Warna baru berlaku di seluruh aplikasi.");
         });

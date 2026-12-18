@@ -110,7 +110,7 @@ public class EditorVideoActivity extends Activity {
         Ui.tombol(this, isi, "🔧 Alat Video Lanjutan (Potong/Mute/GIF)",
                 v -> dialogAlatLanjutan());
         Ui.tombol(this, isi, "📤 Ekspor Video", v -> dialogEkspor());
-        String path = getIntent() == null ? null : getIntent().getStringExtra("path");
+        String path = Ui.pathDariIntent(this, "video-masuk.mp4");
         if (path == null || path.isEmpty()) {
             Ui.tombol(this, isi, "Pilih Video", v -> pilih(50, "video/*", false));
         }

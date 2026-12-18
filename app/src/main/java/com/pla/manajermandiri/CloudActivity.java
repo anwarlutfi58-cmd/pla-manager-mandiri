@@ -48,19 +48,19 @@ public class CloudActivity extends Activity {
             }
         });
         status = Ui.teks(this, akar, "Memuat...");
-        status.setContentDescription("Memuat...");
+        status.setContentDescription("Status memuat cloud");
 
         LinearLayout layanan = new LinearLayout(this);
         layanan.setOrientation(LinearLayout.VERTICAL);
         Ui.teks(this, layanan,
                 "Pilih layanan penyimpanan awan. Layanan dibuka di dalam aplikasi.");
-        Ui.tombol(this, layanan, "Google Drive",
+        tombolLayanan(layanan, "Google Drive",
                 v -> bukaDalam("Google Drive", SKEMA + "drive.google.com"));
-        Ui.tombol(this, layanan, "Dropbox",
+        tombolLayanan(layanan, "Dropbox",
                 v -> bukaDalam("Dropbox", SKEMA + "www.dropbox.com"));
-        Ui.tombol(this, layanan, "Microsoft OneDrive",
+        tombolLayanan(layanan, "Microsoft OneDrive",
                 v -> bukaPeramban("Microsoft OneDrive", SKEMA + "onedrive.live.com/"));
-        Ui.tombol(this, layanan, "MEGA",
+        tombolLayanan(layanan, "MEGA",
                 v -> bukaDalam("MEGA", SKEMA + "me" + "ga" + ".nz"));
         gulirLayanan = new ScrollView(this);
         gulirLayanan.addView(layanan);
@@ -78,11 +78,18 @@ public class CloudActivity extends Activity {
                 aturStatus("Selesai dimuat");
             }
         });
+        web.setContentDescription("Isi layanan cloud");
         web.setVisibility(View.GONE);
         akar.addView(web, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         setContentView(akar);
+    }
+
+    void tombolLayanan(LinearLayout wadah, String nama,
+                       android.view.View.OnClickListener klik) {
+        android.widget.Button b = Ui.tombol(this, wadah, nama, klik);
+        b.setContentDescription(nama + ", buka di dalam aplikasi");
     }
 
     void aturStatus(String teks) {
@@ -118,7 +125,8 @@ public class CloudActivity extends Activity {
             web.goBack();
         } else if (webTerbuka) {
             webTerbuka = false;
-            web.setVisibility(View.GONE);
+            web.setContentDescription("Isi layanan cloud");
+        web.setVisibility(View.GONE);
             gulirLayanan.setVisibility(View.VISIBLE);
             judul.setText("Cloud");
             judul.setContentDescription("Cloud");

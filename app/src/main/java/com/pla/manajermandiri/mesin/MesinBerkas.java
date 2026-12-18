@@ -10,22 +10,28 @@ public final class MesinBerkas {
     private MesinBerkas() {}
 
     // ---------- WAV ----------
+    /** bit 8/16/24/32 PCM; bit -32 float 32; bit -64 float 64. */
     public static byte[] tulisWav(float[] pcmStereo, int fs, int bit) {
-        int bytesPer = bit / 8, dataLen = (pcmStereo.length) * bytesPer;
+        int bitNyata = Math.abs(bit);
+        int bytesPer = bitNyata / 8, dataLen = (pcmStereo.length) * bytesPer;
         ByteArrayOutputStream o = new ByteArrayOutputStream();
         try {
             o.write("RIFF".getBytes(StandardCharsets.US_ASCII)); le32(o, 36 + dataLen);
             o.write("WAVEfmt ".getBytes(StandardCharsets.US_ASCII)); le32(o, 16);
-            le16(o, bit == 32 ? 3 : 1); le16(o, 2); le32(o, fs);
-            le32(o, fs * 2 * bytesPer); le16(o, 2 * bytesPer); le16(o, bit);
+            le16(o, bit < 0 ? 3 : 1); le16(o, 2); le32(o, fs);
+            le32(o, fs * 2 * bytesPer); le16(o, 2 * bytesPer); le16(o, bitNyata);
             o.write("data".getBytes(StandardCharsets.US_ASCII)); le32(o, dataLen);
             for (float v : pcmStereo) {
                 double c = Math.max(-1, Math.min(1, v));
-                if (bit == 16) le16(o, (int) Math.round(c * 32767));
+                if (bit == -32) le32(o, Float.floatToIntBits((float) c));
+                else if (bit == -64) {
+                    long l = Double.doubleToLongBits(c);
+                    for (int i = 0; i < 8; i++) o.write((int) (l >> (8 * i)) & 0xFF);
+                } else if (bit == 16) le16(o, (int) Math.round(c * 32767));
                 else if (bit == 24) {
                     int s = (int) Math.round(c * 8388607);
                     o.write(s & 0xFF); o.write((s >> 8) & 0xFF); o.write((s >> 16) & 0xFF);
-                } else if (bit == 32) le32(o, Float.floatToIntBits((float) c));
+                } else if (bit == 32) le32(o, (int) Math.round(c * 2147483647.0));
                 else o.write((int) Math.round((c + 1) * 127.5));
             }
         } catch (IOException e) { throw new RuntimeException(e); }
@@ -55,7 +61,12 @@ public final class MesinBerkas {
         float[] mono = new float[sampel];
         for (int i = 0; i < sampel; i++) {
             int p = i * bytesPer;
-            if (fmt == 3 && bit == 32) mono[i] = Float.intBitsToFloat(le32(data, p));
+            if (fmt == 3 && bit == 64) {
+                long l = 0;
+                for (int j = 7; j >= 0; j--) l = (l << 8) | (data[p + j] & 0xFFL);
+                mono[i] = (float) Double.longBitsToDouble(l);
+            }
+            else if (fmt == 3 && bit == 32) mono[i] = Float.intBitsToFloat(le32(data, p));
             else if (bit == 16) mono[i] = (short) le16(data, p) / 32768f;
             else if (bit == 24) {
                 int s = (data[p] & 0xFF) | ((data[p + 1] & 0xFF) << 8) | (data[p + 2] << 16);

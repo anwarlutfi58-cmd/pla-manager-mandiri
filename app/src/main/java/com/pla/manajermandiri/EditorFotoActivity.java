@@ -88,7 +88,7 @@ public class EditorFotoActivity extends Activity {
         LinearLayout isi = new LinearLayout(this);
         Ui.judul(this, isi, "Editor Foto");
         info = Ui.teks(this, isi, "Belum ada foto dipilih");
-        String path = getIntent() == null ? null : getIntent().getStringExtra("path");
+        String path = Ui.pathDariIntent(this, "foto-masuk.jpg");
         if (path == null || path.isEmpty()) {
             Ui.tombol(this, isi, "Pilih Foto", v -> pilihGambar(20, false));
         }
@@ -109,7 +109,10 @@ public class EditorFotoActivity extends Activity {
 
         Ui.tombol(this, isi, "Terapkan Efek", v -> terapkanEfek());
         Ui.tombol(this, isi, "Simpan Gambar", v -> simpanGambar());
-        Ui.tombol(this, isi, "Kolase, Massal, Dokumen", v -> dialogAlatTambahan());
+        android.widget.Button btnTambahan = Ui.tombol(this, isi,
+                "Kolase, Massal, Dokumen", v -> dialogAlatTambahan());
+        btnTambahan.setContentDescription(
+                "Alat foto tambahan: kolase foto, kompres dan ubah format massal, perjelas dokumen");
         setContentView(Ui.layar(this, isi));
 
         if (path != null && !path.isEmpty()) muatDariBerkas(new File(path));

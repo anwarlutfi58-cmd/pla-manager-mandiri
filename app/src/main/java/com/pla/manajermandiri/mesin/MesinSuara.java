@@ -54,7 +54,7 @@ public final class MesinSuara {
         double scale = peak > 0 ? 0.72 / peak : 0;
         short[] out = new short[totalSamples];
         for (int i = 0; i < totalSamples; i++) {
-            long v = Math.round(acc[i] * scale * Short.MAX_VALUE);
+            long v = (long) (acc[i] * scale * Short.MAX_VALUE); // potong, persis lama
             if (v > Short.MAX_VALUE) v = Short.MAX_VALUE;
             if (v < Short.MIN_VALUE) v = Short.MIN_VALUE;
             out[i] = (short) v;

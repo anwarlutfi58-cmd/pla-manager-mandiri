@@ -51,6 +51,7 @@ public class PemutarActivity extends Activity {
 
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        terimaBerkasMasuk(getIntent());
         LinearLayout isi = new LinearLayout(this);
         Ui.tombol(this, isi, "Kembali", v -> finish());
         penghitung = Ui.teks(this, isi, "");
@@ -93,6 +94,42 @@ public class PemutarActivity extends Activity {
         setContentView(Ui.layar(this, isi));
         segarkanLabelUlangi();
         segarkan();
+    }
+
+    protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        setIntent(i);
+        terimaBerkasMasuk(i);
+        segarkan();
+    }
+
+    /**
+     * "Buka dengan"/"Bagikan" audio dari aplikasi lain, persis
+     * AudioPlayerActivity lama (PLA Musik, singleTop): satu berkas
+     * langsung diputar; banyak berkas jadi antrean dari yang pertama.
+     */
+    void terimaBerkasMasuk(Intent i) {
+        try {
+            if (i == null) return;
+            java.util.List<String> jalur = new java.util.ArrayList<>();
+            if (Intent.ACTION_SEND_MULTIPLE.equals(i.getAction())) {
+                java.util.ArrayList<android.net.Uri> uris =
+                        i.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+                if (uris != null) for (android.net.Uri u : uris) {
+                    String p = Ui.pathDariUri(this, u, "lagu-masuk.mp3");
+                    if (p != null) jalur.add(p);
+                }
+            } else if (i.getData() != null
+                    || i.getParcelableExtra(Intent.EXTRA_STREAM) instanceof android.net.Uri) {
+                String p = Ui.pathDariIntent(this, "lagu-masuk.mp3");
+                if (p != null) jalur.add(p);
+            }
+            if (jalur.isEmpty()) return;
+            PemutarService.antrean.clear();
+            PemutarService.antrean.addAll(jalur);
+            PemutarService.posisi = 0;
+            PemutarService.mulai(this, "putar");
+        } catch (Exception ignored) {}
     }
 
     protected void onResume() {

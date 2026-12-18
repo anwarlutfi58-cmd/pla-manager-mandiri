@@ -81,6 +81,7 @@ public class BerkasActivity extends Activity {
         super.onCreate(b);
         kategori = getIntent().getStringExtra("kategori");
         String pathAwal = getIntent().getStringExtra("path");
+        if (pathAwal == null) pathAwal = getIntent().getStringExtra("initial_path");
         folder = pathAwal != null ? new File(pathAwal)
                 : Environment.getExternalStorageDirectory();
         akar = folder;
@@ -323,6 +324,16 @@ public class BerkasActivity extends Activity {
             return;
         }
         Ui.tombol(this, wadahKepala, "Ke Beranda", v -> finish());
+        try {
+            java.io.File akarInfo = akar != null ? akar : folder;
+            long total = akarInfo.getTotalSpace();
+            if (total > 0) {
+                long persen = Math.round(100.0 * (total - akarInfo.getUsableSpace()) / total);
+                android.widget.TextView info = Ui.teks(this, wadahKepala,
+                        persen + "% DIGUNAKAN");
+                info.setContentDescription(persen + " persen penyimpanan digunakan");
+            }
+        } catch (Exception ignored) {}
         // rantai dari akar ke folder sekarang
         List<File> rantai = new ArrayList<>();
         File f = folder;
@@ -420,10 +431,10 @@ public class BerkasActivity extends Activity {
                             File induk = tujuan.getParentFile();
                             if (induk != null) induk.mkdirs();
                             if (!tujuan.createNewFile()) throw new IOException("gagal");
-                            Ui.toast(this, "Berkas dibuat: " + nama);
+                            Ui.toast(this, "Dibuat: " + nama);
                         } else {
                             if (!tujuan.mkdirs()) throw new IOException("gagal");
-                            Ui.toast(this, "Folder dibuat: " + nama);
+                            Ui.toast(this, "Dibuat: " + nama);
                         }
                         Ui.nadaSelesai(this);
                         tampil();
@@ -464,9 +475,16 @@ public class BerkasActivity extends Activity {
         }
         Ui.teks(this, wadahDaftar, daftarPenuh.size() + " berkas");
         if (!papanSalin.isEmpty() && kategori == null) {
-            Ui.tombol(this, wadahDaftar, "Tempel (" + papanSalin.size() + " berkas)",
+            String labelTempel = "Tempel (" + papanSalin.size() + " berkas)";
+            Button btnTempel = Ui.tombol(this, wadahDaftar, labelTempel,
                     v -> tempelKe(folder, papanPindah, new ArrayList<>(papanSalin)));
-            Ui.tombol(this, wadahDaftar, "Batalkan", v -> { papanSalin.clear(); gambarDaftar(); });
+            btnTempel.setContentDescription(labelTempel + " di folder ini");
+            Button btnBatal = Ui.tombol(this, wadahDaftar, "Batalkan", v -> {
+                papanSalin.clear();
+                Ui.toast(this, "Salinan dibatalkan");
+                gambarDaftar();
+            });
+            btnBatal.setContentDescription("Batalkan salinan yang menunggu");
         }
         String labelTandai = ditandai.isEmpty()
                 ? "Tandai Semua" : "Tandai Semua (" + ditandai.size() + ")";
@@ -641,47 +659,43 @@ public class BerkasActivity extends Activity {
         gambarBawah();
     }
 
-    /** Menu per jenis persis lama, ditutup tombol Tutup. */
+    /** Menu per jenis, urutan PERSIS FileMenuHelper lama: audio tanpa
+     *  "Buka"; jenis lain Buka..Hapus lalu alat khusus jenisnya, lalu
+     *  "Jadikan ZIP"; folder diakhiri "Buat Pintasan Layar Beranda";
+     *  "Ubah ke PDF" hanya bila saklar PLA TXT ke PDF menyala. */
     void menuBerkas(File f) {
         List<String> menu = new ArrayList<>();
-        switch (jenis(f)) {
-            case "folder":
-                menu.addAll(Arrays.asList("Buka", "Ganti Nama", "Salin", "Pindah",
-                        "Sembunyikan", "Hapus", "Jadikan ZIP"));
-                break;
-            case "audio":
-                menu.addAll(Arrays.asList("Putar Musik", "Bagikan", "Edit Audio",
-                        "Ganti Nama", "Salin", "Pindah", "Sembunyikan", "Hapus",
-                        "Jadikan ZIP"));
-                break;
-            case "gambar":
-                menu.addAll(Arrays.asList("Buka", "Bagikan", "Edit Gambar",
-                        "Ganti Nama", "Salin", "Pindah", "Sembunyikan", "Hapus",
-                        "Jadikan ZIP"));
-                break;
-            case "video":
-                menu.addAll(Arrays.asList("Buka", "Bagikan", "Edit Video",
-                        "Ganti Nama", "Salin", "Pindah", "Sembunyikan", "Hapus",
-                        "Jadikan ZIP"));
-                break;
-            case "zip":
-                menu.addAll(Arrays.asList("Ekstrak ZIP", "Lihat Isi ZIP", "Bagikan",
-                        "Ganti Nama", "Salin", "Pindah", "Sembunyikan", "Hapus",
-                        "Jadikan ZIP"));
-                break;
-            case "apk":
-                menu.addAll(Arrays.asList("Instal APK", "Bagikan",
-                        "Ganti Nama", "Salin", "Pindah", "Sembunyikan", "Hapus",
-                        "Jadikan ZIP"));
-                break;
-            case "teks":
-                menu.addAll(Arrays.asList("Edit Kode/Teks", "Ubah ke PDF", "Bagikan",
-                        "Ganti Nama", "Salin", "Pindah", "Sembunyikan", "Hapus",
-                        "Jadikan ZIP"));
-                break;
-            default:
-                menu.addAll(Arrays.asList("Buka", "Bagikan", "Ganti Nama", "Salin",
-                        "Pindah", "Sembunyikan", "Hapus", "Jadikan ZIP"));
+        String ext = ekstensi(f);
+        if (f.isDirectory()) {
+            menu.addAll(Arrays.asList("Buka", "Ganti Nama", "Salin", "Pindah",
+                    "Sembunyikan", "Hapus", "Jadikan ZIP",
+                    "Buat Pintasan Layar Beranda"));
+        } else if (jenis(f).equals("audio")) {
+            menu.addAll(Arrays.asList("Putar Musik", "Bagikan", "Edit Audio",
+                    "Ganti Nama", "Salin", "Pindah", "Sembunyikan", "Hapus",
+                    "Jadikan ZIP"));
+        } else {
+            menu.addAll(Arrays.asList("Buka", "Bagikan", "Ganti Nama", "Salin",
+                    "Pindah", "Sembunyikan", "Hapus"));
+            if (ext.equals("zip")) {
+                menu.add("Ekstrak ZIP");
+                menu.add("Lihat Isi ZIP");
+            } else if (ext.equals("rar") || ext.equals("7z")
+                    || ext.equals("tar") || ext.equals("gz")) {
+                menu.add("Ekstrak Arsip");
+            } else if (jenis(f).equals("gambar")) {
+                menu.add("Edit Gambar");
+            } else if (jenis(f).equals("video")) {
+                menu.add("Edit Video");
+            } else if (ext.equals("apk")) {
+                menu.add("Instal APK");
+            } else if (jenis(f).equals("teks")) {
+                menu.add("Edit Kode/Teks");
+            }
+            if (Ui.prefs(this).getBoolean("tampil_txt_pdf", false)
+                    && jenis(f).equals("teks"))
+                menu.add("Ubah ke PDF");
+            menu.add("Jadikan ZIP");
         }
         new AlertDialog.Builder(this).setTitle(f.getName())
                 .setItems(menu.toArray(new String[0]),
@@ -696,6 +710,8 @@ public class BerkasActivity extends Activity {
                 if (f.isDirectory()) ketuk(f);
                 else if (jenis(f).equals("gambar")) bukaEditor(EditorFotoActivity.class, f);
                 else if (jenis(f).equals("video")) bukaEditor(EditorVideoActivity.class, f);
+                else if (jenis(f).equals("teks")) bukaEditor(TeksActivity.class, f);
+                else if (jenis(f).equals("pdf")) ketuk(f);
                 else bukaDengan(f);
                 break;
             case "Putar Musik": putarDariDaftar(f); break;
@@ -707,10 +723,29 @@ public class BerkasActivity extends Activity {
             case "Ubah ke PDF": ubahKePdf(f); break;
             case "Instal APK": instalApk(f); break;
             case "Ekstrak ZIP": ekstrakZip(f); break;
+            case "Ekstrak Arsip": ekstrakArsip(f); break;
+            case "Buat Pintasan Layar Beranda": buatPintasan(f); break;
             case "Lihat Isi ZIP": lihatIsiZip(f); break;
             case "Ganti Nama": dialogGantiNama(f); break;
-            case "Salin": dialogTujuan(Collections.singletonList(f), false); break;
-            case "Pindah": dialogTujuan(Collections.singletonList(f), true); break;
+            case "Salin":
+                // Persis lama: masuk papan salinan, ditempel di folder tujuan.
+                papanSalin.clear();
+                papanSalin.add(f.getAbsolutePath());
+                papanPindah = false;
+                Ui.toast(this, kategori == null ? "Disalin: " + f.getName()
+                        : "Disalin: " + f.getName()
+                                + ". Buka folder tujuan di Penjelajah Berkas, lalu ketuk Tempel.");
+                gambarDaftar();
+                break;
+            case "Pindah":
+                papanSalin.clear();
+                papanSalin.add(f.getAbsolutePath());
+                papanPindah = true;
+                Ui.toast(this, kategori == null ? "Siap pindah: " + f.getName()
+                        : "Siap pindah: " + f.getName()
+                                + ". Buka folder tujuan di Penjelajah Berkas, lalu ketuk Tempel.");
+                gambarDaftar();
+                break;
             case "Sembunyikan": sembunyikan(Collections.singletonList(f)); break;
             case "Hapus": dialogHapus(Collections.singletonList(f)); break;
             case "Jadikan ZIP":
@@ -726,7 +761,7 @@ public class BerkasActivity extends Activity {
                 kirim.setType("*/*");
                 kirim.putExtra(Intent.EXTRA_STREAM, Uri.fromFile(berkas.get(0)));
                 kirim.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                startActivity(Intent.createChooser(kirim, "Bagikan"));
+                startActivity(Intent.createChooser(kirim, "Bagikan via"));
             } else {
                 ArrayList<Uri> uris = new ArrayList<>();
                 for (File f : berkas) if (f.isFile()) uris.add(Uri.fromFile(f));
@@ -734,7 +769,7 @@ public class BerkasActivity extends Activity {
                 kirim.setType("*/*");
                 kirim.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
                 kirim.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                startActivity(Intent.createChooser(kirim, "Bagikan"));
+                startActivity(Intent.createChooser(kirim, "Bagikan via"));
             }
             Ui.nadaSelesai(this);
         } catch (Exception e) {
@@ -840,7 +875,7 @@ public class BerkasActivity extends Activity {
         e.setSelection(e.getText().length());
         e.setContentDescription("Nama baru untuk " + f.getName());
         new AlertDialog.Builder(this).setTitle("Ganti Nama").setView(e)
-                .setPositiveButton("Simpan", (d, w) -> {
+                .setPositiveButton("OK", (d, w) -> {
                     String nama = e.getText().toString().trim();
                     if (nama.isEmpty() || nama.equals(f.getName())) return;
                     File tujuan = new File(f.getParentFile(), nama);
@@ -849,7 +884,7 @@ public class BerkasActivity extends Activity {
                         ditandai.remove(f.getAbsolutePath());
                         Ui.nadaSelesai(this);
                         tampil();
-                    } else Ui.toast(this, "Gagal ubah nama");
+                    } else Ui.toast(this, "Gagal rename");
                 })
                 .setNegativeButton("Batal", null).show();
     }
@@ -890,18 +925,33 @@ public class BerkasActivity extends Activity {
     void menuLainnyaBanyak() {
         List<File> berkas = berkasDitandai();
         if (berkas.isEmpty()) return;
-        String[] menu = {"Bagikan Semua", "Jadikan ZIP Bersama",
-                "Sembunyikan Semua", "Batalkan Tanda"};
+        List<String> menu = new ArrayList<>(Arrays.asList("Bagikan Semua",
+                "Jadikan ZIP Bersama", "Sembunyikan Semua"));
+        List<File> berkasTeks = new ArrayList<>();
+        for (File f : berkas) if (f.isFile() && jenis(f).equals("teks")) berkasTeks.add(f);
+        if (Ui.prefs(this).getBoolean("tampil_txt_pdf", false) && !berkasTeks.isEmpty())
+            menu.add("Ubah ke PDF");
+        menu.add("Batalkan Tanda");
         new AlertDialog.Builder(this)
                 .setTitle("Opsi Lainnya (" + berkas.size() + " item)")
-                .setItems(menu, (d, w) -> {
-                    if (w == 0) bagikan(berkas);
-                    else if (w == 1) jadikanZip(berkas, folderSaatIni(berkas));
-                    else if (w == 2) sembunyikan(berkas);
-                    else {
-                        ditandai.clear();
-                        gambarDaftar();
-                        gambarBawah();
+                .setItems(menu.toArray(new String[0]), (d, w) -> {
+                    switch (menu.get(w)) {
+                        case "Bagikan Semua": bagikan(berkas); break;
+                        case "Jadikan ZIP Bersama":
+                            jadikanZip(berkas, folderSaatIni(berkas)); break;
+                        case "Sembunyikan Semua": sembunyikan(berkas); break;
+                        case "Ubah ke PDF": {
+                            ArrayList<String> jalur = new ArrayList<>();
+                            for (File f : berkasTeks) jalur.add(f.getAbsolutePath());
+                            Intent i = new Intent(this, PdfActivity.class);
+                            i.putStringArrayListExtra("paths", jalur);
+                            startActivity(i);
+                            break;
+                        }
+                        default:
+                            ditandai.clear();
+                            gambarDaftar();
+                            gambarBawah();
                     }
                 })
                 .setNegativeButton("Tutup", null)
@@ -916,28 +966,115 @@ public class BerkasActivity extends Activity {
         return Environment.getExternalStorageDirectory();
     }
 
-    /** Tujuan Salin/Pindahkan: Memori Internal, Kartu SD, Folder Saat Ini. */
+    /** Tujuan Salin/Pindahkan banyak item, persis lama: pilih
+     *  Memori Internal/Kartu SD/Folder Saat Ini, lalu telusuri folder
+     *  di dalamnya dan ketuk "Pilih folder ini" di tingkat mana pun. */
     void dialogTujuan(List<File> berkas, boolean pindah) {
         if (berkas.isEmpty()) return;
         String[] tujuan = {"Memori Internal", "Kartu SD", "Folder Saat Ini"};
         new AlertDialog.Builder(this)
-                .setTitle(pindah ? "Pindahkan ke" : "Salin ke")
+                .setTitle((pindah ? "Pindah " : "Salin ") + berkas.size() + " item ke...")
                 .setItems(tujuan, (d, w) -> {
-                    File folderTujuan;
-                    if (w == 0) folderTujuan = Environment.getExternalStorageDirectory();
+                    File akarTujuan;
+                    if (w == 0) akarTujuan = Environment.getExternalStorageDirectory();
                     else if (w == 1) {
-                        folderTujuan = Penyimpanan.akarSd(this);
-                        if (folderTujuan == null) {
-                            Ui.toast(this, "Kartu SD tidak ada");
+                        akarTujuan = Penyimpanan.akarSd(this);
+                        if (akarTujuan == null) {
+                            Ui.toast(this, "Kartu SD tidak ditemukan");
                             return;
                         }
-                    } else folderTujuan = folderSaatIni(berkas);
-                    List<String> jalur = new ArrayList<>();
-                    for (File f : berkas) jalur.add(f.getAbsolutePath());
-                    tempelKe(folderTujuan, pindah, jalur);
+                    } else akarTujuan = folderSaatIni(berkas);
+                    pilihFolderTujuan(berkas, pindah, akarTujuan);
                 })
                 .setNegativeButton("Batal", null)
                 .show();
+    }
+
+    void pilihFolderTujuan(List<File> berkas, boolean pindah, File dir) {
+        latar.execute(() -> {
+            List<File> sub = new ArrayList<>();
+            File[] anak = dir.listFiles();
+            if (anak != null) for (File a : anak)
+                if (a.isDirectory() && !a.getName().startsWith(".")) sub.add(a);
+            sub.sort(Comparator.comparing(File::getName, String.CASE_INSENSITIVE_ORDER));
+            runOnUiThread(() -> {
+                List<String> pilihan = new ArrayList<>();
+                pilihan.add("Pilih folder ini");
+                for (File a : sub) pilihan.add("Folder " + a.getName());
+                new AlertDialog.Builder(this)
+                        .setTitle("Pilih Folder Tujuan: " + dir.getAbsolutePath())
+                        .setItems(pilihan.toArray(new String[0]), (d, w) -> {
+                            if (w == 0) {
+                                List<String> jalur = new ArrayList<>();
+                                for (File f : berkas) jalur.add(f.getAbsolutePath());
+                                tempelKe(dir, pindah, jalur);
+                            } else {
+                                pilihFolderTujuan(berkas, pindah, sub.get(w - 1));
+                            }
+                        })
+                        .setNegativeButton("Batal", null)
+                        .show();
+            });
+        });
+    }
+
+    /** Pintasan folder di layar Beranda HP, persis lama. */
+    void buatPintasan(File folderPintasan) {
+        try {
+            if (android.os.Build.VERSION.SDK_INT < 26) {
+                Ui.toast(this, "Pintasan layar Beranda butuh Android 8 ke atas");
+                return;
+            }
+            Intent i = new Intent(this, BerkasActivity.class);
+            i.setAction(Intent.ACTION_MAIN);
+            i.putExtra("initial_path", folderPintasan.getAbsolutePath());
+            android.content.pm.ShortcutManager sm =
+                    getSystemService(android.content.pm.ShortcutManager.class);
+            if (sm == null || !sm.isRequestPinShortcutSupported()) {
+                Ui.toast(this, "Launcher HP ini tidak mendukung pintasan");
+                return;
+            }
+            android.content.pm.ShortcutInfo info =
+                    new android.content.pm.ShortcutInfo.Builder(this,
+                            "shortcut_" + folderPintasan.getName() + "_"
+                                    + System.currentTimeMillis())
+                            .setShortLabel(folderPintasan.getName())
+                            .setLongLabel("Buka folder " + folderPintasan.getName())
+                            .setIcon(android.graphics.drawable.Icon.createWithResource(
+                                    this, android.R.drawable.ic_menu_myplaces))
+                            .setIntent(i)
+                            .build();
+            sm.requestPinShortcut(info, null);
+            Ui.toast(this, "Pintasan '" + folderPintasan.getName() + "' ditambahkan");
+        } catch (Exception e) {
+            Ui.toast(this, "Gagal: " + e.getMessage());
+        }
+    }
+
+    /** Ekstrak Arsip (.tar/.gz/.rar/.7z) lewat MesinArsip buatan sendiri. */
+    void ekstrakArsip(File f) {
+        latar.execute(() -> {
+            try {
+                String nama = f.getName();
+                String dasar = nama;
+                String kecil = nama.toLowerCase(Locale.US);
+                if (kecil.endsWith(".tar.gz")) dasar = nama.substring(0, nama.length() - 7);
+                else {
+                    int titik = nama.lastIndexOf('.');
+                    if (titik > 0) dasar = nama.substring(0, titik);
+                }
+                File tujuan = namaUnik(f.getParentFile(), dasar);
+                tujuan.mkdirs();
+                int n = com.pla.manajermandiri.mesin.MesinArsip.ekstrak(f, tujuan);
+                runOnUiThread(() -> {
+                    Ui.toast(this, n + " berkas diekstrak ke " + tujuan.getName());
+                    Ui.nadaSelesai(this);
+                    tampil();
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> Ui.toast(this, "Ekstrak gagal: " + e.getMessage()));
+            }
+        });
     }
 
     void tempelKe(File folderTujuan, boolean pindah, List<String> jalurSumber) {
@@ -961,7 +1098,7 @@ public class BerkasActivity extends Activity {
             }
             int hasil = ok;
             runOnUiThread(() -> {
-                papanSalin.clear();
+                if (pindah && hasil > 0) papanSalin.clear();
                 ditandai.clear();
                 Ui.toast(this, hasil + " item " + (pindah ? "dipindahkan" : "disalin")
                         + " ke " + namaFolder(folderTujuan.getAbsolutePath()));
@@ -1033,13 +1170,10 @@ public class BerkasActivity extends Activity {
         if (berkas.isEmpty() || folderTujuan == null) return;
         latar.execute(() -> {
             try {
-                String dasar;
-                if (berkas.size() == 1) {
-                    String nama = berkas.get(0).getName();
-                    int titik = nama.lastIndexOf('.');
-                    dasar = (titik > 0 ? nama.substring(0, titik) : nama) + ".zip";
-                } else dasar = "Arsip (" + berkas.size() + " item).zip";
-                File zip = namaUnik(folderTujuan, dasar);
+                String dasar = berkas.size() == 1
+                        ? berkas.get(0).getName() + ".zip"
+                        : "PLA_" + System.currentTimeMillis() + ".zip";
+                File zip = new File(folderTujuan, dasar);
                 try (ZipOutputStream z = new ZipOutputStream(new FileOutputStream(zip))) {
                     for (File f : berkas) zipTambah(z, f, f.getName());
                 }

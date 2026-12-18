@@ -20,7 +20,7 @@
     <uses-permission android:name="android.permission.WRITE_SETTINGS"/>
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <queries><intent><action android:name="android.intent.action.MAIN"/></intent></queries>
-    <application android:label="PLA Manajer Mandiri" android:allowBackup="false"
+    <application android:name=".PlaAppMandiri" android:label="PLA Manajer Mandiri" android:allowBackup="false"
         android:usesCleartextTraffic="false" android:largeHeap="true">
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
@@ -28,16 +28,66 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
-        <activity android:name=".BerkasActivity" android:exported="false"/>
-        <activity android:name=".PemutarActivity" android:exported="false"/>
+        <activity android:name=".BerkasActivity" android:exported="true"/>
+        <activity android:name=".PemutarActivity" android:label="PLA Musik"
+            android:launchMode="singleTop" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:scheme="content"/>
+                <data android:scheme="file"/>
+                <data android:scheme="http"/>
+                <data android:scheme="https"/>
+                <data android:mimeType="audio/*"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <action android:name="android.intent.action.SEND_MULTIPLE"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="audio/*"/>
+            </intent-filter>
+        </activity>
         <activity android:name=".EditorAudioActivity" android:exported="false"/>
         <activity android:name=".PengubahSuaraActivity" android:exported="false"/>
         <activity android:name=".EqualizerActivity" android:exported="false"/>
-        <activity android:name=".EditorFotoActivity" android:exported="false"/>
-        <activity android:name=".EditorVideoActivity" android:exported="false"/>
-        <activity android:name=".PdfActivity" android:exported="false"/>
-        <activity android:name=".PdfReaderActivity" android:exported="false"/>
-        <activity android:name=".TeksActivity" android:exported="false"/>
+        <activity android:name=".EditorFotoActivity" android:label="PLA Gambar" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <action android:name="android.intent.action.EDIT"/>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="image/*"/>
+            </intent-filter>
+        </activity>
+        <activity android:name=".EditorVideoActivity" android:label="PLA Video" android:exported="true"
+            android:configChanges="orientation|screenSize|keyboardHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <action android:name="android.intent.action.EDIT"/>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="video/*"/>
+            </intent-filter>
+        </activity>
+        <activity android:name=".PdfActivity" android:label="PLA TXT ke PDF" android:exported="false"/>
+        <activity android:name=".PdfReaderActivity" android:label="PLA PDF" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="application/pdf"/>
+            </intent-filter>
+        </activity>
+        <activity android:name=".TeksActivity" android:label="PLA Teks" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <action android:name="android.intent.action.EDIT"/>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="text/*"/>
+                <data android:mimeType="application/json"/>
+                <data android:mimeType="application/xml"/>
+            </intent-filter>
+        </activity>
         <activity android:name=".ZipActivity" android:exported="false"/>
         <activity android:name=".AplikasiActivity" android:exported="false"/>
         <activity android:name=".PengaturanActivity" android:exported="false"/>
@@ -47,9 +97,20 @@
         <activity android:name=".ProyekActivity" android:exported="false"/>
         <activity android:name=".PembuatActivity" android:exported="false"/>
         <activity android:name=".RepoDetailActivity" android:exported="false"/>
-        <activity android:name=".PemisahSuaraActivity" android:exported="false"/>
+        <activity android:name=".PemisahSuaraActivity" android:label="Pemisah Suara" android:exported="false"/>
+        <activity android:name=".BukaAudioActivity" android:label="PLA Audio" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <action android:name="android.intent.action.EDIT"/>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="audio/*"/>
+            </intent-filter>
+        </activity>
         <receiver android:name=".PemisahSuaraActivity$PenerimaKodePairing" android:exported="false"/>
         <service android:name=".PemutarService" android:exported="false"
+            android:foregroundServiceType="mediaPlayback"/>
+        <service android:name=".EqualizerService" android:exported="false"
             android:foregroundServiceType="mediaPlayback"/>
     </application>
 </manifest>

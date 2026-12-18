@@ -279,8 +279,7 @@ public class RepoDetailActivity extends Activity {
         try { startActivityForResult(i, 51); }
         catch (Exception e) { Ui.toast(this, "Pemilih berkas tidak tersedia: " + e.getMessage()); }
     }
-    protected void onActivityResult(int req, int res, Intent data) {
-        super.onActivityResult(req, res, data);
+    void hasilPilihBerkas(int req, int res, Intent data) {
         if (req != 51 || res != RESULT_OK || data == null || data.getData() == null
                 || aksiPilihBerkas == null) return;
         Uri uri = data.getData();
@@ -1831,15 +1830,22 @@ public class RepoDetailActivity extends Activity {
     // ---------- 38 asisten proyek ----------
     void menuAsistenProyek() {
         panelBaru(MENU[37]);
-        teksPanel("Jujur: asisten lokal tanpa internet dan tanpa kunci API, menjawab dari aturan "
-                + "di aplikasi untuk proyek " + owner + "/" + repo + ".");
-        EditText tanya = kolomPanel("Pertanyaan tentang proyek ini",
-                "Contoh: kenapa pembangunan gagal?", "", true);
-        tombolPanel("Tanya asisten lokal proyek", v -> {
-            String jawab = MesinProyek.jawabanAsisten(tanya.getText().toString(),
-                    "repo " + owner + "/" + repo);
-            teksPanel("Jawaban asisten lokal: " + jawab);
-        });
+        AsistenAi.tampilkan(this, panel, new AsistenAi.Penampil() {
+            public void teks(String t) { teksPanel(t); }
+            public EditText kolom(String label, String petunjuk, boolean banyak) {
+                return kolomPanel(label, petunjuk, "", banyak);
+            }
+            public void tombol(String label, android.view.View.OnClickListener klik) {
+                tombolPanel(label, klik);
+            }
+        }, "Kamu asisten di dalam aplikasi PLA Manajer untuk proyek GitHub "
+                + owner + "/" + repo + ". Jawab Bahasa Indonesia, singkat, jelas, "
+                + "ramah untuk pengguna tunanetra (tanpa tabel rumit).", 78);
+    }
+    protected void onActivityResult(int kode, int hasil, Intent data) {
+        super.onActivityResult(kode, hasil, data);
+        if (AsistenAi.hasilSuara(this, kode, hasil, data, 78)) return;
+        hasilPilihBerkas(kode, hasil, data);
     }
 
     // ---------- 39 PIN ----------

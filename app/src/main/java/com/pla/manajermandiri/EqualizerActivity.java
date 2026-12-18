@@ -81,11 +81,20 @@ public class EqualizerActivity extends Activity {
         barisSaklar.setGravity(Gravity.CENTER_VERTICAL);
         saklar = new Switch(this);
         saklar.setText("Aktifkan Equalizer");
+        saklar.setContentDescription("Saklar efek equalizer global");
+        WarnaAksen.terapkan(this, saklar);
         saklar.setTextSize(16);
         saklar.setChecked(menyala());
         saklar.setOnCheckedChangeListener((v, on) -> {
             prefs().edit().putBoolean("eq_enabled", on).apply();
             boolean ok = terapkan();
+            // Layanan latar + notifikasi persis lama.
+            android.content.Intent layanan =
+                    new android.content.Intent(this, EqualizerService.class);
+            if (on) {
+                if (Build.VERSION.SDK_INT >= 26) startForegroundService(layanan);
+                else startService(layanan);
+            } else stopService(layanan);
             if (on) {
                 Toast.makeText(this, ok
                         ? "Equalizer global AKTIF untuk semua aplikasi"
@@ -303,6 +312,14 @@ public class EqualizerActivity extends Activity {
         if (status == null) return;
         status.setText(teks);
         status.setContentDescription(teks);
+    }
+
+    /** Matikan semua efek (dari notifikasi layanan). */
+    static void matikanEfek() {
+        try { if (dp != null) dp.setEnabled(false); } catch (Exception ignored) {}
+        try { if (eqCadangan != null) eqCadangan.setEnabled(false); }
+        catch (Exception ignored) {}
+        try { if (bass != null) bass.setEnabled(false); } catch (Exception ignored) {}
     }
 
     /** Terapkan ke sesi global 0. Mengembalikan true bila efek

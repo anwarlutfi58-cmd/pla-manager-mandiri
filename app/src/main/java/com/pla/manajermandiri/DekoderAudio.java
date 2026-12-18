@@ -2,6 +2,7 @@ package com.pla.manajermandiri;
 
 import android.media.*;
 import com.pla.manajermandiri.mesin.MesinBerkas;
+import com.pla.manajermandiri.mesin.MesinOgg;
 import java.io.*;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
@@ -144,5 +145,91 @@ public final class DekoderAudio {
         codec.stop(); codec.release();
         if (muxJalan) muxer.stop();
         muxer.release();
+    }
+
+    /**
+     * Encode Opus ke berkas .opus. Batas jujur: encoder Opus-nya adalah
+     * encoder bawaan Android (MediaCodec MIMETYPE_AUDIO_OPUS, API
+     * platform sejak Android 10/API 29), bukan encoder tulisan sendiri;
+     * yang tulisan sendiri adalah muxer Ogg-nya (MesinOgg). Pemanggil
+     * memberi PCM stereo fs 48000 (resample tidak dilakukan di sini).
+     * Bila perangkat tidak punya encoder Opus, dilempar exception
+     * berpesan jelas — tidak ada berkas palsu.
+     */
+    public static void encodeOpus(float[] pcmStereo, int fs, int bitrate, File tujuan) throws Exception {
+        if (android.os.Build.VERSION.SDK_INT < 29)
+            throw new IOException("Ekspor Opus butuh Android 10 atau lebih baru; "
+                    + "perangkat ini Android " + android.os.Build.VERSION.RELEASE);
+        MediaFormat format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_OPUS, fs, 2);
+        format.setInteger(MediaFormat.KEY_BIT_RATE, bitrate);
+        format.setInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT);
+        MediaCodec codec;
+        try {
+            codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_OPUS);
+            codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+        } catch (Exception e) {
+            throw new IOException("Perangkat ini tidak punya encoder Opus bawaan Android, "
+                    + "jadi ekspor Opus tidak bisa dilakukan", e);
+        }
+        codec.start();
+        java.util.List<byte[]> paket = new java.util.ArrayList<>();
+        MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+        int framePerPaket = fs / 50; // frame Opus 20 ms
+        int posisi = 0; // frame
+        int totalFrame = pcmStereo.length / 2;
+        boolean selesaiMasuk = false, selesaiKeluar = false;
+        try {
+            while (!selesaiKeluar) {
+                if (!selesaiMasuk) {
+                    int idx = codec.dequeueInputBuffer(10000);
+                    if (idx >= 0) {
+                        ByteBuffer buf = codec.getInputBuffer(idx);
+                        buf.clear();
+                        if (posisi >= totalFrame) {
+                            codec.queueInputBuffer(idx, 0, 0,
+                                    (long) totalFrame * 1000000 / fs,
+                                    MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+                            selesaiMasuk = true;
+                        } else {
+                            if (buf.capacity() < framePerPaket * 4)
+                                throw new IOException("Buffer encoder Opus terlalu kecil");
+                            // Frame terakhir yang kurang dari 20 ms diisi
+                            // nol; granule akhir di muxer memotong padding
+                            // itu kembali ke panjang asli.
+                            for (int i = 0; i < framePerPaket * 2; i++) {
+                                int sumber = posisi * 2 + i;
+                                float v = sumber < pcmStereo.length ? pcmStereo[sumber] : 0f;
+                                short s = (short) (Math.max(-1, Math.min(1, v)) * 32767);
+                                buf.put((byte) (s & 0xFF)); buf.put((byte) ((s >> 8) & 0xFF));
+                            }
+                            codec.queueInputBuffer(idx, 0, framePerPaket * 4,
+                                    (long) posisi * 1000000 / fs, 0);
+                            posisi += framePerPaket;
+                        }
+                    }
+                }
+                int out = codec.dequeueOutputBuffer(info, 10000);
+                if (out >= 0) {
+                    if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) selesaiKeluar = true;
+                    ByteBuffer buf = codec.getOutputBuffer(out);
+                    // Buang codec-config (OpusHead/OpusTags bawaan encoder);
+                    // MesinOgg menulis header-nya sendiri.
+                    if (buf != null && info.size > 0
+                            && (info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
+                        buf.position(info.offset); buf.limit(info.offset + info.size);
+                        byte[] tmp = new byte[info.size]; buf.get(tmp);
+                        paket.add(tmp);
+                    }
+                    codec.releaseOutputBuffer(out, false);
+                }
+            }
+        } finally {
+            try { codec.stop(); } catch (Exception abaikan) {}
+            codec.release();
+        }
+        if (paket.isEmpty())
+            throw new IOException("Encoder Opus tidak menghasilkan paket audio");
+        long totalSampel48k = (long) totalFrame * 48000 / fs;
+        Files.write(tujuan.toPath(), MesinOgg.bungkusOpus(paket, fs, 2, totalSampel48k));
     }
 }

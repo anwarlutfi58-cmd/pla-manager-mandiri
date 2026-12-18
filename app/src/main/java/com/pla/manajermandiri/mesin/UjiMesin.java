@@ -136,6 +136,28 @@ public final class UjiMesin {
                 "MP3 192kbps tertulis " + mp3.length + " byte durasi " + infoMp3.detik);
         byte[] mp3kecil = MesinMp3.enkode(a440, fs, 128);
         cek(mp3kecil.length < mp3.length, "MP3 128kbps lebih kecil dari 192kbps");
+        cek(infoMp3.layer == 3, "MP3 Layer III bukan Layer I");
+        // FLAC mandiri 16/24-bit: marker, STREAMINFO, ukuran berisi
+        for (int bit : new int[]{16, 24}) {
+            byte[] fl = MesinFlac.enkodeFlac(a440, fs, bit);
+            cek(fl.length > 1000 && fl[0] == 'f' && fl[1] == 'L' && fl[2] == 'a' && fl[3] == 'C',
+                    "FLAC " + bit + "bit tertulis " + fl.length + " byte");
+        }
+        // AIFF mandiri 8/16/24/32/float: FORM/AIFF(AIFC), ukuran berisi
+        for (int bit : new int[]{8, 16, 24, 32, -32, -64}) {
+            byte[] ai = MesinFlac.enkodeAiff(a440, fs, bit);
+            String kepala = new String(ai, 0, 4, StandardCharsets.US_ASCII);
+            cek(ai.length > 1000 && kepala.equals("FORM"),
+                    "AIFF bit " + bit + " tertulis " + ai.length + " byte");
+        }
+        // Muxer Ogg/Opus mandiri: OpusHead terbaca, halaman OggS, CRC ada
+        java.util.List<byte[]> paketUji = new java.util.ArrayList<>();
+        paketUji.add(new byte[300]);
+        paketUji.add(new byte[120]);
+        byte[] ogg = MesinOgg.bungkusOpus(paketUji, 48000, 2, 960);
+        String oggTeks = new String(ogg, StandardCharsets.ISO_8859_1);
+        cek(ogg.length > 500 && oggTeks.startsWith("OggS") && oggTeks.contains("OpusHead")
+                && oggTeks.contains("OpusTags"), "Ogg Opus tertulis " + ogg.length + " byte");
         // Resample untuk MP3
         cek(Math.abs(MesinAudio.resample(a440, fs, 48000).length - 48000 * 2) < 4,
                 "resample 44100 ke 48000");

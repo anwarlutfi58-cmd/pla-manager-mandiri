@@ -110,10 +110,10 @@ public class PdfReaderActivity extends Activity {
         btnPutar.setContentDescription("Putar halaman 90 derajat");
         Button btnLompat = Ui.tombol(this, isi, "Lompat", v -> dialogLompat());
         btnLompat.setContentDescription("Lompat ke halaman tertentu");
-        Button btnBacaHalaman = Ui.tombol(this, isi, "Baca Teks Halaman Ini",
+        Button btnBacaHalaman = Ui.tombol(this, isi, "Baca teks halaman ini di PLA Teks",
                 v -> bacaTeks(true));
         btnBacaHalaman.setContentDescription("Baca teks halaman ini");
-        Button btnBacaSemua = Ui.tombol(this, isi, "Baca Semua Teks",
+        Button btnBacaSemua = Ui.tombol(this, isi, "Baca teks seluruh dokumen di PLA Teks",
                 v -> bacaTeks(false));
         btnBacaSemua.setContentDescription("Baca teks seluruh dokumen");
         Button btnBagikan = Ui.tombol(this, isi, "Bagikan", v -> bagikan());

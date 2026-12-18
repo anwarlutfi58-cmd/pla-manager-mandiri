@@ -209,6 +209,9 @@ public class PembuatActivity extends Activity {
     }
 
     // ---------- 1 repo saya ----------
+    int filterRepo = 0; // 0 semua, 1 hanya publik, 2 hanya privat
+    List<String> repoTerakhir = new ArrayList<>();
+
     void menuRepoSaya() {
         if (!wajibLogin()) return;
         panelBaru("1. Repositori saya");
@@ -217,14 +220,36 @@ public class PembuatActivity extends Activity {
             GitHubApi.Hasil h = GitHubApi.get(this,
                     "/user/repos?per_page=100&sort=updated&affiliation=owner,collaborator,organization_member");
             if (!h.ok()) { tampilError(h); return; }
-            List<String> repos = GitHubApi.objekArray(h.isi);
-            runOnUiThread(() -> {
-                panelBaru("1. Repositori saya");
-                teksPanel(repos.size() + " repositori. Ketuk repo untuk membuka 40 menu repo.");
-                if (repos.isEmpty()) teksPanel("Belum ada repositori. Buat lewat menu 4.");
-                for (String r : repos) tombolRepo(r);
-            });
+            repoTerakhir = GitHubApi.objekArray(h.isi);
+            runOnUiThread(this::gambarDaftarRepo);
         });
+    }
+    void gambarDaftarRepo() {
+        panelBaru("1. Repositori saya");
+        String[] namaFilter = {"Semua", "Hanya Publik", "Hanya Privat"};
+        tombolPanel("Filter: " + namaFilter[filterRepo], v -> {
+            new AlertDialog.Builder(this).setTitle("Filter Repositori")
+                    .setItems(new String[]{"Semua Repositori", "Hanya Publik", "Hanya Privat"},
+                            (d, w) -> { filterRepo = w; gambarDaftarRepo(); })
+                    .setNegativeButton("Batal", null).show();
+        });
+        tombolPanel("Segarkan daftar", v -> menuRepoSaya());
+        int tampil = 0;
+        for (String r : repoTerakhir) {
+            boolean privat = GitHubApi.ambilBoolean(r, "private", false);
+            if (filterRepo == 1 && privat) continue;
+            if (filterRepo == 2 && !privat) continue;
+            tampil++;
+        }
+        teksPanel(tampil + " repositori (" + namaFilter[filterRepo]
+                + "). Ketuk repo untuk membuka 40 menu repo.");
+        if (repoTerakhir.isEmpty()) teksPanel("Belum ada repositori. Buat lewat menu 4.");
+        for (String r : repoTerakhir) {
+            boolean privat = GitHubApi.ambilBoolean(r, "private", false);
+            if (filterRepo == 1 && privat) continue;
+            if (filterRepo == 2 && !privat) continue;
+            tombolRepo(r);
+        }
     }
     void tombolRepo(String jsonRepo) {
         String penuh = GitHubApi.ambilString(jsonRepo, "full_name");
@@ -499,14 +524,25 @@ public class PembuatActivity extends Activity {
     // ---------- 12 asisten ----------
     void menuAsisten() {
         panelBaru("12. Asisten AI (tanpa kunci API)");
-        teksPanel("Jujur: ini asisten lokal tanpa internet dan tanpa kunci API. "
-                + "Jawaban dari aturan yang tertanam di aplikasi, bukan AI internet.");
-        EditText tanya = kolomPanel("Pertanyaan Anda", "Contoh: bagaimana cara bangun APK?", "", true);
-        tombolPanel("Tanya asisten lokal", v -> {
-            String jawab = MesinProyek.jawabanAsisten(tanya.getText().toString(), "PLA GitHub");
-            teksPanel("Jawaban asisten lokal: " + jawab);
-            status.setText("Jawaban asisten lokal ditampilkan di bawah");
-        });
+        AsistenAi.tampilkan(this, panel, penampilAi(),
+                "Kamu asisten di dalam aplikasi PLA Manajer (pembuat aplikasi berbasis "
+                        + "GitHub). Jawab Bahasa Indonesia, singkat, jelas, ramah untuk "
+                        + "pengguna tunanetra (tanpa tabel rumit).", 77);
+    }
+    AsistenAi.Penampil penampilAi() {
+        return new AsistenAi.Penampil() {
+            public void teks(String t) { teksPanel(t); }
+            public EditText kolom(String label, String petunjuk, boolean banyak) {
+                return kolomPanel(label, petunjuk, "", banyak);
+            }
+            public void tombol(String label, View.OnClickListener klik) {
+                tombolPanel(label, klik);
+            }
+        };
+    }
+    protected void onActivityResult(int kode, int hasil, Intent data) {
+        super.onActivityResult(kode, hasil, data);
+        AsistenAi.hasilSuara(this, kode, hasil, data, 77);
     }
 
     // ---------- 13 keluar ----------

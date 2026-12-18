@@ -27,6 +27,7 @@ import android.widget.Switch;
 import android.widget.TextView;
 import com.pla.manajermandiri.mesin.MesinAudio;
 import com.pla.manajermandiri.mesin.MesinBerkas;
+import com.pla.manajermandiri.mesin.MesinFlac;
 import com.pla.manajermandiri.mesin.MesinMp3;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -100,10 +101,10 @@ public class EditorAudioActivity extends Activity {
     TextView teksInfo;
 
     // ---------- ekspor ----------
-    int formatIdx = 0;                  // 0 MP3, 1 WAV, 2 M4A
-    int bitWav = 16;
+    int formatIdx = 0;                  // 0 MP3, 1 WAV, 2 FLAC, 3 AIFF, 4 M4A, 5 Opus
+    int bitWav = 24;                    // 8/16/24/32 PCM, -32 float32, -64 float64
     int bitrate = 192;
-    int lajuEkspor = 44100;
+    int lajuEkspor = 0;                 // 0 = Ikuti Sumber, seperti lama
 
     static final int REQ_UTAMA = 10;
     static final int REQ_GABUNG = 11;
@@ -1109,10 +1110,48 @@ public class EditorAudioActivity extends Activity {
     }
 
     // ================= Proses & Simpan Audio =================
+    static final String[] FORMAT_EKSPOR = {"MP3", "WAV", "FLAC", "AIFF", "M4A", "Opus"};
+    boolean formatBit() { return formatIdx == 1 || formatIdx == 2 || formatIdx == 3; }
+    int[] pilihanBit() {
+        if (formatIdx == 2) return new int[]{16, 24};
+        return new int[]{8, 16, 24, 32, -32, -64};
+    }
+    int[] pilihanBitrate() {
+        if (formatIdx == 0) return new int[]{32, 64, 96, 128, 160, 192, 224, 256, 320};
+        if (formatIdx == 4) return new int[]{64, 96, 128, 160, 192, 224, 256};
+        return new int[]{16, 32, 64, 96, 128, 160, 192, 256, 320};
+    }
+    int[] pilihanLaju() {
+        if (formatIdx == 5) return new int[]{48000};
+        if (formatIdx == 0) return new int[]{0, 32000, 44100, 48000};
+        if (formatIdx == 4)
+            return new int[]{0, 8000, 11025, 16000, 22050, 32000, 44100, 48000, 88200, 96000};
+        return new int[]{0, 8000, 11025, 16000, 22050, 32000, 44100, 48000,
+                88200, 96000, 176400, 192000};
+    }
+    static boolean adaDi(int[] pilihan, int nilai) {
+        for (int p : pilihan) if (p == nilai) return true;
+        return false;
+    }
+    void sesuaikanPilihanEkspor() {
+        if (!adaDi(pilihanBit(), bitWav)) bitWav = 24;
+        if (!adaDi(pilihanBitrate(), bitrate)) bitrate = 192;
+        if (!adaDi(pilihanLaju(), lajuEkspor))
+            lajuEkspor = formatIdx == 5 ? 48000 : 0;
+    }
+    int lajuAktualEkspor() {
+        if (formatIdx == 5) return 48000;
+        if (lajuEkspor != 0) return lajuEkspor;
+        return formatIdx == 0 ? fsMp3(fs) : fs;
+    }
+    static String labelBit(int bit) {
+        if (bit == -32) return "float 32";
+        if (bit == -64) return "float 64";
+        return bit + "";
+    }
     String rincianEkspor() {
-        if (formatIdx == 0) return "MP3 " + bitrate + " kbps " + lajuEkspor + " Hz";
-        if (formatIdx == 1) return "WAV " + bitWav + "-bit " + lajuEkspor + " Hz";
-        return "M4A " + bitrate + " kbps " + lajuEkspor + " Hz";
+        if (formatBit()) return labelBit(bitWav) + " bit " + lajuAktualEkspor() + " khz";
+        return bitrate + " kbps";
     }
     String namaBawaanEkspor() {
         return (judul.isEmpty() ? "Audio" : judul) + " Mastering " + rincianEkspor();
@@ -1120,16 +1159,16 @@ public class EditorAudioActivity extends Activity {
 
     void dialogEkspor() {
         if (pcm == null) { Ui.toast(this, "Pilih berkas dulu"); return; }
+        sesuaikanPilihanEkspor();
         LinearLayout isi = new LinearLayout(this);
         isi.setOrientation(LinearLayout.VERTICAL);
         isi.setPadding(24, 24, 24, 24);
-        final String[] format = {"MP3", "WAV", "M4A"};
         final boolean[] namaManual = {false};
         final EditText kolomNama = new EditText(this);
-        Button bFormat = Ui.tombol(this, isi, "Format: " + format[formatIdx], null);
-        Button bBit = Ui.tombol(this, isi, "Kedalaman Bit: " + bitWav + "-bit", null);
+        Button bFormat = Ui.tombol(this, isi, "Format: " + FORMAT_EKSPOR[formatIdx], null);
+        Button bBit = Ui.tombol(this, isi, "Kedalaman Bit: " + labelBit(bitWav) + "-bit", null);
         Button bBitrate = Ui.tombol(this, isi, "Bitrate: " + bitrate + " kbps", null);
-        Button bLaju = Ui.tombol(this, isi, "Laju Sampel: " + lajuEkspor + " Hz", null);
+        Button bLaju = Ui.tombol(this, isi, labelLaju(), null);
         CheckBox cPrivasi = Ui.centang(this, isi, "Hapus Metadata Privasi");
         Ui.teks(this, isi, "Simpan Sebagai (nama berkas hasil)");
         kolomNama.setText(namaBawaanEkspor());
@@ -1141,39 +1180,49 @@ public class EditorAudioActivity extends Activity {
             public void afterTextChanged(android.text.Editable s) { namaManual[0] = true; }
         });
         isi.addView(kolomNama);
-        Runnable segarkanNama = () -> {
+        Runnable segarkan = () -> {
+            sesuaikanPilihanEkspor();
+            perbaruiLabel(bFormat, "Format: " + FORMAT_EKSPOR[formatIdx]);
+            perbaruiLabel(bBit, "Kedalaman Bit: " + labelBit(bitWav) + "-bit");
+            perbaruiLabel(bBitrate, "Bitrate: " + bitrate + " kbps");
+            perbaruiLabel(bLaju, labelLaju());
+            bBit.setVisibility(formatBit() ? android.view.View.VISIBLE
+                    : android.view.View.GONE);
+            bBitrate.setVisibility(formatBit() ? android.view.View.GONE
+                    : android.view.View.VISIBLE);
             if (!namaManual[0]) {
-                namaManual[0] = false;
                 kolomNama.setText(namaBawaanEkspor());
                 namaManual[0] = false;
             }
         };
+        segarkan.run();
         bFormat.setOnClickListener(v -> {
-            formatIdx = (formatIdx + 1) % format.length;
-            perbaruiLabel(bFormat, "Format: " + format[formatIdx]);
-            segarkanNama.run();
+            formatIdx = (formatIdx + 1) % FORMAT_EKSPOR.length;
+            segarkan.run();
         });
         bBit.setOnClickListener(v -> {
-            bitWav = bitWav == 16 ? 24 : bitWav == 24 ? 32 : 16;
-            perbaruiLabel(bBit, "Kedalaman Bit: " + bitWav + "-bit");
-            segarkanNama.run();
+            int[] pilihan = pilihanBit();
+            int kini = 0;
+            for (int i = 0; i < pilihan.length; i++)
+                if (pilihan[i] == bitWav) kini = i;
+            bitWav = pilihan[(kini + 1) % pilihan.length];
+            segarkan.run();
         });
         bBitrate.setOnClickListener(v -> {
-            int[] pilihan = {128, 160, 192, 224, 256, 320};
+            int[] pilihan = pilihanBitrate();
             int kini = 0;
             for (int i = 0; i < pilihan.length; i++)
                 if (pilihan[i] == bitrate) kini = i;
             bitrate = pilihan[(kini + 1) % pilihan.length];
-            perbaruiLabel(bBitrate, "Bitrate: " + bitrate + " kbps");
-            segarkanNama.run();
+            segarkan.run();
         });
         bLaju.setOnClickListener(v -> {
+            int[] pilihan = pilihanLaju();
             int kini = 0;
-            for (int i = 0; i < TARGET_FS.length; i++)
-                if (TARGET_FS[i] == lajuEkspor) kini = i;
-            lajuEkspor = TARGET_FS[(kini + 1) % TARGET_FS.length];
-            perbaruiLabel(bLaju, "Laju Sampel: " + lajuEkspor + " Hz");
-            segarkanNama.run();
+            for (int i = 0; i < pilihan.length; i++)
+                if (pilihan[i] == lajuEkspor) kini = i;
+            lajuEkspor = pilihan[(kini + 1) % pilihan.length];
+            segarkan.run();
         });
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("Ekspor Audio")
@@ -1185,6 +1234,11 @@ public class EditorAudioActivity extends Activity {
         });
         Ui.tombol(this, isi, "Batal", v -> dialog.dismiss());
         dialog.show();
+    }
+    String labelLaju() {
+        if (formatIdx == 5) return "Laju Sampel: 48000 Hz";
+        if (lajuEkspor == 0) return "Laju Sampel: Ikuti Sumber (" + lajuAktualEkspor() + " Hz)";
+        return "Laju Sampel: " + lajuEkspor + " Hz";
     }
 
     ScrollView bungkusGulir(LinearLayout isi) {
@@ -1200,11 +1254,12 @@ public class EditorAudioActivity extends Activity {
                 Hasil h = proses(pcm, fs);
                 float[] cur = h.pcm;
                 int laju = h.fs;
-                if (lajuEkspor != laju) {
-                    cur = MesinAudio.resample(cur, laju, lajuEkspor);
-                    laju = lajuEkspor;
+                int lajuTujuan = lajuAktualEkspor();
+                if (lajuTujuan != laju) {
+                    cur = MesinAudio.resample(cur, laju, lajuTujuan);
+                    laju = lajuTujuan;
                 }
-                // Penulis WAV/MP3/M4A sendiri tidak menulis metadata pribadi,
+                // Penulis format sendiri tidak menulis metadata pribadi,
                 // jadi hasil selalu bersih; centang privasi tidak mengubah isi.
                 File folder = folderHasil("Edit_Audio");
                 String dasar = namaAman(nama);
@@ -1213,24 +1268,21 @@ public class EditorAudioActivity extends Activity {
                 if (formatIdx == 1) {
                     tujuan = berkasUnik(folder, dasar, ".wav");
                     Files.write(tujuan.toPath(), MesinBerkas.tulisWav(cur, laju, bitWav));
+                } else if (formatIdx == 2) {
+                    tujuan = berkasUnik(folder, dasar, ".flac");
+                    Files.write(tujuan.toPath(), MesinFlac.enkodeFlac(cur, laju, bitWav));
+                } else if (formatIdx == 3) {
+                    tujuan = berkasUnik(folder, dasar, ".aiff");
+                    Files.write(tujuan.toPath(), MesinFlac.enkodeAiff(cur, laju, bitWav));
                 } else if (formatIdx == 0) {
-                    int lajuMp3 = fsMp3(laju);
-                    if (lajuMp3 != laju) {
-                        cur = MesinAudio.resample(cur, laju, lajuMp3);
-                        catatan = " Laju MP3 disesuaikan ke " + lajuMp3
-                                + " Hz, batas enkoder MP3.";
-                        laju = lajuMp3;
-                    }
                     byte[] mp3 = MesinMp3.enkode(cur, laju, bitrate);
                     if (mp3.length == 0) throw new Exception("Hasil MP3 kosong");
                     tujuan = berkasUnik(folder, dasar, ".mp3");
                     Files.write(tujuan.toPath(), mp3);
+                } else if (formatIdx == 5) {
+                    tujuan = berkasUnik(folder, dasar, ".opus");
+                    DekoderAudio.encodeOpus(cur, 48000, bitrate * 1000, tujuan);
                 } else {
-                    int lajuM4a = (int) jepit(laju, 8000, 96000);
-                    if (lajuM4a != laju) {
-                        cur = MesinAudio.resample(cur, laju, lajuM4a);
-                        laju = lajuM4a;
-                    }
                     tujuan = berkasUnik(folder, dasar, ".m4a");
                     DekoderAudio.encodeM4a(cur, laju, bitrate * 1000, tujuan);
                 }

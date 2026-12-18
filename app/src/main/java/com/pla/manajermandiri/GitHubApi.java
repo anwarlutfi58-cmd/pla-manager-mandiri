@@ -59,9 +59,11 @@ public final class GitHubApi {
         HttpURLConnection k = (HttpURLConnection) new URL(url).openConnection();
         k.setRequestMethod(metode);
         k.setConnectTimeout(30000);
-        k.setReadTimeout(60000);
+        boolean models = url.contains("models.github.ai");
+        k.setReadTimeout(models ? 90000 : 60000);
         k.setInstanceFollowRedirects(false);
-        k.setRequestProperty("Accept", "application/vnd.github+json");
+        k.setRequestProperty("Accept",
+                models ? "application/json" : "application/vnd.github+json");
         k.setRequestProperty("X-GitHub-Api-Version", "2022-11-28");
         k.setRequestProperty("User-Agent", "PLA-Manajer-Mandiri");
         String t = token(c);
