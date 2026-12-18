@@ -46,7 +46,7 @@ public class SampahActivity extends Activity {
                 .getStringSet("sampah_jalur", new HashSet<>());
         Map<String, String> peta = new HashMap<>();
         for (String baris : mentah) {
-            int pisah = baris.indexOf('\n');
+            int pisah = Math.max(baris.indexOf('\n'), baris.indexOf('\t'));
             if (pisah > 0) peta.put(baris.substring(0, pisah),
                     baris.substring(pisah + 1));
         }
