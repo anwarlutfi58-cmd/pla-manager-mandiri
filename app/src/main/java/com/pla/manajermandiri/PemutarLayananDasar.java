@@ -22,6 +22,7 @@ import android.os.IBinder;
 import android.os.Looper;
 
 import com.pla.manajermandiri.mesin.MesinDaftar;
+import com.pla.manajermandiri.mesin.MesinFormatAudio;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -86,8 +87,8 @@ abstract class PemutarLayananDasar extends Service {
 
     static final String AKSI_TUTUP = "com.pla.manajermandiri.NOTIF_CLOSE";
 
-    static final Set<String> EKSTENSI_AUDIO = new HashSet<>(java.util.Arrays.asList(
-            "mp3", "wav", "aac", "m4a", "ogg", "flac", "opus"));
+    // Antrean pemutar: semua format yang bisa diputar (MesinFormatAudio).
+    static final Set<String> EKSTENSI_AUDIO = MesinFormatAudio.BISA_PUTAR;
 
     MediaSession sesiMedia;
 
@@ -106,6 +107,9 @@ abstract class PemutarLayananDasar extends Service {
     int durasiMetadataTerakhir = -1;
 
     int hilangBeruntun = 0;
+
+    /** Generasi putar: membatalkan dekode cadangan yang basi. */
+    int generasiPutar = 0;
 
     /** Sudah ditutup lewat Stop/Tutup: pembaru tidak boleh memposting ulang. */
     volatile boolean ditutupPengguna = false;

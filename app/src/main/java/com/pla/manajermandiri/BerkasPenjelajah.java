@@ -232,11 +232,19 @@ abstract class BerkasPenjelajah extends BerkasKepalaDaftar {
         if (ext.equals("pdf")) {
             startActivity(new Intent(this, PdfReaderActivity.class)
                     .putExtra("path", f.getAbsolutePath()));
-        } else if (TeksActivity.EKSTENSI_TEKS.contains(ext) || EXT_KODE.contains(ext)) {
+        } else if (MesinFormat.teksBisaEdit(f.getName())) {
             startActivity(new Intent(this, TeksActivity.class)
                     .putExtra("path", f.getAbsolutePath()));
         } else if (EXT_AUDIO.contains(ext)) {
             putarLewatMini(f);
+        } else if (EXT_GAMBAR.contains(ext)) {
+            bukaEditor(EditorFotoActivity.class, f);
+        } else if (EXT_VIDEO.contains(ext)) {
+            bukaEditor(EditorVideoActivity.class, f);
+        } else if (MesinFormat.DOKUMEN_BISA_BACA.contains(ext)) {
+            startActivity(new Intent(this, TeksActivity.class)
+                    .putExtra("path", f.getAbsolutePath())
+                    .putExtra("dokumen_baca", true));
         } else {
             bukaDenganPenjelajah(f);
         }

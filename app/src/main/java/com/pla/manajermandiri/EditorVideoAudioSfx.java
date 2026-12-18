@@ -74,7 +74,15 @@ abstract class EditorVideoAudioSfx extends EditorVideoEnkode {
                     }
                 }
             } else if (sumber != null) {
-                DekoderAudio.Hasil h = DekoderAudio.dekode(sumber);
+                DekoderAudio.Hasil h;
+                try {
+                    h = DekoderAudio.dekode(sumber);
+                } catch (Exception gagalBawaan) {
+                    // Trek audio wadah avi/flv/ts/mpg/wmv: demuxer
+                    // sendiri + MediaCodec.
+                    h = VideoCadangan.dekodeAudio(sumber,
+                            VideoCadangan.info(sumber));
+                }
                 hasil.fs = h.fs;
                 if (lengkap) {
                     int frameSumber = h.pcm.length / 2;

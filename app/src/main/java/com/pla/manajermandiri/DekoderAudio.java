@@ -1,23 +1,92 @@
 package com.pla.manajermandiri;
 
 import android.media.*;
-import com.pla.manajermandiri.mesin.MesinBerkas;
+import com.pla.manajermandiri.mesin.MesinDekodePcm;
+import com.pla.manajermandiri.mesin.MesinFormatAudio;
 import com.pla.manajermandiri.mesin.MesinOgg;
 import java.io.*;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.List;
 
-/** Dekode/encode audio memakai codec bawaan Android, tanpa pustaka orang. */
+/**
+ * Dekode/encode audio tanpa pustaka orang: wadah PCM
+ * (WAV/RF64/W64/AIFF/AU/CAF/VOC) didekode mesin sendiri
+ * MesinDekodePcm; format terkompresi memakai codec bawaan
+ * Android (MediaExtractor+MediaCodec). Bila jalur Android gagal
+ * dan mesin sendiri sanggup, mesin sendiri yang dipakai — dan
+ * sebaliknya. Kegagalan dilaporkan dengan nama formatnya.
+ */
 public final class DekoderAudio {
     private DekoderAudio() {}
-    public static final class Hasil { public float[] pcm; public int fs; }
+    public static final class Hasil {
+        public float[] pcm; public int fs;
+        /** Nama format terbaca, mis. "AIFF PCM 16-bit"; boleh kosong. */
+        public String format = "";
+    }
 
     public static Hasil dekode(File berkas) throws Exception {
-        String nama = berkas.getName().toLowerCase();
-        if (nama.endsWith(".wav")) {
-            MesinBerkas.Wav w = MesinBerkas.bacaWav(Files.readAllBytes(berkas.toPath()));
-            Hasil h = new Hasil(); h.pcm = w.pcm; h.fs = w.fs; return h;
+        byte[] kepala = bacaKepala(berkas);
+        String dariIsi = MesinFormatAudio.kenaliDariKepala(kepala);
+        String ext = MesinFormatAudio.ekstensi(berkas.getName());
+        String jenis = dariIsi.isEmpty() ? ext : dariIsi;
+        if (jenis.equals("mid") || jenis.equals("midi")
+                || jenis.equals("kar") || jenis.equals("rmi"))
+            throw new IOException("MIDI adalah partitur, bukan gelombang "
+                    + "suara: bisa diputar, tidak bisa diedit sebagai audio");
+        if (MesinFormatAudio.DIKENALI_SAJA.contains(jenis))
+            throw new IOException("Format " + jenis.toUpperCase()
+                    + " dikenali, tetapi belum ada dekodernya di aplikasi ini");
+        // Wadah PCM: dekoder sendiri dulu (Android umumnya tidak
+        // membuka AIFF/AU/CAF/VOC/W64 sama sekali).
+        if (MesinDekodePcm.punyaDekoderSendiri(kepala)) {
+            try {
+                MesinDekodePcm.Hasil w = MesinDekodePcm.dekode(
+                        Files.readAllBytes(berkas.toPath()));
+                Hasil h = new Hasil();
+                h.pcm = w.pcm; h.fs = w.fs; h.format = w.format;
+                return h;
+            } catch (IOException e) {
+                // Codec di dalam wadah mungkin dikenal Android
+                // (mis. CAF AAC): coba jalur Android di bawah.
+                try { return dekodeAndroid(berkas); }
+                catch (Exception e2) { throw e; }
+            }
         }
+        try {
+            return dekodeAndroid(berkas);
+        } catch (Exception e) {
+            // Nama salah ekstensi/kepala tak terbaca: coba sendiri.
+            try {
+                MesinDekodePcm.Hasil w = MesinDekodePcm.dekode(
+                        Files.readAllBytes(berkas.toPath()));
+                Hasil h = new Hasil();
+                h.pcm = w.pcm; h.fs = w.fs; h.format = w.format;
+                return h;
+            } catch (Exception abaikan) {
+                throw new IOException("Tidak bisa memuat audio"
+                        + (jenis.isEmpty() ? "" : " " + jenis.toUpperCase())
+                        + ": " + e.getMessage(), e);
+            }
+        }
+    }
+
+    private static byte[] bacaKepala(File berkas) {
+        try (InputStream in = new FileInputStream(berkas)) {
+            byte[] kepala = new byte[512];
+            int n = in.read(kepala);
+            if (n <= 0) return new byte[0];
+            byte[] hasil = new byte[n];
+            System.arraycopy(kepala, 0, hasil, 0, n);
+            return hasil;
+        } catch (Exception e) {
+            return new byte[0];
+        }
+    }
+
+    private static Hasil dekodeAndroid(File berkas) throws Exception {
         MediaExtractor ex = new MediaExtractor();
         ex.setDataSource(berkas.getAbsolutePath());
         int trek = -1; MediaFormat format = null;
@@ -32,7 +101,15 @@ public final class DekoderAudio {
         int fs = format.getInteger(MediaFormat.KEY_SAMPLE_RATE);
         int kanal = format.containsKey(MediaFormat.KEY_CHANNEL_COUNT)
                 ? format.getInteger(MediaFormat.KEY_CHANNEL_COUNT) : 2;
-        MediaCodec codec = MediaCodec.createDecoderByType(mime);
+        int pengkodeanPcm = AudioFormat.ENCODING_PCM_16BIT;
+        MediaCodec codec;
+        try {
+            codec = MediaCodec.createDecoderByType(mime);
+        } catch (Exception e) {
+            ex.release();
+            throw new IOException("Perangkat ini tidak punya dekoder "
+                    + mime, e);
+        }
         codec.configure(format, null, null, 0);
         codec.start();
         ByteArrayOutputStream mentah = new ByteArrayOutputStream();
@@ -69,24 +146,34 @@ public final class DekoderAudio {
                 MediaFormat f = codec.getOutputFormat();
                 if (f.containsKey(MediaFormat.KEY_SAMPLE_RATE)) fs = f.getInteger(MediaFormat.KEY_SAMPLE_RATE);
                 if (f.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) kanal = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT);
+                if (f.containsKey(MediaFormat.KEY_PCM_ENCODING))
+                    pengkodeanPcm = f.getInteger(MediaFormat.KEY_PCM_ENCODING);
             }
         }
         codec.stop(); codec.release(); ex.release();
         byte[] b = mentah.toByteArray();
-        int sampel = b.length / 2;
-        float[] pcm;
-        if (kanal == 2) {
-            pcm = new float[sampel];
-            for (int i = 0; i < sampel; i++)
-                pcm[i] = (short) ((b[i * 2] & 0xFF) | (b[i * 2 + 1] << 8)) / 32768f;
+        if (b.length == 0)
+            throw new IOException("Dekoder " + mime + " tidak menghasilkan suara");
+        // Keluaran codec: PCM 16-bit, atau float bila codec
+        // melaporkannya (sebagian dekoder FLAC/Opus). Kanal >2
+        // dicampur turun, tidak lagi diperlakukan sebagai mono.
+        float[] antar;
+        if (pengkodeanPcm == AudioFormat.ENCODING_PCM_FLOAT) {
+            int sampel = b.length / 4;
+            antar = new float[sampel];
+            ByteBuffer buf = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN);
+            for (int i = 0; i < sampel; i++) antar[i] = buf.getFloat(i * 4);
         } else {
-            pcm = new float[sampel * 2];
-            for (int i = 0; i < sampel; i++) {
-                float v = (short) ((b[i * 2] & 0xFF) | (b[i * 2 + 1] << 8)) / 32768f;
-                pcm[i * 2] = v; pcm[i * 2 + 1] = v;
-            }
+            int sampel = b.length / 2;
+            antar = new float[sampel];
+            for (int i = 0; i < sampel; i++)
+                antar[i] = (short) ((b[i * 2] & 0xFF) | (b[i * 2 + 1] << 8)) / 32768f;
         }
-        Hasil h = new Hasil(); h.pcm = pcm; h.fs = fs; return h;
+        MesinDekodePcm.Hasil stereo = MesinDekodePcm.hasilStereoPublik(
+                antar, Math.max(1, kanal), fs, mime);
+        Hasil h = new Hasil();
+        h.pcm = stereo.pcm; h.fs = fs; h.format = mime;
+        return h;
     }
 
     /** Encode AAC ke M4A dengan codec bawaan. */
@@ -231,5 +318,213 @@ public final class DekoderAudio {
             throw new IOException("Encoder Opus tidak menghasilkan paket audio");
         long totalSampel48k = (long) totalFrame * 48000 / fs;
         Files.write(tujuan.toPath(), MesinOgg.bungkusOpus(paket, fs, 2, totalSampel48k));
+    }
+
+    /**
+     * Encode OGG Vorbis (.ogg). Batas jujur sama seperti Opus:
+     * encoder Vorbis-nya bawaan Android (MediaCodec
+     * MIMETYPE_AUDIO_VORBIS), muxer Ogg-nya tulisan sendiri
+     * (MesinOgg.bungkusVorbis). Header diambil dari codec-config
+     * encoder (csd-0 gaya Matroska); bila perangkat tidak punya
+     * encoder Vorbis atau header-nya tidak terbaca, exception
+     * berpesan jelas — tidak ada berkas palsu.
+     */
+    public static void encodeOggVorbis(float[] pcmStereo, int fs,
+                                       int bitrate, File tujuan)
+            throws Exception {
+        MediaFormat format = MediaFormat.createAudioFormat(
+                MediaFormat.MIMETYPE_AUDIO_VORBIS, fs, 2);
+        format.setInteger(MediaFormat.KEY_BIT_RATE, bitrate);
+        MediaCodec codec;
+        try {
+            codec = MediaCodec.createEncoderByType(
+                    MediaFormat.MIMETYPE_AUDIO_VORBIS);
+            codec.configure(format, null, null,
+                    MediaCodec.CONFIGURE_FLAG_ENCODE);
+        } catch (Exception e) {
+            throw new IOException("Perangkat ini tidak punya encoder "
+                    + "Vorbis bawaan Android, jadi ekspor OGG tidak "
+                    + "bisa dilakukan", e);
+        }
+        codec.start();
+        List<byte[]> paket = new ArrayList<>();
+        List<Long> granule = new ArrayList<>();
+        List<byte[]> kepala = null;
+        MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+        int posisi = 0, totalFrame = pcmStereo.length / 2;
+        boolean selesaiMasuk = false, selesaiKeluar = false;
+        try {
+            while (!selesaiKeluar) {
+                if (!selesaiMasuk) {
+                    int idx = codec.dequeueInputBuffer(10000);
+                    if (idx >= 0) {
+                        ByteBuffer buf = codec.getInputBuffer(idx);
+                        buf.clear();
+                        int ambil = Math.min(buf.capacity() / 4,
+                                totalFrame - posisi);
+                        if (ambil <= 0) {
+                            codec.queueInputBuffer(idx, 0, 0,
+                                    (long) totalFrame * 1000000 / fs,
+                                    MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+                            selesaiMasuk = true;
+                        } else {
+                            for (int i = 0; i < ambil * 2; i++) {
+                                short s = (short) (Math.max(-1, Math.min(1,
+                                        pcmStereo[posisi * 2 + i])) * 32767);
+                                buf.put((byte) (s & 0xFF));
+                                buf.put((byte) ((s >> 8) & 0xFF));
+                            }
+                            codec.queueInputBuffer(idx, 0, ambil * 4,
+                                    (long) posisi * 1000000 / fs, 0);
+                            posisi += ambil;
+                        }
+                    }
+                }
+                int out = codec.dequeueOutputBuffer(info, 10000);
+                if (out == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    MediaFormat f = codec.getOutputFormat();
+                    if (f.containsKey("csd-0")) {
+                        ByteBuffer csd = f.getByteBuffer("csd-0");
+                        if (csd != null) {
+                            byte[] b = new byte[csd.remaining()];
+                            csd.get(b);
+                            kepala = MesinOgg.pecahKepalaVorbis(b);
+                        }
+                    }
+                } else if (out >= 0) {
+                    if ((info.flags
+                            & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0)
+                        selesaiKeluar = true;
+                    ByteBuffer buf = codec.getOutputBuffer(out);
+                    if (buf != null && info.size > 0) {
+                        buf.position(info.offset);
+                        buf.limit(info.offset + info.size);
+                        byte[] tmp = new byte[info.size];
+                        buf.get(tmp);
+                        if ((info.flags
+                                & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) {
+                            if (kepala == null)
+                                kepala = MesinOgg.pecahKepalaVorbis(tmp);
+                        } else {
+                            paket.add(tmp);
+                            // Granule dari cap waktu paket berikutnya
+                            // tidak diketahui; pakai akhir paket ini
+                            // dari presentationTimeUs + durasi lazim
+                            // diperbaiki di bawah dari paket berikut.
+                            granule.add(info.presentationTimeUs * fs / 1000000);
+                        }
+                    }
+                    codec.releaseOutputBuffer(out, false);
+                }
+            }
+        } finally {
+            try { codec.stop(); } catch (Exception abaikan) {}
+            codec.release();
+        }
+        if (kepala == null)
+            throw new IOException("Encoder Vorbis perangkat ini tidak "
+                    + "memberi header yang terbaca, jadi ekspor OGG "
+                    + "dibatalkan");
+        if (paket.isEmpty())
+            throw new IOException("Encoder Vorbis tidak menghasilkan "
+                    + "paket audio");
+        // Granule tersimpan adalah awal tiap paket; granule akhir
+        // paket i = awal paket i+1, paket terakhir = total frame.
+        List<Long> granuleAkhir = new ArrayList<>();
+        for (int i = 0; i < paket.size(); i++)
+            granuleAkhir.add(i + 1 < paket.size()
+                    ? granule.get(i + 1) : (long) totalFrame);
+        Files.write(tujuan.toPath(),
+                MesinOgg.bungkusVorbis(kepala, paket, granuleAkhir));
+    }
+
+    /**
+     * Encode AMR-NB (.amr, mono 8000 Hz) atau AMR-WB (.awb, mono
+     * 16000 Hz). Encoder-nya bawaan Android (MediaCodec
+     * MIMETYPE_AUDIO_AMR_NB/WB); framing berkasnya tulisan sendiri
+     * (kepala "#!AMR\n"/"#!AMR-WB\n" + bingkai encoder apa adanya).
+     * Pemanggil memberi PCM stereo pada laju tujuan; di sini
+     * dicampur ke mono. Tanpa encoder di perangkat: exception jelas.
+     */
+    public static void encodeAmr(float[] pcmStereo, int fs, int bitrate,
+                                 boolean wb, File tujuan) throws Exception {
+        String mime = wb ? MediaFormat.MIMETYPE_AUDIO_AMR_WB
+                : MediaFormat.MIMETYPE_AUDIO_AMR_NB;
+        MediaFormat format = MediaFormat.createAudioFormat(mime, fs, 1);
+        format.setInteger(MediaFormat.KEY_BIT_RATE, bitrate);
+        MediaCodec codec;
+        try {
+            codec = MediaCodec.createEncoderByType(mime);
+            codec.configure(format, null, null,
+                    MediaCodec.CONFIGURE_FLAG_ENCODE);
+        } catch (Exception e) {
+            throw new IOException("Perangkat ini tidak punya encoder "
+                    + (wb ? "AMR-WB" : "AMR") + " bawaan Android, jadi "
+                    + "ekspor " + (wb ? "AMR-WB" : "AMR")
+                    + " tidak bisa dilakukan", e);
+        }
+        codec.start();
+        ByteArrayOutputStream hasil = new ByteArrayOutputStream();
+        hasil.write(MesinFormatAudio.kepalaAmr(wb));
+        MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+        int posisi = 0, totalFrame = pcmStereo.length / 2;
+        boolean selesaiMasuk = false, selesaiKeluar = false;
+        int bingkai = 0;
+        try {
+            while (!selesaiKeluar) {
+                if (!selesaiMasuk) {
+                    int idx = codec.dequeueInputBuffer(10000);
+                    if (idx >= 0) {
+                        ByteBuffer buf = codec.getInputBuffer(idx);
+                        buf.clear();
+                        int ambil = Math.min(buf.capacity() / 2,
+                                totalFrame - posisi);
+                        if (ambil <= 0) {
+                            codec.queueInputBuffer(idx, 0, 0,
+                                    (long) totalFrame * 1000000 / fs,
+                                    MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+                            selesaiMasuk = true;
+                        } else {
+                            for (int i = 0; i < ambil; i++) {
+                                float mono = (pcmStereo[(posisi + i) * 2]
+                                        + pcmStereo[(posisi + i) * 2 + 1]) / 2f;
+                                short s = (short) (Math.max(-1,
+                                        Math.min(1, mono)) * 32767);
+                                buf.put((byte) (s & 0xFF));
+                                buf.put((byte) ((s >> 8) & 0xFF));
+                            }
+                            codec.queueInputBuffer(idx, 0, ambil * 2,
+                                    (long) posisi * 1000000 / fs, 0);
+                            posisi += ambil;
+                        }
+                    }
+                }
+                int out = codec.dequeueOutputBuffer(info, 10000);
+                if (out >= 0) {
+                    if ((info.flags
+                            & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0)
+                        selesaiKeluar = true;
+                    ByteBuffer buf = codec.getOutputBuffer(out);
+                    if (buf != null && info.size > 0
+                            && (info.flags
+                            & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
+                        buf.position(info.offset);
+                        buf.limit(info.offset + info.size);
+                        byte[] tmp = new byte[info.size];
+                        buf.get(tmp);
+                        hasil.write(tmp);
+                        bingkai++;
+                    }
+                    codec.releaseOutputBuffer(out, false);
+                }
+            }
+        } finally {
+            try { codec.stop(); } catch (Exception abaikan) {}
+            codec.release();
+        }
+        if (bingkai == 0)
+            throw new IOException("Encoder " + (wb ? "AMR-WB" : "AMR")
+                    + " tidak menghasilkan bingkai audio");
+        Files.write(tujuan.toPath(), hasil.toByteArray());
     }
 }

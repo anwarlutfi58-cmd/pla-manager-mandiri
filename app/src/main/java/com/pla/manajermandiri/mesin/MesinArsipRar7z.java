@@ -33,14 +33,19 @@ import java.util.zip.CRC32;
  * polos di awal tiap volume lalu kepala berikutnya terenkripsi;
  * RAR5 kepala enkripsi polos di awal tiap volume lalu kepala
  * berikutnya terenkripsi).
+ * RAR5 terkompresi ukuran asli tidak diketahui dan 7z aliran
+ * tambahan (AdditionalStreamsInfo) dengan nama/folder/atribut
+ * eksternal juga dibuka. Penyandi 7z yang didukung: Copy, LZMA,
+ * LZMA2 (termasuk Fast LZMA2), Deflate, Deflate64, BZip2,
+ * Zstandard, Brotli, LZ4, LZ5, Lizard, PPMd, Delta, Swap2,
+ * Swap4, BCJ x86/BCJ2/PowerPC/IA64/ARM/ARM Thumb/SPARC/ARM64,
+ * dan AES-256 berkunci sandi.
  * Varian yang sungguh masih ditolak dengan IOException
  * berbahasa Indonesia yang menyebut variannya persis: tanda
  * tangan RAR selain RAR4/RAR5, RAR4 terkompresi versi algoritma
  * selain 29 atau metode di luar 0x30-0x35, RAR5 versi enkripsi
- * selain 0, RAR5 terkompresi dengan ukuran asli tidak diketahui
- * di kepala berkas, dan 7z dengan aliran tambahan
- * (AdditionalStreamsInfo), nama berkas eksternal, atau penyandi
- * di luar yang disebut di atas (mis. Deflate64/Zstandard/Brotli).
+ * selain 0, dan penyandi 7z di luar yang disebut di atas
+ * (mis. LZHAM).
  * Jalur keluar folder tujuan (../, zip-slip) ditolak dan tautan
  * RAR5 tidak dibuat. CRC32 berkas diperiksa bila arsip
  * menyediakannya. Ekstrak menggabung ke folder tujuan dan

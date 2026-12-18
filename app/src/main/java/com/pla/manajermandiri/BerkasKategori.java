@@ -206,8 +206,64 @@ abstract class BerkasKategori extends BerkasPenjelajah {
                 }
             }
         } catch (Exception ignored) {}
+        if ("audio".equals(kategori)) tambahAudioDariFiles(hasil);
         hasil.removeIf(f -> !f.exists());
         return hasil;
+    }
+
+    /**
+     * Format audio yang tidak masuk tabel Audio MediaStore
+     * (AIFF/AU/CAF/VOC/W64/MKA/AC-3/dsb: pemindai Android tidak
+     * mengenalnya sebagai audio) tetap muncul di kategori Audio
+     * lewat tabel Files, disaring ekstensi bisa-putar. Saringan
+     * titik/sembunyi sama seperti kueri utama.
+     */
+    void tambahAudioDariFiles(List<File> hasil) {
+        try {
+            Set<String> sudahAda = new HashSet<>();
+            for (File f : hasil) sudahAda.add(f.getAbsolutePath());
+            StringBuilder seleksi = new StringBuilder("(");
+            boolean pertama = true;
+            for (String ext : MesinFormatAudio.BISA_PUTAR) {
+                if (MesinFormatAudio.KATEGORI_LAMA.contains(ext)) continue;
+                if (!pertama) seleksi.append(" OR ");
+                pertama = false;
+                seleksi.append(MediaStore.MediaColumns.DATA)
+                        .append(" LIKE '%.").append(ext).append("'");
+            }
+            seleksi.append(")");
+            boolean titik = sembunyiTitik();
+            Set<String> sembunyi = tersembunyi();
+            try (Cursor c = getContentResolver().query(
+                    MediaStore.Files.getContentUri("external"),
+                    new String[]{MediaStore.MediaColumns.DATA,
+                            MediaStore.MediaColumns.DISPLAY_NAME,
+                            MediaStore.MediaColumns.SIZE},
+                    seleksi.toString(), null, null)) {
+                if (c == null) return;
+                int idxData = c.getColumnIndex(MediaStore.MediaColumns.DATA);
+                int idxNama = c.getColumnIndex(
+                        MediaStore.MediaColumns.DISPLAY_NAME);
+                int idxUkuran = c.getColumnIndex(MediaStore.MediaColumns.SIZE);
+                while (c.moveToNext()) {
+                    String path = idxData >= 0 ? c.getString(idxData) : null;
+                    long ukuran = idxUkuran >= 0 ? c.getLong(idxUkuran) : 0;
+                    if (path == null || path.isEmpty() || ukuran <= 0
+                            || sudahAda.contains(path)) continue;
+                    String nama = idxNama >= 0 ? c.getString(idxNama) : "";
+                    if (!MesinFormatAudio.BISA_PUTAR.contains(
+                            MesinDaftar.ekstensiNama(nama))) continue;
+                    if (MesinPenyimpanan.jalurAplikasiDikecualikan(path))
+                        continue;
+                    if (titik && MesinPenyimpanan.barisTersembunyi(
+                            nama, null, path)) continue;
+                    if (MesinDaftar.tersembunyiOlehPengguna(path, sembunyi))
+                        continue;
+                    hasil.add(new File(path));
+                    sudahAda.add(path);
+                }
+            }
+        } catch (Exception ignored) {}
     }
 
     void bukaKategori(File f) {
@@ -217,9 +273,18 @@ abstract class BerkasKategori extends BerkasPenjelajah {
             putarLewatMini(f);
         } else if (EXT_GAMBAR.contains(ext)) {
             bukaEditor(EditorFotoActivity.class, f);
+        } else if (EXT_VIDEO.contains(ext)) {
+            bukaEditor(EditorVideoActivity.class, f);
         } else if (ext.equals("pdf")) {
             startActivity(new Intent(this, PdfReaderActivity.class)
                     .putExtra("path", f.getAbsolutePath()));
+        } else if (MesinFormat.teksBisaEdit(f.getName())) {
+            startActivity(new Intent(this, TeksActivity.class)
+                    .putExtra("path", f.getAbsolutePath()));
+        } else if (MesinFormat.DOKUMEN_BISA_BACA.contains(ext)) {
+            startActivity(new Intent(this, TeksActivity.class)
+                    .putExtra("path", f.getAbsolutePath())
+                    .putExtra("dokumen_baca", true));
         } else {
             bukaEksternalKategori(f);
         }
@@ -228,9 +293,7 @@ abstract class BerkasKategori extends BerkasPenjelajah {
     void bukaEksternalKategori(File f) {
         try {
             Uri uri = Ui.uriBerkas(this, f);
-            String mime = MimeTypeMap.getSingleton()
-                    .getMimeTypeFromExtension(ekstensi(f));
-            if (mime == null) mime = "*/*";
+            String mime = Ui.mimeDariEkstensi(ekstensi(f));
             Intent i = new Intent(Intent.ACTION_VIEW);
             i.setDataAndType(uri, mime);
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);

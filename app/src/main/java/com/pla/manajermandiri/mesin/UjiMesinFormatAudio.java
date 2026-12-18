@@ -54,5 +54,103 @@ final class UjiMesinFormatAudio extends UjiMesin {
         // Resample untuk MP3
         cek(Math.abs(MesinAudio.resample(a440, fs, 48000).length - 48000 * 2) < 4,
                 "resample 44100 ke 48000");
+        ujiFormatAudioLengkap();
+    }
+
+    /**
+     * Cakupan format audio melebihi lama: daftar putar/edit harus
+     * memuat semua ekstensi lama, AIFF hasil ekspor sendiri harus
+     * bisa dimuat kembali, dan wadah AU/CAF/W64/VOC bolak-balik
+     * tulis-dekode dengan RMS yang sama.
+     */
+    private static void ujiFormatAudioLengkap() throws Exception {
+        cek(MesinFormatAudio.BISA_PUTAR.containsAll(
+                MesinFormatAudio.KATEGORI_LAMA),
+                "bisa putar memuat 9 ekstensi kategori lama");
+        cek(MesinFormatAudio.BISA_EDIT.containsAll(
+                MesinFormatAudio.MENU_LAMA),
+                "bisa edit memuat 7 ekstensi menu lama");
+        cek(MesinFormatAudio.BISA_PUTAR.size() > 30
+                && MesinFormatAudio.DIKENALI.size() > 100,
+                "cakupan audio melebihi lama: putar "
+                        + MesinFormatAudio.BISA_PUTAR.size()
+                        + ", dikenali " + MesinFormatAudio.DIKENALI.size());
+        cek(!MesinFormatAudio.bisaEdit("lagu.mid")
+                && MesinFormatAudio.bisaPutar("lagu.mid"),
+                "MIDI bisa diputar, tidak diklaim bisa diedit PCM");
+        cek(MesinFormatAudio.dikenali("lagu.wma")
+                && !MesinFormatAudio.bisaPutar("lagu.wma")
+                && "audio/x-ms-wma".equals(
+                        MesinFormatAudio.mimeDariEkstensi("wma")),
+                "WMA dikenali+MIME benar, tidak diklaim bisa diputar");
+        cek("aiff".equals(MesinFormatAudio.kenaliDariKepala(
+                MesinFlac.enkodeAiff(a440, fs, 16))),
+                "kepala AIFF dikenali dari isi");
+        cek("amr".equals(MesinFormatAudio.kenaliDariKepala(
+                MesinFormatAudio.kepalaAmr(false)))
+                && "awb".equals(MesinFormatAudio.kenaliDariKepala(
+                        MesinFormatAudio.kepalaAmr(true))),
+                "kepala AMR/AMR-WB dikenali");
+
+        double rmsAsal = rms(a440);
+        // AIFF ekspor sendiri dimuat kembali dekoder sendiri.
+        for (int bit : new int[]{16, 24, -32}) {
+            MesinDekodePcm.Hasil h = MesinDekodePcm.dekode(
+                    MesinFlac.enkodeAiff(a440, fs, bit));
+            cek(h.fs == fs && h.pcm.length == a440.length
+                    && Math.abs(rms(h.pcm) - rmsAsal) < 0.01,
+                    "AIFF " + bit + "bit bolak-balik, RMS " + rms(h.pcm));
+        }
+        // AU/CAF/W64 semua kedalaman, VOC 8/16.
+        for (int bit : new int[]{8, 16, 24, 32, -32, -64}) {
+            cekBolakBalik("AU " + bit, MesinTulisPcm.tulisAu(a440, fs, bit),
+                    rmsAsal);
+            cekBolakBalik("CAF " + bit, MesinTulisPcm.tulisCaf(a440, fs, bit),
+                    rmsAsal);
+            cekBolakBalik("W64 " + bit, MesinTulisPcm.tulisW64(a440, fs, bit),
+                    rmsAsal);
+        }
+        cekBolakBalik("VOC 8", MesinTulisPcm.tulisVoc(a440, fs, 8), rmsAsal);
+        cekBolakBalik("VOC 16", MesinTulisPcm.tulisVoc(a440, fs, 16), rmsAsal);
+
+        // Muxer Ogg Vorbis: 3 header + paket, halaman BOS/EOS ada,
+        // pecahKepalaVorbis bolak-balik.
+        List<byte[]> kepala = Arrays.asList(
+                gabungUji(new byte[]{1}, "vorbis".getBytes(
+                        StandardCharsets.US_ASCII)),
+                gabungUji(new byte[]{3}, "vorbis".getBytes(
+                        StandardCharsets.US_ASCII)),
+                gabungUji(new byte[]{5}, "vorbis".getBytes(
+                        StandardCharsets.US_ASCII)));
+        byte[] oggVorbis = MesinOgg.bungkusVorbis(kepala,
+                Arrays.asList(new byte[100], new byte[50]),
+                Arrays.asList(1024L, 2048L));
+        String teksVorbis = new String(oggVorbis, StandardCharsets.ISO_8859_1);
+        cek(teksVorbis.startsWith("OggS") && teksVorbis.contains("vorbis"),
+                "Ogg Vorbis tertulis " + oggVorbis.length + " byte");
+        ByteArrayOutputStream csd = new ByteArrayOutputStream();
+        csd.write(2);
+        csd.write(kepala.get(0).length);
+        csd.write(kepala.get(1).length);
+        for (byte[] h : kepala) csd.write(h);
+        List<byte[]> pecah = MesinOgg.pecahKepalaVorbis(csd.toByteArray());
+        cek(pecah != null && pecah.size() == 3
+                && Arrays.equals(pecah.get(2), kepala.get(2)),
+                "pecahKepalaVorbis bolak-balik");
+    }
+
+    private static void cekBolakBalik(String nama, byte[] berkas,
+                                      double rmsAsal) throws Exception {
+        MesinDekodePcm.Hasil h = MesinDekodePcm.dekode(berkas);
+        cek(h.fs == fs && h.pcm.length == a440.length
+                && Math.abs(rms(h.pcm) - rmsAsal) < 0.01,
+                nama + " bolak-balik " + berkas.length
+                        + " byte, RMS " + rms(h.pcm));
+    }
+
+    private static double rms(float[] pcm) {
+        double s = 0;
+        for (float v : pcm) s += (double) v * v;
+        return Math.sqrt(s / Math.max(1, pcm.length));
     }
 }

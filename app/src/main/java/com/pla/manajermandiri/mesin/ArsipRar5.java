@@ -250,13 +250,6 @@ final class ArsipRar5 {
                                     + "\" terbelah ke volume berikutnya "
                                     + "tetapi lanjutannya tidak ada; "
                                     + "berkas volume salah atau rusak.");
-                        if ((benderaBerkas & 0x0008) != 0 && metode != 0
-                                && !folder && !tautan)
-                            throw new IOException("RAR5 terkompresi "
-                                    + "dengan ukuran asli tidak "
-                                    + "diketahui di kepala berkas \""
-                                    + nama + "\" belum bisa diekstrak "
-                                    + "mesin mandiri.");
                         VolumeRar.Entri entri = new VolumeRar.Entri();
                         entri.nama = nama;
                         entri.folder = folder;
@@ -311,8 +304,10 @@ final class ArsipRar5 {
             // tersimpan dan kosong) supaya kamus solid utuh.
             MesinArsipRar7z.EnkripsiEntri enkripsi = enkripsiEntri.get(entri);
             long totalPaket = entri.totalPaket();
+            // Ukuran tak diketahui: -1, dekoder berhenti di blok
+            // terakhir (tersimpan: hasil sebesar data paket).
             long ukuranAsli = entri.ukuranTakDiketahui
-                    ? totalPaket : entri.ukuranAsli;
+                    ? -1 : entri.ukuranAsli;
             CRC32 crc = new CRC32();
             OutputStream dasarKeluar = buang ? MesinArsipRar7z.aliranBuang()
                     : new FileOutputStream(keluar);
@@ -325,7 +320,7 @@ final class ArsipRar5 {
                 // mengakhiri dekode dan bantalan tidak dibaca.
                 sumber = MesinEnkripsiRar.aliranDekripsi(sumber,
                         enkripsi.kunci, enkripsi.iv);
-                if (entri.metode == 0) ukuranPaketDekode = ukuranAsli;
+                if (entri.metode == 0 && ukuranAsli >= 0) ukuranPaketDekode = ukuranAsli;
             }
             try {
                 try (InputStream in = sumber;

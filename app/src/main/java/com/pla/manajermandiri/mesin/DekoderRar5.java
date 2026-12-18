@@ -47,7 +47,7 @@ public final class DekoderRar5 {
         if (masuk == null || keluar == null) {
             throw new IOException("Aliran RAR5 tidak boleh kosong");
         }
-        if (ukuranPaket < 0 || ukuranAsli < 0) {
+        if (ukuranPaket < 0 || ukuranAsli < -1) {
             throw new IOException("Data RAR5 rusak: ukuran berkas negatif");
         }
         int versi = (int) (infoKompresi & 0x3F);
@@ -71,7 +71,9 @@ public final class DekoderRar5 {
         sudahAdaBerkas = true;
         saringan.mulaiBerkas(ukuranAsli);
         if (metode == 0) {
-            dekodeTersimpan(masuk, ukuranPaket, ukuranAsli, keluar);
+            // Tersimpan ukuran tak diketahui: hasil = data paket.
+            dekodeTersimpan(masuk, ukuranPaket,
+                    ukuranAsli < 0 ? ukuranPaket : ukuranAsli, keluar);
         } else {
             dekodeTerkompresi(masuk, ukuranPaket, ukuranAsli, keluar);
         }
@@ -118,6 +120,7 @@ public final class DekoderRar5 {
         long sisaPaket = ukuranPaket;
         long hasil = 0;
         boolean blokTerakhir = false;
+        boolean takDiketahui = ukuranAsli < 0;
         while (!blokTerakhir) {
             if (sisaPaket == 0 && hasil == ukuranAsli) break;
             if (sisaPaket < 3) {
@@ -161,14 +164,17 @@ public final class DekoderRar5 {
             if (tabelUtama == null) {
                 throw new IOException("Data RAR5 rusak: blok tanpa tabel Huffman");
             }
-            while (hasil < ukuranAsli && bit.posisi() < bit.batas()) {
+            // Ukuran tak diketahui: dekode sampai bit blok terakhir
+            // habis; blok terakhir menandai akhir berkas.
+            while ((takDiketahui || hasil < ukuranAsli)
+                    && bit.posisi() < bit.batas()) {
                 hasil += dekodeSimbol(bit, hasil, ukuranAsli, keluar);
             }
-            if (hasil < ukuranAsli && blokTerakhir) {
+            if (!takDiketahui && hasil < ukuranAsli && blokTerakhir) {
                 throw new IOException("Data RAR5 rusak: hasil dekode kurang dari ukuran asli");
             }
         }
-        if (hasil != ukuranAsli) {
+        if (!takDiketahui && hasil != ukuranAsli) {
             throw new IOException("Data RAR5 rusak: hasil dekode tidak sama dengan ukuran asli");
         }
         lewati(masuk, sisaPaket);
@@ -223,7 +229,7 @@ public final class DekoderRar5 {
             jarakLama[0] = jarak;
             panjangTerakhir = panjang;
         }
-        if (panjang > ukuranAsli - hasil) {
+        if (ukuranAsli >= 0 && panjang > ukuranAsli - hasil) {
             throw new IOException("Data RAR5 rusak: kecocokan melewati akhir berkas");
         }
         for (int i = 0; i < panjang; i++) {

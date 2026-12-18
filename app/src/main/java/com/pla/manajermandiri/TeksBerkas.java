@@ -57,7 +57,28 @@ abstract class TeksBerkas extends TeksTampilan {
                     isi = bacaSemua(masuk);
                 }
             }
-            editor.setText(new String(isi, StandardCharsets.UTF_8));
+            String ext = com.pla.manajermandiri.mesin.MesinFormat
+                    .ekstensi(namaBerkas);
+            if (dokumenBaca || com.pla.manajermandiri.mesin
+                    .MesinTeksDokumen.dokumenBisaBaca(ext)) {
+                // Dokumen kantor/epub/rtf/mobi: isi dibaca sendiri
+                // sebagai teks (MesinTeksDokumen).
+                dokumenBaca = true;
+                editor.setText(com.pla.manajermandiri.mesin
+                        .MesinTeksDokumen.ekstrakTeksDokumen(isi, ext));
+                Toast.makeText(this, "Dokumen dibuka sebagai teks. "
+                        + "Simpan membuat salinan .txt, dokumen asli "
+                        + "tidak diubah.", Toast.LENGTH_LONG).show();
+            } else {
+                // TXT/XML/kode: BOM + deklarasi encoding XML +
+                // Windows-1252 dikenali, dipertahankan saat simpan.
+                com.pla.manajermandiri.mesin.MesinTeksDokumen.HasilTeks h =
+                        com.pla.manajermandiri.mesin.MesinTeksDokumen
+                                .dekodeTeks(isi);
+                charsetBerkas = h.charset;
+                bomBerkas = h.bom;
+                editor.setText(h.teks);
+            }
         } catch (Exception e) {
             Toast.makeText(this, "Gagal membuka: " + e.getMessage(),
                     Toast.LENGTH_LONG).show();
@@ -79,8 +100,24 @@ abstract class TeksBerkas extends TeksTampilan {
     /** Simpan sinkron, tanpa nada, toast persis lama. */
     boolean simpan() {
         try {
-            byte[] isi = editor.getText().toString()
-                    .getBytes(StandardCharsets.UTF_8);
+            byte[] isi = com.pla.manajermandiri.mesin.MesinTeksDokumen
+                    .enkodeTeks(editor.getText().toString(),
+                            charsetBerkas, bomBerkas);
+            if (dokumenBaca && berkas != null) {
+                // Salinan .txt di samping dokumen asli.
+                String dasar = berkas.getName();
+                int titik = dasar.lastIndexOf('.');
+                if (titik > 0) dasar = dasar.substring(0, titik);
+                File salinan = new File(berkas.getParentFile(),
+                        dasar + ".txt");
+                try (OutputStream keluar = new FileOutputStream(salinan)) {
+                    keluar.write(isi);
+                }
+                diubah = false;
+                Toast.makeText(this, "Tersimpan sebagai " + salinan.getName(),
+                        Toast.LENGTH_SHORT).show();
+                return true;
+            }
             if (berkas != null) {
                 try (OutputStream keluar = new FileOutputStream(berkas)) {
                     keluar.write(isi);

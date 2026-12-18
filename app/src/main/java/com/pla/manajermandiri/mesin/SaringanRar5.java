@@ -43,7 +43,8 @@ final class SaringanRar5 {
         if (jenis < 0 || jenis > 3) {
             throw new IOException("Data RAR5 rusak: jenis saringan tidak dikenal");
         }
-        if (panjang <= 0 || mulai < posisiKirim || mulai + panjang > ukuranAsli) {
+        if (panjang <= 0 || mulai < posisiKirim
+                || (ukuranAsli >= 0 && mulai + panjang > ukuranAsli)) {
             throw new IOException("Data RAR5 rusak: daerah saringan di luar berkas");
         }
         if (jenis == 0 && (kanal < 1 || kanal > 32)) {

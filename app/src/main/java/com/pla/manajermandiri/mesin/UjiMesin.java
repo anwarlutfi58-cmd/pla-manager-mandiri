@@ -79,6 +79,7 @@ public class UjiMesin {
         UjiMesinNadaTempo.jalankan();
         UjiMesinKolomSaklar.jalankan();
         UjiMesinTransfer.jalankan();
+        UjiMesinFormat.jalankan();
         UjiSisaAudio.main(args); lulus++;
         UjiSisaArsip.main(args); lulus++;
         UjiSisaPdfR6.main(args); lulus++;

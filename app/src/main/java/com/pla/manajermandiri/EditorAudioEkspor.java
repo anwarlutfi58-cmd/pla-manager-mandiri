@@ -14,6 +14,7 @@ import com.pla.manajermandiri.mesin.MesinAudio;
 import com.pla.manajermandiri.mesin.MesinBerkas;
 import com.pla.manajermandiri.mesin.MesinFlac;
 import com.pla.manajermandiri.mesin.MesinMp3;
+import com.pla.manajermandiri.mesin.MesinTulisPcm;
 import java.io.File;
 import java.nio.file.Files;
 
@@ -42,23 +43,35 @@ abstract class EditorAudioEkspor extends EditorAudioPratinjau {
     }
 
     // ================= Proses & Simpan Audio =================
+    // Delapan format pertama persis lama urutan/labelnya; sesudah
+    // Opus tambahan format umum yang encoder-nya terbukti:
+    // OGG Vorbis + AMR/AMR-WB (encoder bawaan Android, framing/
+    // muxer sendiri) dan AU/CAF/W64/VOC (penulis PCM sendiri).
     static final String[] FORMAT_EKSPOR = {"MP3", "WAV", "AAC", "M4A",
-            "FLAC (Lossless)", "AIFF", "MP3 VBR", "Opus"};
+            "FLAC (Lossless)", "AIFF", "MP3 VBR", "Opus",
+            "OGG (Vorbis)", "AMR", "AMR-WB", "AU", "CAF", "W64", "VOC"};
 
     static final String[] FORMAT_ID = {"mp3", "wav", "aac", "m4a", "flac",
-            "aiff", "mp3vbr", "opus"};
+            "aiff", "mp3vbr", "opus", "ogg", "amr", "awb", "au", "caf",
+            "w64", "voc"};
 
     static final String[] FORMAT_EXT = {"mp3", "wav", "aac", "m4a", "flac",
-            "aiff", "mp3", "opus"};
+            "aiff", "mp3", "opus", "ogg", "amr", "awb", "au", "caf",
+            "w64", "voc"};
 
-    boolean formatBit() { return formatIdx == 1 || formatIdx == 4 || formatIdx == 5; }
+    boolean formatBit() {
+        return formatIdx == 1 || formatIdx == 4 || formatIdx == 5
+                || formatIdx >= 11;
+    }
 
     boolean formatBitrate() {
-        return formatIdx == 0 || formatIdx == 2 || formatIdx == 3 || formatIdx == 7;
+        return formatIdx == 0 || formatIdx == 2 || formatIdx == 3
+                || (formatIdx >= 7 && formatIdx <= 10);
     }
 
     int[] pilihanBit() {
         if (formatIdx == 4) return new int[]{16, 24};
+        if (formatIdx == 14) return new int[]{8, 16}; // VOC
         return new int[]{8, 16, 24, 32, -32, -64};
     }
 
@@ -68,11 +81,19 @@ abstract class EditorAudioEkspor extends EditorAudioPratinjau {
             return new int[]{32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320};
         if (formatIdx == 2 || formatIdx == 3)
             return new int[]{32, 48, 64, 80, 96, 112, 128, 160, 192, 224, 256};
+        if (formatIdx == 8)
+            return new int[]{32, 48, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320};
+        if (formatIdx == 9) return new int[]{5, 6, 7, 8, 10, 12};
+        if (formatIdx == 10) return new int[]{7, 9, 12, 14, 16, 18, 20, 24};
         return new int[]{16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 256, 320};
     }
 
     int[] pilihanLaju() {
         if (formatIdx == 7) return new int[]{48000};
+        if (formatIdx == 9) return new int[]{8000};
+        if (formatIdx == 10) return new int[]{16000};
+        if (formatIdx == 8)
+            return new int[]{0, 8000, 11025, 16000, 22050, 32000, 44100, 48000};
         if (formatIdx == 0 || formatIdx == 6)
             return new int[]{0, 8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000};
         if (formatIdx == 2 || formatIdx == 3)
@@ -87,11 +108,18 @@ abstract class EditorAudioEkspor extends EditorAudioPratinjau {
         return false;
     }
 
+    int lajuTetapFormat() {
+        return formatIdx == 7 ? 48000 : formatIdx == 9 ? 8000
+                : formatIdx == 10 ? 16000 : 0;
+    }
+
     void sesuaikanPilihanEkspor() {
-        if (!adaDi(pilihanBit(), bitWav)) bitWav = 24;
-        if (formatBitrate() && !adaDi(pilihanBitrate(), bitrate)) bitrate = 192;
+        if (!adaDi(pilihanBit(), bitWav))
+            bitWav = formatIdx == 14 ? 16 : 24;
+        if (formatBitrate() && !adaDi(pilihanBitrate(), bitrate))
+            bitrate = formatIdx == 9 ? 12 : formatIdx == 10 ? 24 : 192;
         if (!adaDi(pilihanLaju(), lajuEkspor))
-            lajuEkspor = formatIdx == 7 ? 48000 : 0;
+            lajuEkspor = lajuTetapFormat();
     }
 
     /** Laju sumber efektif: hasil Resample TIDAK dibatalkan ekspor. */
@@ -100,10 +128,14 @@ abstract class EditorAudioEkspor extends EditorAudioPratinjau {
     }
 
     int lajuAktualEkspor() {
-        if (formatIdx == 7) return 48000;
+        int tetap = lajuTetapFormat();
+        if (tetap != 0) return tetap;
         if (lajuEkspor != 0) return lajuEkspor;
         int sumber = fsSumberEfektif();
-        return (formatIdx == 0 || formatIdx == 6) ? fsMp3(sumber) : sumber;
+        if (formatIdx == 0 || formatIdx == 6) return fsMp3(sumber);
+        // Vorbis bawaan Android: laju sumber di atas 48 kHz diturunkan.
+        if (formatIdx == 8) return Math.min(sumber, 48000);
+        return sumber;
     }
 
     static String labelBit(int bit) {
@@ -243,8 +275,10 @@ abstract class EditorAudioEkspor extends EditorAudioPratinjau {
                 .setItems(FORMAT_EKSPOR, (d, w) -> {
                     formatIdx = w;
                     // Format diganti: tangga kembali ke bawaan format itu.
-                    bitWav = 24; bitrate = 192;
-                    lajuEkspor = formatIdx == 7 ? 48000 : 0;
+                    bitWav = formatIdx == 14 ? 16 : 24;
+                    bitrate = formatIdx == 9 ? 12
+                            : formatIdx == 10 ? 24 : 192;
+                    lajuEkspor = lajuTetapFormat();
                     segarkan.run();
                 }).show());
         bBit.setOnClickListener(v -> {
@@ -286,7 +320,8 @@ abstract class EditorAudioEkspor extends EditorAudioPratinjau {
     }
 
     String labelLaju() {
-        if (formatIdx == 7) return "48000";
+        int tetap = lajuTetapFormat();
+        if (tetap != 0) return String.valueOf(tetap);
         if (lajuEkspor == 0) return "Ikuti Sumber";
         return String.valueOf(lajuEkspor);
     }
@@ -295,6 +330,30 @@ abstract class EditorAudioEkspor extends EditorAudioPratinjau {
         ScrollView s = new ScrollView(this);
         s.addView(isi);
         return s;
+    }
+
+    /** Label kbps dialog -> bitrate AMR tepat yang dikenal encoder. */
+    static int bitrateAmrTepat(int kbpsLabel, boolean wb) {
+        if (!wb) {
+            switch (kbpsLabel) {
+                case 5: return 4750;
+                case 6: return 5900;
+                case 7: return 6700;
+                case 8: return 7950;
+                case 10: return 10200;
+                default: return 12200;
+            }
+        }
+        switch (kbpsLabel) {
+            case 7: return 6600;
+            case 9: return 8850;
+            case 12: return 12650;
+            case 14: return 14250;
+            case 16: return 15850;
+            case 18: return 18250;
+            case 20: return 19850;
+            default: return 23850;
+        }
     }
 
     void ekspor(String nama, boolean hapusMetadata, boolean namaManual) {
@@ -322,7 +381,7 @@ abstract class EditorAudioEkspor extends EditorAudioPratinjau {
                 String dasar;
                 if (namaManual && !nama.trim().isEmpty()) {
                     dasar = namaAman(nama.trim().replaceAll(
-                            "(?i)\\.(wav|mp3|aac|m4a|flac|aiff|opus|ogg|wma)$", ""));
+                            "(?i)\\.(wav|wave|mp3|mp2|aac|adts|m4a|m4b|flac|aiff|aif|opus|ogg|oga|amr|awb|au|snd|caf|w64|voc|wma)$", ""));
                 } else {
                     dasar = namaAman(judul.isEmpty() ? "Audio" : judul)
                             + " Mastering " + rincianEkspor();
@@ -374,6 +433,34 @@ abstract class EditorAudioEkspor extends EditorAudioPratinjau {
                         break;
                     case 7:
                         DekoderAudio.encodeOpus(cur, 48000, effKbps * 1000, tujuan);
+                        break;
+                    case 8:
+                        DekoderAudio.encodeOggVorbis(cur, laju,
+                                effKbps * 1000, tujuan);
+                        break;
+                    case 9:
+                        DekoderAudio.encodeAmr(cur, 8000,
+                                bitrateAmrTepat(br, false), false, tujuan);
+                        break;
+                    case 10:
+                        DekoderAudio.encodeAmr(cur, 16000,
+                                bitrateAmrTepat(br, true), true, tujuan);
+                        break;
+                    case 11:
+                        Files.write(tujuan.toPath(),
+                                MesinTulisPcm.tulisAu(cur, laju, bit));
+                        break;
+                    case 12:
+                        Files.write(tujuan.toPath(),
+                                MesinTulisPcm.tulisCaf(cur, laju, bit));
+                        break;
+                    case 13:
+                        Files.write(tujuan.toPath(),
+                                MesinTulisPcm.tulisW64(cur, laju, bit));
+                        break;
+                    case 14:
+                        Files.write(tujuan.toPath(),
+                                MesinTulisPcm.tulisVoc(cur, laju, bit));
                         break;
                     default:
                         DekoderAudio.encodeM4a(cur, laju, effKbps * 1000, tujuan);

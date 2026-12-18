@@ -127,6 +127,11 @@ abstract class EditorVideoEkspor extends EditorVideoDialogEkspor {
             if ("90".equals(rot) || "270".equals(rot)) { int t = w; w = h; h = t; }
             return new int[]{Math.max(2, w), Math.max(2, h)};
         } catch (Exception e) {
+            com.pla.manajermandiri.mesin.MesinVideoWadah.Info info =
+                    VideoCadangan.info(sumber);
+            if (info != null && info.lebar > 0 && info.tinggi > 0)
+                return new int[]{Math.max(2, info.lebar),
+                        Math.max(2, info.tinggi)};
             return new int[]{1280, 720};
         } finally {
             try { r.release(); } catch (Exception ignored) {}
@@ -143,7 +148,9 @@ abstract class EditorVideoEkspor extends EditorVideoDialogEkspor {
             return Long.parseLong(r.extractMetadata(
                     MediaMetadataRetriever.METADATA_KEY_DURATION)) / 1000.0;
         } catch (Exception e) {
-            return 0;
+            com.pla.manajermandiri.mesin.MesinVideoWadah.Info info =
+                    VideoCadangan.info(sumber);
+            return info == null ? 0 : info.durasiUs / 1000000.0;
         } finally {
             try { r.release(); } catch (Exception ignored) {}
         }

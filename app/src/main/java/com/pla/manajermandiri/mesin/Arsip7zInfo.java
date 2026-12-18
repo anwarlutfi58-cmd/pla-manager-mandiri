@@ -7,7 +7,13 @@ import java.io.IOException;
 final class Arsip7zInfo {
     private Arsip7zInfo() {}
 
-    static InfoAliran7z bacaInfoAliran7z(PembacaVintArsip p) throws IOException {
+    static InfoAliran7z bacaInfoAliran7z(PembacaVintArsip p)
+            throws IOException {
+        return bacaInfoAliran7z(p, null);
+    }
+
+    static InfoAliran7z bacaInfoAliran7z(PembacaVintArsip p,
+            byte[][] dataTambahan) throws IOException {
         InfoAliran7z info = new InfoAliran7z();
         while (true) {
             int id = p.byteBerikut();
@@ -39,11 +45,21 @@ final class Arsip7zInfo {
                 if (jumlahFolder > 100000)
                     throw new IOException("Arsip 7z rusak (jumlah folder).");
                 int eksternal = p.byteBerikut();
-                if (eksternal != 0)
-                    throw new IOException("7z dengan folder eksternal belum "
-                            + "bisa diekstrak mesin mandiri.");
-                for (int i = 0; i < jumlahFolder; i++)
-                    info.folder.add(bacaFolder7z(p));
+                if (eksternal == 0) {
+                    for (int i = 0; i < jumlahFolder; i++)
+                        info.folder.add(bacaFolder7z(p));
+                } else {
+                    // Definisi folder ada di aliran tambahan.
+                    long indeks = p.uint64();
+                    if (dataTambahan == null || indeks < 0
+                            || indeks >= dataTambahan.length)
+                        throw new IOException("Arsip 7z rusak (indeks "
+                                + "folder eksternal).");
+                    PembacaVintArsip luar = new PembacaVintArsip(
+                            dataTambahan[(int) indeks]);
+                    for (int i = 0; i < jumlahFolder; i++)
+                        info.folder.add(bacaFolder7z(luar));
+                }
                 penanda = p.byteBerikut();
                 if (penanda != 0x0C)
                     throw new IOException("Arsip 7z rusak (CodersUnpackSize).");
@@ -300,16 +316,24 @@ final class Arsip7zInfo {
             p.pos += (int) ukuran;
             if (id == 0x11) { // kName
                 int eksternal = sub.byteBerikut();
-                if (eksternal != 0)
-                    throw new IOException("7z dengan nama berkas eksternal "
-                            + "belum bisa diekstrak mesin mandiri.");
+                PembacaVintArsip sumberNama = sub;
+                if (eksternal != 0) {
+                    // Nama UTF-16 ada di aliran tambahan.
+                    long indeks = sub.uint64();
+                    if (kepala.dataTambahan == null || indeks < 0
+                            || indeks >= kepala.dataTambahan.length)
+                        throw new IOException("Arsip 7z rusak (indeks "
+                                + "nama eksternal).");
+                    sumberNama = new PembacaVintArsip(
+                            kepala.dataTambahan[(int) indeks]);
+                }
                 for (int i = 0; i < n; i++) {
                     StringBuilder sb = new StringBuilder();
                     while (true) {
-                        if (sub.sisa() < 2)
+                        if (sumberNama.sisa() < 2)
                             throw new IOException("Arsip 7z rusak (nama).");
-                        int c = sub.byteBerikut()
-                                | (sub.byteBerikut() << 8);
+                        int c = sumberNama.byteBerikut()
+                                | (sumberNama.byteBerikut() << 8);
                         if (c == 0) break;
                         sb.append((char) c);
                     }
@@ -326,12 +350,21 @@ final class Arsip7zInfo {
                 boolean[] bitset = semuaAda != 0 ? null
                         : bacaBitset7z(sub, n);
                 int eksternal = sub.byteBerikut();
-                if (eksternal == 0) {
-                    for (int i = 0; i < n; i++) {
-                        if (semuaAda != 0 || bitset[i]) {
-                            atribut[i] = MesinArsipRar7z.u32le(sub.ambil(4), 0);
-                            adaAtribut[i] = true;
-                        }
+                PembacaVintArsip sumberAtribut = sub;
+                if (eksternal != 0) {
+                    long indeks = sub.uint64();
+                    if (kepala.dataTambahan == null || indeks < 0
+                            || indeks >= kepala.dataTambahan.length)
+                        throw new IOException("Arsip 7z rusak (indeks "
+                                + "atribut eksternal).");
+                    sumberAtribut = new PembacaVintArsip(
+                            kepala.dataTambahan[(int) indeks]);
+                }
+                for (int i = 0; i < n; i++) {
+                    if (semuaAda != 0 || bitset[i]) {
+                        atribut[i] = MesinArsipRar7z.u32le(
+                                sumberAtribut.ambil(4), 0);
+                        adaAtribut[i] = true;
                     }
                 }
             }

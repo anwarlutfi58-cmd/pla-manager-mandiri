@@ -139,6 +139,9 @@ abstract class BerandaDasar extends Activity {
     static final Set<String> EKSTENSI_PINDAI = new HashSet<>(java.util.Arrays.asList(
             "jpg", "jpeg", "png", "webp", "gif", "bmp",
             "mp3", "wav", "aac", "m4a", "ogg", "flac", "opus", "amr", "mid",
+            "mp2", "mp1", "mpa", "adts", "m4b", "m4r", "oga", "awb",
+            "midi", "kar", "mka", "weba", "3ga", "ac3", "eac3", "dts",
+            "aiff", "aif", "aifc", "au", "snd", "caf", "voc", "w64",
             "mp4", "mkv", "avi", "mov", "webm", "3gp", "flv", "ts",
             "pdf", "doc", "docx", "txt", "xls", "xlsx", "ppt", "pptx",
             "csv", "epub", "rtf", "odt"));

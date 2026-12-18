@@ -118,6 +118,84 @@ abstract class EditorVideoPenyedia extends EditorVideoEkspor {
             return p;
         }
         if (sumber == null) throw new Exception("tidak ada video sumber");
+        // Wadah yang tidak bisa retriever Android (avi/flv/ts/mpg/
+        // wmv/mkv sebagian): demuxer sendiri + MediaCodec.
+        try {
+            return buatPenyediaRetriever(lebar, tinggi, fps, lengkap,
+                    putar90, s);
+        } catch (Exception gagalRetriever) {
+            com.pla.manajermandiri.mesin.MesinVideoWadah.Info info =
+                    VideoCadangan.info(sumber);
+            if (!VideoCadangan.bisaVideo(info)) throw gagalRetriever;
+            return buatPenyediaCadangan(info, lebar, tinggi, fps,
+                    lengkap, putar90, s);
+        }
+    }
+
+    PenyediaBingkai buatPenyediaCadangan(
+            com.pla.manajermandiri.mesin.MesinVideoWadah.Info info,
+            int lebar, int tinggi, int fps, boolean lengkap,
+            boolean putar90, Setelan s) throws Exception {
+        final VideoCadangan.DekoderBingkai dekoder =
+                new VideoCadangan.DekoderBingkai(sumber, info);
+        final long mulaiUs = lengkap ? (long) (trimMulaiDetik * 1000000) : 0;
+        long akhirUs = info.durasiUs;
+        if (lengkap && trimSelesaiDetik > 0)
+            akhirUs = Math.min(akhirUs, (long) (trimSelesaiDetik * 1000000));
+        if (akhirUs <= mulaiUs) {
+            dekoder.tutup();
+            throw new Exception("potongan video kosong");
+        }
+        final long akhirTetap = akhirUs;
+        final double kecepatan = kecepatanEfektif(s, lengkap);
+        final boolean balik = lengkap && balikAktif;
+        final Bitmap[] terakhir = new Bitmap[1];
+        PenyediaBingkai p = new PenyediaBingkai() {
+            Bitmap bingkai(long indeks) throws Exception {
+                double keluarDetik = indeks / (double) fps;
+                double durasiSumber = (akhirTetap - mulaiUs) / 1000000.0;
+                double posisiSumber;
+                if (efekIdx == 16) {
+                    double satuArah = durasiSumber / kecepatan;
+                    double t = keluarDetik % (2 * satuArah);
+                    if (t > satuArah) t = 2 * satuArah - t;
+                    posisiSumber = t * kecepatan;
+                } else if (efekIdx == 18) {
+                    double total = durasiSumber / kecepatan;
+                    double frac = Math.min(1, keluarDetik / total);
+                    posisiSumber = frac * frac * durasiSumber;
+                } else {
+                    posisiSumber = keluarDetik * kecepatan;
+                }
+                long waktuSumberUs = balik
+                        ? akhirTetap - (long) (posisiSumber * 1000000)
+                        : mulaiUs + (long) (posisiSumber * 1000000);
+                waktuSumberUs = Math.max(0,
+                        Math.min(akhirTetap - 1, waktuSumberUs));
+                Bitmap mentah;
+                try {
+                    mentah = dekoder.bingkaiPada(waktuSumberUs);
+                } catch (Exception e) {
+                    if (terakhir[0] != null) return terakhir[0];
+                    throw e;
+                }
+                Bitmap hasil = olahBingkai(mentah, lebar, tinggi, lengkap,
+                        putar90, s);
+                terakhir[0] = hasil;
+                return hasil;
+            }
+            void tutup() { dekoder.tutup(); }
+        };
+        p.lebar = lebar; p.tinggi = tinggi; p.fps = fps;
+        p.durasiKeluarDetik = (akhirTetap - mulaiUs) / 1000000.0 / kecepatan
+                * (efekIdx == 16 && lengkap ? 2 : 1)
+                + (efekIdx == 17 && lengkap ? 1 : 0);
+        p.totalBingkai = Math.max(1, Math.round(p.durasiKeluarDetik * fps));
+        return p;
+    }
+
+    PenyediaBingkai buatPenyediaRetriever(int lebar, int tinggi, int fps,
+            boolean lengkap, boolean putar90, Setelan s) throws Exception {
         final MediaMetadataRetriever r = new MediaMetadataRetriever();
         r.setDataSource(sumber.getAbsolutePath());
         long durasiMs = Long.parseLong(r.extractMetadata(
@@ -187,6 +265,14 @@ abstract class EditorVideoPenyedia extends EditorVideoEkspor {
         BitmapFactory.Options o = new BitmapFactory.Options();
         o.inSampleSize = sampel;
         o.inPreferredConfig = Bitmap.Config.ARGB_8888;
-        return BitmapFactory.decodeFile(f.getAbsolutePath(), o);
+        Bitmap bmp = BitmapFactory.decodeFile(f.getAbsolutePath(), o);
+        if (bmp != null) return bmp;
+        // Gambar slideshow format mesin sendiri (tiff/tga/pcx/dll).
+        try {
+            byte[] data = java.nio.file.Files.readAllBytes(f.toPath());
+            return EditorFotoMuat.dekodeFoto(data, maksSisi);
+        } catch (Exception e) {
+            return null;
+        }
     }
 }

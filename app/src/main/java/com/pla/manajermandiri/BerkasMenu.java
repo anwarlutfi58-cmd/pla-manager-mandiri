@@ -47,9 +47,11 @@ abstract class BerkasMenu extends BerkasMiniPemutar {
                 opsi.add("Instal APK");
             } else if (EXT_KODE.contains(ext)) {
                 opsi.add("Edit Kode/Teks");
+            } else if (MesinFormat.DOKUMEN_BISA_BACA.contains(ext)) {
+                opsi.add("Baca Dokumen");
             }
             if (Ui.prefs(this).getBoolean("tampil_txt_pdf", false)
-                    && TeksActivity.EKSTENSI_TEKS.contains(ext))
+                    && MesinFormat.teksBisaEdit(f.getName()))
                 opsi.add("Ubah ke PDF");
             opsi.add("Jadikan ZIP");
         }
@@ -80,6 +82,11 @@ abstract class BerkasMenu extends BerkasMiniPemutar {
             case "Edit Kode/Teks":
                 startActivity(new Intent(this, TeksActivity.class)
                         .putExtra("path", f.getAbsolutePath()));
+                break;
+            case "Baca Dokumen":
+                startActivity(new Intent(this, TeksActivity.class)
+                        .putExtra("path", f.getAbsolutePath())
+                        .putExtra("dokumen_baca", true));
                 break;
             case "Ubah ke PDF": {
                 Intent i = new Intent(this, PdfActivity.class);
@@ -234,7 +241,7 @@ abstract class BerkasMenu extends BerkasMiniPemutar {
                 "Bagikan Semua", "Jadikan ZIP Bersama", "Sembunyikan Semua"));
         List<File> berkasTeks = new ArrayList<>();
         for (File f : berkas)
-            if (f.isFile() && TeksActivity.EKSTENSI_TEKS.contains(ekstensi(f))) berkasTeks.add(f);
+            if (f.isFile() && MesinFormat.teksBisaEdit(f.getName())) berkasTeks.add(f);
         if (Ui.prefs(this).getBoolean("tampil_txt_pdf", false)
                 && !berkasTeks.isEmpty())
             opsi.add("Ubah ke PDF");

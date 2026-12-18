@@ -100,8 +100,21 @@ abstract class UiBerkas extends UiTampilan {
     /** MIME dari ekstensi, dengan cadangan persis ShareHelper lama. */
     public static String mimeDariEkstensi(String ekstensi) {
         String ext = ekstensi == null ? "" : ekstensi.toLowerCase(Locale.US);
+        // Peta MIME sendiri dulu (docx/xlsx/pptx/odt/epub/mkv/flv/ts/
+        // heic/avif/tiff/dll yang MimeTypeMap Android sering kosong
+        // atau terlalu umum seperti application/msword untuk docx).
+        String mimeSendiri =
+                com.pla.manajermandiri.mesin.MesinFormat
+                        .mimeDariEkstensi(ext);
+        if (mimeSendiri != null) return mimeSendiri;
         String mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
         if (mime == null || mime.equals("*/*")) {
+            // Audio yang tidak dikenal MimeTypeMap Android
+            // (aiff/au/caf/voc/w64/ape/wv/tta/dsb): MIME sendiri.
+            String mimeAudio =
+                    com.pla.manajermandiri.mesin.MesinFormatAudio
+                            .mimeDariEkstensi(ext);
+            if (mimeAudio != null) return mimeAudio;
             switch (ext) {
                 case "zip": return "application/zip";
                 case "apk": return "application/vnd.android.package-archive";

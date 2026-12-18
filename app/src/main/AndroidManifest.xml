@@ -101,14 +101,57 @@
         </activity>
 
         <activity android:name=".BerkasActivity" android:label="Penyimpanan Internal" android:exported="false" />
-        <activity android:name=".TeksActivity" android:label="PLA Teks" android:exported="false" />
+        <!-- PLA Teks persis lama terdaftar membuka text/*, json, xml
+             dari aplikasi lain; ditambah dokumen kantor/epub/rtf/mobi
+             yang isinya bisa dibaca sendiri sebagai teks. -->
+        <activity android:name=".TeksActivity" android:label="PLA Teks" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.EDIT" />
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/*" />
+                <data android:mimeType="application/json" />
+                <data android:mimeType="application/xml" />
+                <data android:mimeType="application/rtf" />
+                <data android:mimeType="application/msword" />
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.document" />
+                <data android:mimeType="application/vnd.ms-excel" />
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" />
+                <data android:mimeType="application/vnd.ms-powerpoint" />
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.presentationml.presentation" />
+                <data android:mimeType="application/vnd.oasis.opendocument.text" />
+                <data android:mimeType="application/vnd.oasis.opendocument.spreadsheet" />
+                <data android:mimeType="application/vnd.oasis.opendocument.presentation" />
+                <data android:mimeType="application/epub+zip" />
+            </intent-filter>
+        </activity>
         <activity android:name=".PengaturanActivity" android:label="Pengaturan Sistem" android:exported="false" />
         <activity android:name=".FavoritActivity" android:label="Favorit" android:exported="false" />
         <activity android:name=".SampahActivity" android:label="Sampah" android:exported="false" />
         <activity android:name=".EqualizerActivity" android:label="Equalizer 32 Band (Global)" android:exported="false" />
         <activity android:name=".EditorAudioActivity" android:label="PLA Audio" android:exported="false" />
-        <activity android:name=".EditorFotoActivity" android:label="PLA Gambar" android:exported="false" />
-        <activity android:name=".EditorVideoActivity" android:label="PLA Video" android:exported="false" />
+        <!-- PLA Gambar / PLA Video persis lama terdaftar menerima
+             image/* dan video/* dari aplikasi lain (Bagikan/Buka
+             dengan), bukan hanya dari dalam aplikasi. -->
+        <activity android:name=".EditorFotoActivity" android:label="PLA Gambar" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.EDIT" />
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".EditorVideoActivity" android:label="PLA Video" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.EDIT" />
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="video/*" />
+            </intent-filter>
+        </activity>
         <activity android:name=".PdfActivity" android:label="PLA TXT ke PDF" android:exported="false" />
         <!-- PLA PDF persis lama: terdaftar membuka application/pdf
              dari aplikasi lain (WhatsApp, penjelajah berkas), bukan

@@ -88,8 +88,36 @@ abstract class EditorFotoMuat extends EditorFotoPanel {
         return o.toByteArray();
     }
 
-    /** Dekode dengan batas sisi terpanjang + putar sesuai EXIF kamera. */
+    /** Dekode dengan batas sisi terpanjang + putar sesuai EXIF kamera.
+     * BitmapFactory dulu (jpg/png/webp/gif/bmp/heic/heif/avif);
+     * gagal, dekoder sendiri MesinGambarFormat (tiff/tga/pcx/ico/
+     * dds/xbm/xpm/ppm/bmp/gif). */
     static Bitmap dekodeFoto(byte[] data, int maksSisi) {
+        Bitmap hasilBawaan = dekodeFotoBawaan(data, maksSisi);
+        if (hasilBawaan != null) return hasilBawaan;
+        byte[] pngIco = com.pla.manajermandiri.mesin.MesinGambarFormat
+                .pngDalamIco(data);
+        if (pngIco != null) {
+            Bitmap dariPng = dekodeFotoBawaan(pngIco, maksSisi);
+            if (dariPng != null) return dariPng;
+        }
+        com.pla.manajermandiri.mesin.MesinGambarFormat.Gambar g =
+                com.pla.manajermandiri.mesin.MesinGambarFormat.dekode(data);
+        if (g == null) return null;
+        Bitmap bmp = Bitmap.createBitmap(g.argb, g.lebar, g.tinggi,
+                Bitmap.Config.ARGB_8888);
+        int maks = Math.max(g.lebar, g.tinggi);
+        if (maks > maksSisi) {
+            int nw = Math.max(1, g.lebar * maksSisi / maks);
+            int nh = Math.max(1, g.tinggi * maksSisi / maks);
+            Bitmap kecil = Bitmap.createScaledBitmap(bmp, nw, nh, true);
+            if (kecil != bmp) bmp.recycle();
+            bmp = kecil;
+        }
+        return bmp;
+    }
+
+    static Bitmap dekodeFotoBawaan(byte[] data, int maksSisi) {
         BitmapFactory.Options batas = new BitmapFactory.Options();
         batas.inJustDecodeBounds = true;
         BitmapFactory.decodeByteArray(data, 0, data.length, batas);

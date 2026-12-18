@@ -19,6 +19,19 @@ abstract class EditorAudioBerkas extends EditorAudioEfekSendiri {
     void pilihBerkas(int req) {
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         i.setType("audio/*");
+        // MIME format yang bisa diedit tetapi tidak dikenal
+        // pemilih berkas Android (AIFF/AU/CAF/VOC/W64/MKA/dsb),
+        // supaya berkasnya tidak abu-abu/tidak bisa dipilih.
+        java.util.Set<String> mime = new java.util.HashSet<>();
+        mime.add("audio/*");
+        for (String ext : com.pla.manajermandiri.mesin.MesinFormatAudio
+                .BISA_EDIT) {
+            String m = com.pla.manajermandiri.mesin.MesinFormatAudio
+                    .mimeDariEkstensi(ext);
+            if (m != null) mime.add(m);
+        }
+        i.putExtra(Intent.EXTRA_MIME_TYPES,
+                mime.toArray(new String[0]));
         i.addCategory(Intent.CATEGORY_OPENABLE);
         if (req == REQ_GABUNG) i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         startActivityForResult(i, req);

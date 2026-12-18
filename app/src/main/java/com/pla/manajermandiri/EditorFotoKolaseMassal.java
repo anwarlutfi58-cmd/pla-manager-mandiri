@@ -56,7 +56,7 @@ abstract class EditorFotoKolaseMassal extends EditorFotoSimpan {
     void dialogAlatTambahan() {
         String[] alat = {"Kolase Foto (2-4 foto jadi satu)",
                 "Kompres & Ubah Ukuran Massal",
-                "Ubah Format Massal (JPG/PNG/WebP)",
+                "Ubah Format Massal (JPG/PNG/WebP/BMP/GIF/TIFF/TGA/PPM)",
                 "Perjelas Dokumen (foto ini)"};
         new AlertDialog.Builder(this).setTitle("Alat Foto Tambahan")
                 .setItems(alat, (d, w) -> {
@@ -68,7 +68,7 @@ abstract class EditorFotoKolaseMassal extends EditorFotoSimpan {
                     } else if (w == 2) {
                         new AlertDialog.Builder(this)
                                 .setTitle("Ubah Format Massal ke")
-                                .setItems(new String[]{"JPG", "PNG", "WebP"},
+                                .setItems(FORMAT,
                                         (d2, w2) -> {
                                     formatMassalIdx = w2;
                                     Ui.toast(this, "Pilih banyak foto, diubah ke "
@@ -155,7 +155,9 @@ abstract class EditorFotoKolaseMassal extends EditorFotoSimpan {
                             + "." + ekstensiFormat(fIdx);
                     File tujuan = new File(folderHasil("Massal"), nama);
                     tulisGambar(bmp, tujuan, fIdx, 80);
-                    daftarMediaStore(tujuan, "image/" + ekstensiFormat(fIdx),
+                    daftarMediaStore(tujuan,
+                            com.pla.manajermandiri.mesin.MesinFormat
+                                    .mimeDariEkstensi(ekstensiFormat(fIdx)),
                             "PlaProjects/Massal");
                     ok++;
                 } catch (Exception ignored) {}

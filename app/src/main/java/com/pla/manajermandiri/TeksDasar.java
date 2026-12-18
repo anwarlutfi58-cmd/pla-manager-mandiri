@@ -52,6 +52,12 @@ abstract class TeksDasar extends Activity {
     String namaBerkas = "";
     boolean diubah;
     boolean memuat;
+    // Charset+BOM berkas asal dipertahankan saat simpan
+    // (MesinTeksDokumen); dokumenBaca = isi dokumen kantor dibaca
+    // sebagai teks, simpan membuat salinan .txt di sampingnya.
+    String charsetBerkas = "UTF-8";
+    boolean bomBerkas = false;
+    boolean dokumenBaca = false;
     boolean tampilNomor = true;
     boolean bungkusKata = true;
     int ukuranHuruf = 16;

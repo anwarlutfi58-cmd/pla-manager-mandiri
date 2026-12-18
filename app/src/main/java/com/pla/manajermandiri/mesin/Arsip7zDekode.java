@@ -37,6 +37,9 @@ final class Arsip7zDekode {
         if (idSama(id, 0x03, 0x03, 0x05, 0x01)) return "BCJ ARM";
         if (idSama(id, 0x03, 0x03, 0x07, 0x01)) return "BCJ ARM Thumb";
         if (idSama(id, 0x03, 0x04, 0x01)) return "PPMd";
+        if (idSama(id, 0x02, 0x03, 0x02)) return "Swap2";
+        if (idSama(id, 0x02, 0x03, 0x04)) return "Swap4";
+        if (idSama(id, 0x0A)) return "BCJ ARM64";
         if (idSama(id, 0x04, 0x01, 0x08)) return "Deflate";
         if (idSama(id, 0x04, 0x01, 0x09)) return "Deflate64";
         if (idSama(id, 0x04, 0x02, 0x02)) return "BZip2";
@@ -44,6 +47,9 @@ final class Arsip7zDekode {
             return "AES-256 terenkripsi sandi";
         if (idSama(id, 0x04, 0xF7, 0x11, 0x01)) return "Zstandard";
         if (idSama(id, 0x04, 0xF7, 0x11, 0x02)) return "Brotli";
+        if (idSama(id, 0x04, 0xF7, 0x11, 0x04)) return "LZ4";
+        if (idSama(id, 0x04, 0xF7, 0x11, 0x05)) return "LZ5";
+        if (idSama(id, 0x04, 0xF7, 0x11, 0x06)) return "Lizard";
         StringBuilder sb = new StringBuilder("penyandi id");
         if (id != null)
             for (byte b : id) sb.append(' ').append(MesinArsipRar7z.hex(b));
@@ -53,8 +59,11 @@ final class Arsip7zDekode {
     static IOException penyandiTidakDidukung(Penyandi7z s) {
         return new IOException("7z dengan penyandi " + namaPenyandi7z(s.id)
                 + " belum bisa diekstrak mesin mandiri; yang didukung "
-                + "Copy, LZMA, LZMA2, Deflate, BZip2, BCJ2, Delta, "
-                + "BCJ x86, BCJ IA64, PPMd, dan AES-256 berkunci sandi.");
+                + "Copy, LZMA, LZMA2, Deflate, Deflate64, BZip2, "
+                + "Zstandard, Brotli, LZ4, LZ5, Lizard, BCJ2, Delta, "
+                + "Swap2, Swap4, BCJ x86, BCJ PowerPC, BCJ IA64, "
+                + "BCJ ARM, BCJ ARM Thumb, BCJ SPARC, BCJ ARM64, "
+                + "PPMd, dan AES-256 berkunci sandi.");
     }
 
     /**
@@ -236,6 +245,33 @@ final class Arsip7zDekode {
                     s.sifat, keluar);
         } else if (idSama(s.id, 0x04, 0x01, 0x08)) { // Deflate
             MesinDeflate.dekode(masuk, ukuranMasuk, ukuranKeluar, keluar);
+        } else if (idSama(s.id, 0x04, 0x01, 0x09)) { // Deflate64
+            if (s.sifat != null && s.sifat.length != 0)
+                throw new IOException("Arsip 7z rusak (sifat Deflate64).");
+            MesinDeflate64.dekode(masuk, ukuranMasuk, ukuranKeluar, keluar);
+        } else if (idSama(s.id, 0x04, 0xF7, 0x11, 0x04)) { // LZ4
+            if (s.sifat == null
+                    || (s.sifat.length != 3 && s.sifat.length != 5))
+                throw new IOException("Arsip 7z rusak (sifat LZ4).");
+            MesinLz4.dekode(masuk, ukuranMasuk, ukuranKeluar, keluar);
+        } else if (idSama(s.id, 0x04, 0xF7, 0x11, 0x01)) { // Zstandard
+            if (s.sifat == null
+                    || (s.sifat.length != 3 && s.sifat.length != 5))
+                throw new IOException("Arsip 7z rusak (sifat Zstandard).");
+            MesinZstd.dekode(masuk, ukuranMasuk, ukuranKeluar, keluar);
+        } else if (idSama(s.id, 0x04, 0xF7, 0x11, 0x02)) { // Brotli
+            if (s.sifat == null || s.sifat.length != 3)
+                throw new IOException("Arsip 7z rusak (sifat Brotli).");
+            MesinBrotli.dekode(masuk, ukuranMasuk, ukuranKeluar, keluar);
+        } else if (idSama(s.id, 0x04, 0xF7, 0x11, 0x05)) { // LZ5
+            if (s.sifat == null
+                    || (s.sifat.length != 3 && s.sifat.length != 5))
+                throw new IOException("Arsip 7z rusak (sifat LZ5).");
+            MesinLz5.dekode(masuk, ukuranMasuk, ukuranKeluar, keluar);
+        } else if (idSama(s.id, 0x04, 0xF7, 0x11, 0x06)) { // Lizard
+            if (s.sifat == null || s.sifat.length != 3)
+                throw new IOException("Arsip 7z rusak (sifat Lizard).");
+            MesinLizard.dekode(masuk, ukuranMasuk, ukuranKeluar, keluar);
         } else if (idSama(s.id, 0x04, 0x02, 0x02)) { // BZip2
             MesinBzip2.dekode(masuk, ukuranMasuk, ukuranKeluar, keluar);
         } else if (idSama(s.id, 0x03)) { // Delta
@@ -250,6 +286,28 @@ final class Arsip7zDekode {
             SaringanIa64 ia64 = new SaringanIa64(keluar, s.sifat);
             MesinArsipRar7z.salinTepat(masuk, ia64, ukuranKeluar);
             ia64.selesai();
+        } else if (idSama(s.id, 0x02, 0x03, 0x02)
+                || idSama(s.id, 0x02, 0x03, 0x04)) { // Swap2/Swap4
+            SaringanTukar7z tukar = new SaringanTukar7z(keluar,
+                    s.id[2] & 0xFF);
+            MesinArsipRar7z.salinTepat(masuk, tukar, ukuranKeluar);
+            tukar.selesai();
+        } else if (idSama(s.id, 0x0A)) { // BCJ ARM64
+            SaringanArm64 arm64 = new SaringanArm64(keluar, s.sifat);
+            MesinArsipRar7z.salinTepat(masuk, arm64, ukuranKeluar);
+            arm64.selesai();
+        } else if (idSama(s.id, 0x03, 0x03, 0x02, 0x05)
+                || idSama(s.id, 0x03, 0x03, 0x05, 0x01)
+                || idSama(s.id, 0x03, 0x03, 0x07, 0x01)
+                || idSama(s.id, 0x03, 0x03, 0x08, 0x05)) {
+            int jenis = (s.id[2] & 0xFF) == 0x02 ? SaringanBcjLain.PPC
+                    : (s.id[2] & 0xFF) == 0x05 ? SaringanBcjLain.ARM
+                    : (s.id[2] & 0xFF) == 0x07 ? SaringanBcjLain.ARMT
+                    : SaringanBcjLain.SPARC;
+            SaringanBcjLain bcj = new SaringanBcjLain(keluar, jenis,
+                    s.sifat);
+            MesinArsipRar7z.salinTepat(masuk, bcj, ukuranKeluar);
+            bcj.selesai();
         } else if (idSama(s.id, 0x03, 0x04, 0x01)) { // PPMd
             dekodePpmd7z(masuk, ukuranMasuk, ukuranKeluar, s.sifat,
                     keluar);

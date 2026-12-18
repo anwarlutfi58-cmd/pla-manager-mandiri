@@ -232,7 +232,7 @@ final class UjiArsipRar extends UjiSisaArsip {
             + "DDJAbeF0IJA0AAAAAAAAAAAAAwAAAACDPZJdHTAPALCBAABkYXRhXGtvc29uZy50"
             + "eHQAsJAIE8Q9ewBABwA=";
     // Fixture RAR5 solid metode 3 (rar CLI 7.01).
-    private static final String FIXTURE_RAR5_KOMPRESI =
+    static final String FIXTURE_RAR5_KOMPRESI =
             "UmFyIRoHAQBruzTMCwEFBwQGAQHiroAAMIdJsSkCAwvQrQAEoJwBsIMCmNvmcoAD"
             + "AQlhdWRpby5iaW4KAxNY7CRrLCRyA44c3BSAdVVmIWiIAEcGfQNgRUmCwMNCpYSJ"
             + "QqFRQsIpglIUrxhhMEwSJ9AzBUQqEpgoQpFCSoSKSJYBY1lYfDzx/81vnXVPPP3/"

@@ -132,6 +132,112 @@ public final class MesinOgg {
         return keluar.toByteArray();
     }
 
+    /**
+     * Bungkus paket Vorbis menjadi berkas Ogg Vorbis (.ogg) utuh:
+     * halaman BOS hanya paket identifikasi, halaman berikut paket
+     * komentar+setup, lalu paket audio. Encoder Vorbis-nya bawaan
+     * Android (MediaCodec); yang tulisan sendiri muxer Ogg ini,
+     * sama batas jujurnya dengan Opus di atas.
+     *
+     * @param kepala  3 paket header Vorbis (identifikasi, komentar,
+     *                setup) dari codec-config encoder
+     * @param paket   paket audio mentah berurutan
+     * @param granule granule akhir tiap paket audio (jumlah sampel
+     *                per kanal sampai akhir paket itu); boleh null
+     *                bila tidak diketahui (granule ditulis -1,
+     *                halaman terakhir tetap EOS)
+     */
+    public static byte[] bungkusVorbis(List<byte[]> kepala,
+                                       List<byte[]> paket,
+                                       List<Long> granule) {
+        if (kepala == null || kepala.size() != 3)
+            throw new IllegalArgumentException(
+                    "Vorbis butuh 3 paket header, bukan "
+                            + (kepala == null ? 0 : kepala.size()));
+        List<byte[]> audio = new ArrayList<>();
+        List<Long> granuleAudio = new ArrayList<>();
+        if (paket != null)
+            for (int i = 0; i < paket.size(); i++) {
+                byte[] p = paket.get(i);
+                if (p == null || p.length == 0) continue;
+                audio.add(p);
+                granuleAudio.add(granule != null && i < granule.size()
+                        && granule.get(i) != null ? granule.get(i) : -1L);
+            }
+        ByteArrayOutputStream keluar = new ByteArrayOutputStream();
+        int urut = 0;
+        tulisHalaman(keluar, 0x02, 0, urut++, satuPaket(kepala.get(0)));
+        // Komentar + setup boleh satu halaman (aturan Vorbis I).
+        List<byte[]> segmenKepala = new ArrayList<>(satuPaket(kepala.get(1)));
+        segmenKepala.addAll(satuPaket(kepala.get(2)));
+        // Halaman maks 255 segmen; header setup besar bisa melewati
+        // itu, jadi pecah dengan bendera continued bila perlu.
+        int i = 0;
+        while (i < segmenKepala.size()) {
+            int ambil = Math.min(255, segmenKepala.size() - i);
+            int bendera = i > 0 ? 0x01 : 0;
+            if (audio.isEmpty() && i + ambil == segmenKepala.size())
+                bendera |= 0x04;
+            tulisHalaman(keluar, bendera, 0, urut++,
+                    segmenKepala.subList(i, i + ambil));
+            i += ambil;
+        }
+        if (audio.isEmpty()) return keluar.toByteArray();
+        // Paket audio: segmen lacing + granule akhir paket.
+        List<byte[]> segmen = new ArrayList<>();
+        List<Long> granuleSegmen = new ArrayList<>();
+        for (int p = 0; p < audio.size(); p++) {
+            List<byte[]> s = satuPaket(audio.get(p));
+            for (int j = 0; j < s.size(); j++) {
+                segmen.add(s.get(j));
+                granuleSegmen.add(j == s.size() - 1 ? granuleAudio.get(p) : -1L);
+            }
+        }
+        i = 0;
+        while (i < segmen.size()) {
+            int ambil = Math.min(255, segmen.size() - i);
+            boolean terakhir = i + ambil == segmen.size();
+            int bendera = 0;
+            if (i > 0 && granuleSegmen.get(i - 1) < 0) bendera |= 0x01;
+            if (terakhir) bendera |= 0x04;
+            long g = -1;
+            for (int j = i; j < i + ambil; j++)
+                if (granuleSegmen.get(j) >= 0) g = granuleSegmen.get(j);
+            tulisHalaman(keluar, bendera, g, urut++,
+                    segmen.subList(i, i + ambil));
+            i += ambil;
+        }
+        return keluar.toByteArray();
+    }
+
+    /**
+     * Pecah codec-config Vorbis gaya Matroska/Android (csd-0):
+     * byte pertama jumlah header-1 (=2), lalu panjang header 1 dan 2
+     * dengan lacing xiph (byte 255 berlanjut), sisanya header 3.
+     * Mengembalikan null bila bentuknya bukan itu.
+     */
+    public static List<byte[]> pecahKepalaVorbis(byte[] csd) {
+        if (csd == null || csd.length < 2 || csd[0] != 2) return null;
+        int pos = 1;
+        int[] panjang = new int[2];
+        for (int h = 0; h < 2; h++) {
+            int n = 0;
+            while (pos < csd.length) {
+                int v = csd[pos++] & 0xFF;
+                n += v;
+                if (v < 255) break;
+            }
+            panjang[h] = n;
+        }
+        if (pos + panjang[0] + panjang[1] > csd.length) return null;
+        List<byte[]> hasil = new ArrayList<>();
+        hasil.add(potong(csd, pos, panjang[0]));
+        hasil.add(potong(csd, pos + panjang[0], panjang[1]));
+        hasil.add(potong(csd, pos + panjang[0] + panjang[1],
+                csd.length - pos - panjang[0] - panjang[1]));
+        return hasil;
+    }
+
     /** OpusHead 19 byte: versi 1, pre-skip 312, gain 0, mapping family 0. */
     private static byte[] buatOpusHead(int fsMasuk, int kanal) {
         ByteArrayOutputStream b = new ByteArrayOutputStream(19);

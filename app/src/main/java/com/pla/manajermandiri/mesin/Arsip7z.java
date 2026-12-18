@@ -181,7 +181,8 @@ final class Arsip7z {
             int sub = p.byteBerikut();
             if (sub == 0x00) break;
             if (sub == 0x04) { // kMainStreamsInfo
-                kepala.aliran = Arsip7zInfo.bacaInfoAliran7z(p);
+                kepala.aliran = Arsip7zInfo.bacaInfoAliran7z(p,
+                        kepala.dataTambahan);
             } else if (sub == 0x05) { // kFilesInfo
                 Arsip7zInfo.bacaInfoBerkas7z(p, kepala);
             } else if (sub == 0x02) { // kArchiveProperties
@@ -192,9 +193,52 @@ final class Arsip7z {
                     p.ambil((int) ukuran);
                 }
             } else if (sub == 0x03) { // kAdditionalStreamsInfo
-                throw new IOException("7z dengan aliran tambahan "
-                        + "(AdditionalStreamsInfo) belum bisa diekstrak "
-                        + "mesin mandiri.");
+                // Aliran tambahan memuat data eksternal (nama,
+                // folder, atribut); bongkar foldernya sekarang.
+                InfoAliran7z tambahan =
+                        Arsip7zInfo.bacaInfoAliran7z(p);
+                kepala.dataTambahan = new byte[tambahan.folder.size()][];
+                long geser = 0;
+                int indeksPaket = 0;
+                for (int fi = 0; fi < tambahan.folder.size(); fi++) {
+                    Folder7z f = tambahan.folder.get(fi);
+                    if (f.ukuranBongkar > 256L * 1024 * 1024)
+                        throw new IOException("Aliran tambahan 7z "
+                                + "terlalu besar.");
+                    int jumlahPaket = f.daftarMasukPaket.length;
+                    if (indeksPaket + jumlahPaket
+                            > tambahan.ukuranPaket.length)
+                        throw new IOException("Arsip 7z rusak (aliran "
+                                + "paket tambahan).");
+                    long[] posisiPaket = new long[jumlahPaket];
+                    long[] ukuranPaket = new long[jumlahPaket];
+                    for (int i = 0; i < jumlahPaket; i++) {
+                        ukuranPaket[i] =
+                                tambahan.ukuranPaket[indeksPaket++];
+                        posisiPaket[i] = 32 + tambahan.posPaket + geser;
+                        geser += ukuranPaket[i];
+                    }
+                    ByteArrayOutputStream hasil =
+                            new ByteArrayOutputStream();
+                    CRC32 crc = new CRC32();
+                    OutputStream pembungkus = new OutputStream() {
+                        @Override public void write(int b) {
+                            hasil.write(b);
+                            crc.update(b);
+                        }
+                        @Override public void write(byte[] b, int off,
+                                int len) {
+                            hasil.write(b, off, len);
+                            crc.update(b, off, len);
+                        }
+                    };
+                    Arsip7zDekode.dekodeFolder7z(arsip, posisiPaket,
+                            ukuranPaket, f, pembungkus, konteks);
+                    if (f.adaCrc && crc.getValue() != f.crc)
+                        throw new IOException("CRC32 aliran tambahan 7z "
+                                + "tidak cocok; arsip rusak.");
+                    kepala.dataTambahan[fi] = hasil.toByteArray();
+                }
             } else {
                 throw new IOException("Arsip 7z rusak (bagian kepala 0x"
                         + MesinArsipRar7z.hex((byte) sub) + " tidak dikenal).");

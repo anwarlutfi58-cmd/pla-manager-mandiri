@@ -146,8 +146,22 @@ abstract class EditorVideoBerkas extends EditorVideoPanel {
             pratinjau.setVideoPath(sumber.getAbsolutePath());
             pratinjau.setContentDescription("Pratinjau " + ket);
         } catch (Exception e) {
-            info.setText("Video " + sumber.getName());
-            infoVideo.setText("Video " + sumber.getName());
+            // Wadah di luar retriever Android: keterangan dari
+            // demuxer sendiri; pratinjau VideoView mungkin kosong,
+            // tetapi ekspor tetap jalan lewat MediaCodec.
+            com.pla.manajermandiri.mesin.MesinVideoWadah.Info cadangan =
+                    VideoCadangan.info(sumber);
+            if (cadangan != null && cadangan.lebar > 0) {
+                String ket = "Video " + sumber.getName() + ", "
+                        + cadangan.lebar + " kali " + cadangan.tinggi
+                        + ", " + (cadangan.durasiUs / 1000000) + " detik";
+                info.setText(ket);
+                infoVideo.setText(ket);
+                pratinjau.setContentDescription("Pratinjau " + ket);
+            } else {
+                info.setText("Video " + sumber.getName());
+                infoVideo.setText("Video " + sumber.getName());
+            }
             pratinjau.setVideoPath(sumber.getAbsolutePath());
         }
     }

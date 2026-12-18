@@ -21,9 +21,11 @@ import android.os.HandlerThread;
 import android.os.IBinder;
 import android.os.Looper;
 
+import com.pla.manajermandiri.mesin.MesinBerkas;
 import com.pla.manajermandiri.mesin.MesinDaftar;
 
 import java.io.File;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -37,6 +39,17 @@ import java.util.concurrent.atomic.AtomicInteger;
  * Kelas induk PemutarService, bukan layar/kelas tersendiri. */
 abstract class PemutarLayananPutar extends PemutarLayananInti {
     void putarPosisiKini() {
+        putarPosisiKini(null, false);
+    }
+
+    /**
+     * sumberCadangan: berkas WAV hasil dekode sendiri untuk format
+     * yang ditolak MediaPlayer (AIFF/AU/CAF/VOC/W64, AC-3/DTS
+     * tanpa dekoder HP, dsb). Judul/antrean tetap berkas aslinya,
+     * jadi menu, notifikasi, dan berikutnya/sebelumnya tidak berubah.
+     */
+    void putarPosisiKini(File sumberCadangan, boolean cadangan) {
+        final int generasi = cadangan ? generasiPutar : ++generasiPutar;
         if (antrean.isEmpty() || posisi < 0 || posisi >= antrean.size()) {
             berhentiDanLepas();
             return;
@@ -57,7 +70,8 @@ abstract class PemutarLayananPutar extends PemutarLayananInti {
                     .setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                     .build());
-            player.setDataSource(berkas.getAbsolutePath());
+            player.setDataSource((cadangan && sumberCadangan != null
+                    ? sumberCadangan : berkas).getAbsolutePath());
             player.setOnCompletionListener(mp -> handler.post(this::laguSelesai));
             player.prepare();
             terapkanKeluaranSendiri();
@@ -72,6 +86,12 @@ abstract class PemutarLayananPutar extends PemutarLayananInti {
                         this, player.getAudioSessionId());
             } catch (Exception ignored) {}
         } catch (Exception e) {
+            if (!cadangan) {
+                // MediaPlayer menolak formatnya: dekode sendiri di
+                // latar lalu putar cache WAV-nya, menu tetap sama.
+                cobaCadanganDekode(berkas, generasi, e);
+                return;
+            }
             berbunyi = false;
             Ui.toast(this, "Gagal memutar: " + e.getMessage());
             tampilkanNotifikasi(false);
@@ -103,6 +123,36 @@ abstract class PemutarLayananPutar extends PemutarLayananInti {
         tampilkanNotifikasi(true);
         siarkanKeadaan(true);
         mulaiPembaru();
+    }
+
+    void cobaCadanganDekode(File berkas, int generasi, Exception sebab) {
+        final int posisiSaat = posisi;
+        new Thread(() -> {
+            try {
+                DekoderAudio.Hasil h = DekoderAudio.dekode(berkas);
+                File cache = new File(getCacheDir(),
+                        "pemutar-cadangan.wav");
+                Files.write(cache.toPath(),
+                        MesinBerkas.tulisWav(h.pcm, h.fs, 16));
+                handler.post(() -> {
+                    if (generasi != generasiPutar || ditutupPengguna)
+                        return;
+                    if (posisi != posisiSaat || antrean.isEmpty()
+                            || posisi >= antrean.size()
+                            || !antrean.get(posisi).equals(
+                                    berkas.getAbsolutePath()))
+                        return;
+                    putarPosisiKini(cache, true);
+                });
+            } catch (Exception e) {
+                handler.post(() -> {
+                    if (generasi != generasiPutar) return;
+                    berbunyi = false;
+                    Ui.toast(this, "Gagal memutar: " + e.getMessage());
+                    tampilkanNotifikasi(false);
+                });
+            }
+        }).start();
     }
 
     /**
@@ -205,6 +255,7 @@ abstract class PemutarLayananPutar extends PemutarLayananInti {
         // sesi nonaktif, layanan berhenti. Bendera ditutup mencegah
         // pembaru yang sedang jalan memposting notifikasi lagi.
         ditutupPengguna = true;
+        generasiPutar++;
         berhentiPembaru();
         handler.removeCallbacks(sembunyiOtomatis);
         try { Ui.prefs(this).edit().putInt("terakhir_posisi_ms", 0).apply(); }

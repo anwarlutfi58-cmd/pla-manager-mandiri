@@ -74,7 +74,8 @@ abstract class EditorFotoDasar extends Activity {
 
     static final double[][] PRESET_RASIO = {{0, 0}, {1, 1}, {3, 4}, {4, 6}, {16, 9}};
 
-    static final String[] FORMAT = {"JPG", "PNG", "WEBP"};
+    static final String[] FORMAT = {"JPG", "PNG", "WEBP", "BMP",
+            "GIF", "TIFF", "TGA", "PPM"};
 
     // Tanpa "Lime": nilainya persis sama dengan "Hijau" (0xFF00FF00),
     // jadi satu warna tidak muncul dua kali dengan nama berbeda.

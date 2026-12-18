@@ -99,15 +99,57 @@ abstract class EditorFotoSimpan extends EditorFotoFilterEfek {
     }
 
     static String ekstensiFormat(int idx) {
-        return idx == 1 ? "png" : idx == 2 ? "webp" : "jpg";
+        switch (idx) {
+            case 1: return "png";
+            case 2: return "webp";
+            case 3: return "bmp";
+            case 4: return "gif";
+            case 5: return "tiff";
+            case 6: return "tga";
+            case 7: return "ppm";
+            default: return "jpg";
+        }
     }
 
     static void tulisGambar(Bitmap bmp, File tujuan, int formatIdx, int mutu)
             throws Exception {
-        try (OutputStream o = new FileOutputStream(tujuan)) {
-            if (!bmp.compress(formatKompres(formatIdx), mutu, o))
-                throw new Exception("codec gambar menolak format "
-                        + FORMAT[formatIdx]);
+        if (formatIdx >= 3) {
+            // Enkoder sendiri MesinGambarFormat: BMP/GIF/TIFF/TGA/PPM.
+            int w = bmp.getWidth(), h = bmp.getHeight();
+            int[] px = new int[w * h];
+            bmp.getPixels(px, 0, w, 0, 0, w, h);
+            byte[] data;
+            switch (formatIdx) {
+                case 3:
+                    data = com.pla.manajermandiri.mesin.MesinGambarFormat
+                            .enkodeBmp(px, w, h);
+                    break;
+                case 4:
+                    data = com.pla.manajermandiri.mesin.MesinGambarFormat
+                            .enkodeGif(px, w, h);
+                    break;
+                case 5:
+                    data = com.pla.manajermandiri.mesin.MesinGambarFormat
+                            .enkodeTiff(px, w, h);
+                    break;
+                case 6:
+                    data = com.pla.manajermandiri.mesin.MesinGambarFormat
+                            .enkodeTga(px, w, h);
+                    break;
+                default:
+                    data = com.pla.manajermandiri.mesin.MesinGambarFormat
+                            .enkodePpm(px, w, h);
+                    break;
+            }
+            try (OutputStream o = new FileOutputStream(tujuan)) {
+                o.write(data);
+            }
+        } else {
+            try (OutputStream o = new FileOutputStream(tujuan)) {
+                if (!bmp.compress(formatKompres(formatIdx), mutu, o))
+                    throw new Exception("codec gambar menolak format "
+                            + FORMAT[formatIdx]);
+            }
         }
         if (tujuan.length() <= 0) throw new Exception("hasil kosong");
     }
@@ -123,7 +165,9 @@ abstract class EditorFotoSimpan extends EditorFotoFilterEfek {
                         + "." + ekstensiFormat(fIdx);
                 File tujuan = new File(folderHasil("Edit_Gambar"), nama);
                 tulisGambar(sumber, tujuan, fIdx, mutu);
-                daftarMediaStore(tujuan, "image/" + ekstensiFormat(fIdx),
+                daftarMediaStore(tujuan,
+                        com.pla.manajermandiri.mesin.MesinFormat
+                                .mimeDariEkstensi(ekstensiFormat(fIdx)),
                         "PlaProjects/Edit_Gambar");
                 runOnUiThread(() -> {
                     Ui.toast(this, "Gambar disimpan di PlaProjects/Edit_Gambar");

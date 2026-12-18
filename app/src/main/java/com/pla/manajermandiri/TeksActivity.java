@@ -62,7 +62,13 @@ public class TeksActivity extends TeksBerkas {
 
         String path = getIntent().getStringExtra("path");
         if (path == null) path = getIntent().getStringExtra("file_path");
+        dokumenBaca = getIntent().getBooleanExtra("dokumen_baca", false);
         Uri data = getIntent().getData();
+        if (data == null) {
+            Object aliran = getIntent().getParcelableExtra(
+                    Intent.EXTRA_STREAM);
+            if (aliran instanceof Uri) data = (Uri) aliran;
+        }
         if (path != null && !path.isEmpty()) {
             berkas = new File(path);
             namaBerkas = berkas.getName();

@@ -127,18 +127,19 @@ abstract class BerkasDasar extends Activity {
 
     static final Map<String, List<File>> cacheMedia = new HashMap<>();
 
-    static final Set<String> EXT_AUDIO = new HashSet<>(Arrays.asList(
-            "mp3", "wav", "aac", "m4a", "ogg", "flac", "opus"));
+    // Menu Putar/Edit audio: daftar lama 7 ekstensi dilengkapi
+    // format umum yang sungguh bisa diputar/diedit (MesinFormatAudio).
+    static final Set<String> EXT_AUDIO = MesinFormatAudio.BISA_PUTAR_EDIT;
 
-    static final Set<String> EXT_GAMBAR = new HashSet<>(Arrays.asList(
-            "jpg", "jpeg", "png", "webp", "bmp"));
+    // Kemampuan buka/edit (MesinFormat lapis 2), melebihi daftar menu
+    // lama: gif/heic/avif/tiff/tga/dll, 3gp/flv/ts/mpg/wmv/dll, dan
+    // puluhan teks/kode. Pengenalan KATEGORI tidak berubah: kategori
+    // Gambar/Audio/Video dari MediaStore, Dokumen 12 ekstensi lama.
+    static final Set<String> EXT_GAMBAR = MesinFormat.GAMBAR_BISA_EDIT;
 
-    static final Set<String> EXT_VIDEO = new HashSet<>(Arrays.asList(
-            "mp4", "mkv", "avi", "mov", "webm"));
+    static final Set<String> EXT_VIDEO = MesinFormat.VIDEO_BISA_EDIT;
 
-    static final Set<String> EXT_KODE = new HashSet<>(Arrays.asList(
-            "kt", "java", "py", "js", "html", "css", "json", "md", "xml",
-            "gradle", "kts", "txt", "properties", "yml", "yaml", "cpp", "c", "h"));
+    static final Set<String> EXT_KODE = MesinFormat.TEKS_BISA_EDIT;
 
     boolean kategoriMode() { return kategori != null; }
 
