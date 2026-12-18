@@ -54,6 +54,16 @@ abstract class PemutarLayananApi extends PemutarLayananDasar {
         mulaiLayanan(c, i);
     }
 
+    /** Simpan kata sandi TTA lalu putar antrean kini lagi. */
+    public static void putarDenganKataSandi(Context c, char[] sandi,
+            List<String> daftar, int indeks) {
+        kataSandiTta = sandi;
+        if (daftar != null && !daftar.isEmpty())
+            putarDaftar(c, daftar, indeks, 0);
+        else if (!antrean.isEmpty())
+            putarDaftar(c, new ArrayList<>(antrean), posisi, 0);
+    }
+
     /** Ganti antrean sesi berjalan tanpa menginterupsi lagu sekarang. */
     public static void perbaruiAntrean(Context c, List<String> daftar, int indeks) {
         Intent i = new Intent(c, PemutarService.class);

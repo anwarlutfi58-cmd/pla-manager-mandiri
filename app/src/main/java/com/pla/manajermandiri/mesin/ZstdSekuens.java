@@ -15,6 +15,8 @@ final class ZstdSekuens {
         ZstdFse tabelOffset;
         ZstdFse tabelCocok;
         final long[] offsetUlang = {1, 4, 8};
+        long idKamusBingkai; // untuk pesan kesalahan kamus
+        boolean kamusDisediakan;
     }
 
     // Kode panjang literal 0..35: baseline dan bit tambahan.
@@ -198,8 +200,21 @@ final class ZstdSekuens {
                         : (jenis == 1) ? keadaan.tabelOffset
                         : keadaan.tabelCocok;
                 if (sebelum == null) {
-                    throw new IOException("Mode ulang FSE Zstandard tanpa "
-                            + "tabel sebelumnya");
+                    if (keadaan.idKamusBingkai != 0)
+                        throw new MesinArsipRar7z
+                                .PerluKamusException("Zstandard",
+                                keadaan.idKamusBingkai,
+                                "Bingkai Zstandard membutuhkan "
+                                + "kamus eksternal ID "
+                                + keadaan.idKamusBingkai
+                                + (keadaan.kamusDisediakan
+                                        ? ", kamus yang disediakan "
+                                                + "tidak cocok"
+                                        : " yang tidak tersedia")
+                                + "; pilih berkas kamus Zstandard "
+                                + "itu untuk mengekstrak.");
+                    throw new IOException("Mode ulang FSE Zstandard "
+                            + "tanpa tabel sebelumnya");
                 }
                 return sebelum;
             }

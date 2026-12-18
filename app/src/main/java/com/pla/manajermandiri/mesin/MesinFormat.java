@@ -79,7 +79,7 @@ public final class MesinFormat {
             "jpg", "jpeg", "jpe", "jfif", "png", "webp", "gif", "bmp",
             "dib", "heic", "heif", "avif", "tif", "tiff",
             "ppm", "pgm", "pbm", "pnm", "ico", "cur", "tga", "pcx",
-            "xbm", "xpm", "dds");
+            "xbm", "xpm", "dds", "svg");
 
     /**
      * Video yang bisa dibuka editor video: MediaMetadataRetriever/
@@ -91,7 +91,7 @@ public final class MesinFormat {
     public static final Set<String> VIDEO_BISA_EDIT = himpunan(
             "mp4", "m4v", "mkv", "avi", "mov", "webm", "3gp", "3gpp",
             "3g2", "flv", "ts", "m2ts", "mts", "mpg", "mpeg", "vob",
-            "wmv", "asf");
+            "wmv", "asf", "rm", "rmvb");
 
     /**
      * Teks/kode yang bisa dibuka-disunting PLA Teks: 22 lama + 18 kode
@@ -139,7 +139,9 @@ public final class MesinFormat {
             "ppt", "pptx", "pptm", "ppsx", "ppsm", "potx", "potm",
             "odt", "ods", "odp", "ott", "ots", "otp", "sxw",
             "fodt", "fods", "fodp", "epub", "fb2", "abw",
-            "rtf", "mobi", "prc");
+            "rtf", "mobi", "prc", "azw", "azw3", "chm", "djvu", "djv",
+            "pages",
+            "xlsb");
 
     private static Set<String> gabung(Set<String>... daftar) {
         Set<String> hasil = new HashSet<>();
@@ -236,6 +238,12 @@ public final class MesinFormat {
             {"fb2", "application/x-fictionbook+xml"},
             {"mobi", "application/x-mobipocket-ebook"},
             {"prc", "application/x-mobipocket-ebook"},
+            {"azw", "application/vnd.amazon.ebook"},
+            {"azw3", "application/vnd.amazon.ebook"},
+            {"chm", "application/vnd.ms-htmlhelp"},
+            {"djvu", "image/vnd.djvu"}, {"djv", "image/vnd.djvu"},
+            {"pages", "application/vnd.apple.pages"},
+            {"xlsb", "application/vnd.ms-excel.sheet.binary.macroEnabled.12"},
         };
         for (String[] p : isi) MIME.put(p[0], p[1]);
     }
@@ -264,8 +272,13 @@ public final class MesinFormat {
         if (teks(k, 0, "RIFF") && teks(k, 8, "AVI ")) return "avi";
         if (teks(k, 0, "RIFF") && teks(k, 8, "WAVE")) return "wav";
         if (k[0] == 'B' && k[1] == 'M') return "bmp";
-        if (cocok(k, 0, 'I', 'I', 42, 0) || cocok(k, 0, 'M', 'M', 0, 42))
-            return "tiff";
+        if (cocok(k, 0, 'I', 'I', 42, 0) || cocok(k, 0, 'M', 'M', 0, 42)
+                || cocok(k, 0, 'I', 'I', 43, 0)
+                || cocok(k, 0, 'M', 'M', 0, 43))
+            return "tiff"; // termasuk BigTIFF
+        if (new String(k, 0, Math.min(k.length, 512),
+                java.nio.charset.StandardCharsets.UTF_8).contains("<svg"))
+            return "svg";
         if (k.length >= 12 && teks(k, 4, "ftyp")) {
             String merek = new String(k, 8, 4, java.nio.charset.StandardCharsets.US_ASCII);
             if (merek.startsWith("heic") || merek.startsWith("heix")
@@ -290,6 +303,8 @@ public final class MesinFormat {
         if (k.length >= 384 && (k[4] & 0xFF) == 0x47
                 && (k[196] & 0xFF) == 0x47) return "m2ts";
         if (teks(k, 0, "%PDF")) return "pdf";
+        if (teks(k, 0, "ITSF")) return "chm";
+        if (teks(k, 0, "AT&T") && teks(k, 4, "FORM")) return "djvu";
         if (cocok(k, 0, 'P', 'K', 3, 4)) return "zip";
         if (cocok(k, 0, 0xD0, 0xCF, 0x11, 0xE0)) return "ole"; // doc/xls/ppt
         if (teks(k, 0, "{\\rtf")) return "rtf";
@@ -304,6 +319,7 @@ public final class MesinFormat {
             return "pcx";
         if (cocok(k, 0, 0, 0, 1, 0xBA)) return "mpg"; // MPEG-PS pack
         if (cocok(k, 0, 0x30, 0x26, 0xB2, 0x75)) return "asf"; // ASF/WMV
+        if (teks(k, 0, ".RMF")) return "rm"; // RealMedia
         return "";
     }
 

@@ -15,7 +15,7 @@ import java.util.zip.*;
 
 /** Bagian mesin transfer salin/pindah layar Berkas: kemajuan, konflik nama,
  * dialog proses, notifikasi operasi. Ubah transfer hanya di berkas ini. */
-abstract class BerkasTransfer extends BerkasZipVolume {
+abstract class BerkasTransfer extends BerkasZipKamus {
     // ===== Mesin transfer (FileTransferManager lama) =====
 
     static volatile boolean transferBerjalan = false;

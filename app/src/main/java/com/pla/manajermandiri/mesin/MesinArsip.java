@@ -14,7 +14,13 @@ import java.util.zip.ZipEntry;
 
 /**
  * Ekstrak arsip buatan sendiri (nol pustaka orang): ZIP, TAR,
- * TAR.GZ/TGZ, dan GZ tunggal — menu "Ekstrak Arsip" pla-Manager
+ * TAR.GZ/TGZ, GZ tunggal, dan berkas frame mandiri
+ * .zst/.zstd/.lz4/.lz5/.liz di luar arsip (hasilnya berkas
+ * tanpa ekstensi frame itu; kamus eksternal pilihan per
+ * format diteruskan ke dekoder frame-nya, dan frame yang
+ * merujuk kamus tanpa kamus pilihan melempar
+ * MesinArsipRar7z.PerluKamusException) — menu "Ekstrak
+ * Arsip" pla-Manager
  * lama untuk berkas .rar/.7z/.tar/.gz. TAR dibaca sendiri blok
  * 512 byte (ustar + awalan + nama panjang GNU 'L' + pax path).
  * Ekstrak menggabung ke folder tujuan dan menimpa berkas yang sudah
@@ -52,6 +58,17 @@ public final class MesinArsip {
      */
     public static int ekstrak(File arsip, File tujuan, char[] sandi,
             Map<String, File> volumePilihan) throws IOException {
+        return ekstrak(arsip, tujuan, sandi, volumePilihan, null);
+    }
+
+    /**
+     * Ekstrak dengan sandi, volume pilihan, dan kamus eksternal
+     * pilihan pengguna per format (lihat
+     * MesinArsipRar7z.PerluKamusException).
+     */
+    public static int ekstrak(File arsip, File tujuan, char[] sandi,
+            Map<String, File> volumePilihan,
+            Map<String, byte[]> kamusPilihan) throws IOException {
         String nama = arsip.getName().toLowerCase(java.util.Locale.US);
         tujuan.mkdirs();
         if (nama.endsWith(".tar.gz") || nama.endsWith(".tgz")) {
@@ -80,11 +97,15 @@ public final class MesinArsip {
             }
             return 1;
         }
+        String formatFrame = formatFrame(nama);
+        if (formatFrame != null)
+            return ekstrakFrame(arsip, tujuan, formatFrame,
+                    kamusPilihan);
         // RAR/7z asli: mesin RAR/7z mandiri (terkompresi + AES sandi).
         String jenisAsli = jenisRar7z(arsip);
         if (jenisAsli != null)
             return MesinArsipRar7z.ekstrak(arsip, tujuan, sandi,
-                    volumePilihan);
+                    volumePilihan, kamusPilihan);
         // ZIP, dan percobaan terakhir untuk .rar/.7z salah nama.
         int n = 0;
         try (ZipInputStream z = new ZipInputStream(new FileInputStream(arsip))) {
@@ -106,9 +127,66 @@ public final class MesinArsip {
             }
         }
         if (n == 0)
-            throw new IOException("Arsip ini bukan ZIP/TAR/GZ/RAR/7z yang "
-                    + "bisa diekstrak mesin mandiri.");
+            throw new IOException("Arsip ini bukan ZIP/TAR/GZ/RAR/7z/"
+                    + "Zstandard/LZ4/LZ5/Lizard yang bisa "
+                    + "diekstrak mesin mandiri.");
         return n;
+    }
+
+    /** Format frame mandiri dari ekstensi berkas, atau null. */
+    static String formatFrame(String namaKecil) {
+        if (namaKecil.endsWith(".zst")
+                || namaKecil.endsWith(".zstd")) return "Zstandard";
+        if (namaKecil.endsWith(".lz4")) return "LZ4";
+        if (namaKecil.endsWith(".lz5")) return "LZ5";
+        if (namaKecil.endsWith(".liz")) return "Lizard";
+        return null;
+    }
+
+    /**
+     * Ekstrak berkas frame mandiri menjadi satu berkas hasil
+     * bernama sama tanpa ekstensi frame (mis. data.txt.zst
+     * menjadi data.txt; nama yang hanya ekstensi menjadi
+     * "hasil-ekstrak"). Kamus eksternal pilihan format itu
+     * diteruskan; tanpa kamus, frame yang merujuk kamus
+     * melempar PerluKamusException dari dekodernya.
+     */
+    private static int ekstrakFrame(File arsip, File tujuan,
+            String format, Map<String, byte[]> kamusPilihan)
+            throws IOException {
+        String nama = arsip.getName();
+        int titik = nama.lastIndexOf('.');
+        String dasar = titik > 0 ? nama.substring(0, titik) : "";
+        if (dasar.isEmpty()) dasar = "hasil-ekstrak";
+        File keluar = berkasAman(tujuan, dasar);
+        byte[] kamus = kamusPilihan == null ? null
+                : kamusPilihan.get(format);
+        long ukuran = arsip.length();
+        try (InputStream in = new java.io.BufferedInputStream(
+                new FileInputStream(arsip), 65536);
+             OutputStream out = new java.io.BufferedOutputStream(
+                     new FileOutputStream(keluar), 65536)) {
+            switch (format) {
+                case "Zstandard":
+                    MesinZstd.dekode(in, ukuran, -1, out, kamus);
+                    break;
+                case "LZ4":
+                    MesinLz4.dekode(in, ukuran, -1, out, kamus);
+                    break;
+                case "LZ5":
+                    MesinLz5.dekode(in, ukuran, -1, out, kamus);
+                    break;
+                default:
+                    MesinLizard.dekode(in, ukuran, -1, out, kamus);
+                    break;
+            }
+        } catch (IOException e) {
+            // Hasil separuh jalan tidak ditinggalkan, supaya
+            // ekstrak ulangan sesudah memilih kamus bersih.
+            keluar.delete();
+            throw e;
+        }
+        return 1;
     }
 
     /** "RAR"/"7z" bila tanda tangan berkas memang format itu, else null. */

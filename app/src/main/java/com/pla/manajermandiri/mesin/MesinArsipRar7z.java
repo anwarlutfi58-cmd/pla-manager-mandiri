@@ -39,13 +39,21 @@ import java.util.zip.CRC32;
  * LZMA2 (termasuk Fast LZMA2), Deflate, Deflate64, BZip2,
  * Zstandard, Brotli, LZ4, LZ5, Lizard, PPMd, Delta, Swap2,
  * Swap4, BCJ x86/BCJ2/PowerPC/IA64/ARM/ARM Thumb/SPARC/ARM64,
- * dan AES-256 berkunci sandi.
+ * LZHAM, dan AES-256/XChaCha20/XChaCha20-Poly1305/cascade
+ * AES+XChaCha20-Poly1305/AES+XChaCha20+Ascon/
+ * XChaCha20+AES+AEGIS berkunci sandi. Frame
+ * Zstandard/LZ4/LZ5/Lizard dan aliran LZHAM delta yang
+ * benar-benar
+ * merujuk kamus eksternal melempar {@link PerluKamusException}
+ * bila kamus format itu belum disediakan, supaya antarmuka
+ * meminta pengguna memilih berkas kamusnya lalu mengulang
+ * ekstrak dengan kamus pilihan (pola yang sama dengan sandi
+ * dan volume berikutnya).
  * Varian yang sungguh masih ditolak dengan IOException
  * berbahasa Indonesia yang menyebut variannya persis: tanda
  * tangan RAR selain RAR4/RAR5, RAR4 terkompresi versi algoritma
  * selain 29 atau metode di luar 0x30-0x35, RAR5 versi enkripsi
- * selain 0, dan penyandi 7z di luar yang disebut di atas
- * (mis. LZHAM).
+ * selain 0, dan penyandi 7z di luar yang disebut di atas.
  * Jalur keluar folder tujuan (../, zip-slip) ditolak dan tautan
  * RAR5 tidak dibuat. CRC32 berkas diperiksa bila arsip
  * menyediakannya. Ekstrak menggabung ke folder tujuan dan
@@ -98,16 +106,51 @@ public final class MesinArsipRar7z {
         }
     }
 
+    /**
+     * Frame/arsip merujuk kamus eksternal yang belum disediakan
+     * (atau kamus pilihan tidak cocok/kurang panjang).
+     * {@link #format} adalah
+     * "Zstandard"/"LZ4"/"LZ5"/"Lizard"/"LZHAM" (seed delta),
+     * {@link #idKamus} ID kamus yang dinyatakan frame (0 bila
+     * frame tidak menyatakan ID); antarmuka meminta pengguna
+     * memilih berkas kamus format itu lalu mengulang ekstrak
+     * dengan kamus pilihan.
+     */
+    public static final class PerluKamusException
+            extends IOException {
+        public final String format;
+        public final long idKamus;
+
+        public PerluKamusException(String format, long idKamus,
+                String pesan) {
+            super(pesan);
+            this.format = format;
+            this.idKamus = idKamus;
+        }
+    }
+
     /** Keadaan bersama satu ekstrak: sandi, tanda enkripsi
-     *  ditemui, dan berkas volume pilihan pengguna (kunci nama
-     *  dicari). */
+     *  ditemui, berkas volume pilihan pengguna (kunci nama
+     *  dicari), dan kamus eksternal pilihan pengguna per format
+     *  ("Zstandard"/"LZ4"/"LZ5"/"Lizard" -> byte kamus). */
     static final class Konteks {
         final char[] sandi;
         final Map<String, File> volumePilihan;
+        final Map<String, byte[]> kamusPilihan;
         boolean adaTerenkripsi;
         Konteks(char[] sandi, Map<String, File> volumePilihan) {
+            this(sandi, volumePilihan, null);
+        }
+        Konteks(char[] sandi, Map<String, File> volumePilihan,
+                Map<String, byte[]> kamusPilihan) {
             this.sandi = sandi;
             this.volumePilihan = volumePilihan;
+            this.kamusPilihan = kamusPilihan;
+        }
+        /** Kamus pilihan untuk format itu, atau null. */
+        byte[] kamus(String format) {
+            return kamusPilihan == null ? null
+                    : kamusPilihan.get(format);
         }
     }
 
@@ -136,11 +179,25 @@ public final class MesinArsipRar7z {
      */
     public static int ekstrak(File arsip, File tujuan, char[] sandi,
             Map<String, File> volumePilihan) throws IOException {
-        Konteks konteks = new Konteks(sandi, volumePilihan);
+        return ekstrak(arsip, tujuan, sandi, volumePilihan, null);
+    }
+
+    /**
+     * Ekstrak dengan sandi, volume pilihan, dan kamus eksternal
+     * pilihan pengguna per format untuk frame Zstandard/LZ4/
+     * LZ5/Lizard di dalam folder 7z (null = belum ada pilihan;
+     * frame yang merujuk kamus lalu melempar
+     * {@link PerluKamusException}).
+     */
+    public static int ekstrak(File arsip, File tujuan, char[] sandi,
+            Map<String, File> volumePilihan,
+            Map<String, byte[]> kamusPilihan) throws IOException {
+        Konteks konteks = new Konteks(sandi, volumePilihan,
+                kamusPilihan);
         try {
             return ekstrakDalam(arsip, tujuan, konteks);
         } catch (PerluSandiException | SandiSalahException
-                | PerluVolumeBerikutnya e) {
+                | PerluVolumeBerikutnya | PerluKamusException e) {
             throw e;
         } catch (IOException e) {
             // Enkripsi dibuka dengan sandi tetapi isinya tidak

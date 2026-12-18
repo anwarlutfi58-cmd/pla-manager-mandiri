@@ -45,6 +45,19 @@ final class Arsip7zDekode {
         if (idSama(id, 0x04, 0x02, 0x02)) return "BZip2";
         if (idSama(id, 0x06, 0xF1, 0x07, 0x01))
             return "AES-256 terenkripsi sandi";
+        if (idSama(id, 0x06, 0xF1, 0x07, 0x02))
+            return "XChaCha20 terenkripsi sandi";
+        if (idSama(id, 0x06, 0xF1, 0x07, 0x03))
+            return "XChaCha20-Poly1305 terenkripsi sandi";
+        if (idSama(id, 0x06, 0xF1, 0x07, 0x04))
+            return "AES+XChaCha20-Poly1305 terenkripsi sandi";
+        if (idSama(id, 0x06, 0xF1, 0x07, 0x05))
+            return "AES+XChaCha20+Ascon terenkripsi sandi";
+        if (idSama(id, 0x06, 0xF1, 0x07, 0x06))
+            return "XChaCha20+AES+AEGIS terenkripsi sandi";
+        if (idSama(id, 0x06, 0xF0, 0x01, 0x81))
+            return "AES256CBC kunci mentah";
+        if (idSama(id, 0x04, 0xF7, 0x10, 0x01)) return "LZHAM";
         if (idSama(id, 0x04, 0xF7, 0x11, 0x01)) return "Zstandard";
         if (idSama(id, 0x04, 0xF7, 0x11, 0x02)) return "Brotli";
         if (idSama(id, 0x04, 0xF7, 0x11, 0x04)) return "LZ4";
@@ -60,10 +73,14 @@ final class Arsip7zDekode {
         return new IOException("7z dengan penyandi " + namaPenyandi7z(s.id)
                 + " belum bisa diekstrak mesin mandiri; yang didukung "
                 + "Copy, LZMA, LZMA2, Deflate, Deflate64, BZip2, "
-                + "Zstandard, Brotli, LZ4, LZ5, Lizard, BCJ2, Delta, "
-                + "Swap2, Swap4, BCJ x86, BCJ PowerPC, BCJ IA64, "
-                + "BCJ ARM, BCJ ARM Thumb, BCJ SPARC, BCJ ARM64, "
-                + "PPMd, dan AES-256 berkunci sandi.");
+                + "Zstandard, Brotli, LZ4, LZ5, Lizard, LZHAM, "
+                + "BCJ2, Delta, Swap2, Swap4, BCJ x86, "
+                + "BCJ PowerPC, BCJ IA64, BCJ ARM, BCJ ARM Thumb, "
+                + "BCJ SPARC, BCJ ARM64, PPMd, "
+                + "AES-256/XChaCha20/XChaCha20-Poly1305/cascade "
+                + "AES+XChaCha20-Poly1305/AES+XChaCha20+Ascon/"
+                + "XChaCha20+AES+AEGIS berkunci "
+                + "sandi, dan AES256CBC kunci mentah.");
     }
 
     /**
@@ -234,6 +251,44 @@ final class Arsip7zDekode {
                     MesinAes7z.dekripsi(masuk, s.sifat, konteks.sandi),
                     ukuranKeluar);
             MesinArsipRar7z.salinTepat(terbuka, keluar, ukuranKeluar);
+        } else if (idSama(s.id, 0x06, 0xF1, 0x07, 0x02)) { // XChaCha20 ZS
+            konteks.adaTerenkripsi = true;
+            if (konteks.sandi == null)
+                throw new MesinArsipRar7z.PerluSandiException("Arsip 7z terenkripsi "
+                        + "kata sandi (XChaCha20); kata sandi diperlukan "
+                        + "untuk membuka.");
+            InputStream terbuka = new AliranTerbatas(
+                    MesinChaCha.dekripsiXChaCha20(masuk, s.sifat,
+                            konteks.sandi),
+                    ukuranKeluar);
+            MesinArsipRar7z.salinTepat(terbuka, keluar, ukuranKeluar);
+        } else if (idSama(s.id, 0x06, 0xF1, 0x07, 0x03)
+                || idSama(s.id, 0x06, 0xF1, 0x07, 0x04)
+                || idSama(s.id, 0x06, 0xF1, 0x07, 0x05)
+                || idSama(s.id, 0x06, 0xF1, 0x07, 0x06)) {
+            // Terautentikasi: plaintext ditampung dulu dan
+            // hanya diteruskan sesudah tag terbukti cocok.
+            int jenis = s.id[3] & 0xFF;
+            String nama = jenis == 3 ? "XChaCha20-Poly1305"
+                    : MesinCascadeZs.nama(jenis);
+            konteks.adaTerenkripsi = true;
+            if (konteks.sandi == null)
+                throw new MesinArsipRar7z.PerluSandiException(
+                        "Arsip 7z terenkripsi kata sandi (" + nama
+                        + "); kata sandi diperlukan untuk "
+                        + "membuka.");
+            InputStream terbuka = jenis == 3
+                    ? MesinChaCha.dekripsiXChaCha20Poly1305(
+                            masuk, s.sifat, konteks.sandi)
+                    : MesinCascadeZs.dekripsi(masuk, s.sifat,
+                            konteks.sandi, jenis);
+            MesinCascadeZs.salinTerautentikasi(terbuka,
+                    ukuranKeluar, keluar, nama);
+        } else if (idSama(s.id, 0x06, 0xF0, 0x01, 0x81)) { // AES256CBC
+            InputStream terbuka = new AliranTerbatas(
+                    MesinAes7z.dekripsiAes256CbcMentah(masuk, s.sifat),
+                    ukuranKeluar);
+            MesinArsipRar7z.salinTepat(terbuka, keluar, ukuranKeluar);
         } else if (idSama(s.id, 0x00)) { // Copy
             if (ukuranMasuk != ukuranKeluar)
                 throw new IOException("Arsip 7z rusak (ukuran Copy).");
@@ -253,12 +308,14 @@ final class Arsip7zDekode {
             if (s.sifat == null
                     || (s.sifat.length != 3 && s.sifat.length != 5))
                 throw new IOException("Arsip 7z rusak (sifat LZ4).");
-            MesinLz4.dekode(masuk, ukuranMasuk, ukuranKeluar, keluar);
+            MesinLz4.dekode(masuk, ukuranMasuk, ukuranKeluar, keluar,
+                    konteks.kamus("LZ4"));
         } else if (idSama(s.id, 0x04, 0xF7, 0x11, 0x01)) { // Zstandard
             if (s.sifat == null
                     || (s.sifat.length != 3 && s.sifat.length != 5))
                 throw new IOException("Arsip 7z rusak (sifat Zstandard).");
-            MesinZstd.dekode(masuk, ukuranMasuk, ukuranKeluar, keluar);
+            MesinZstd.dekode(masuk, ukuranMasuk, ukuranKeluar,
+                    keluar, konteks.kamus("Zstandard"));
         } else if (idSama(s.id, 0x04, 0xF7, 0x11, 0x02)) { // Brotli
             if (s.sifat == null || s.sifat.length != 3)
                 throw new IOException("Arsip 7z rusak (sifat Brotli).");
@@ -267,11 +324,16 @@ final class Arsip7zDekode {
             if (s.sifat == null
                     || (s.sifat.length != 3 && s.sifat.length != 5))
                 throw new IOException("Arsip 7z rusak (sifat LZ5).");
-            MesinLz5.dekode(masuk, ukuranMasuk, ukuranKeluar, keluar);
+            MesinLz5.dekode(masuk, ukuranMasuk, ukuranKeluar, keluar,
+                    konteks.kamus("LZ5"));
         } else if (idSama(s.id, 0x04, 0xF7, 0x11, 0x06)) { // Lizard
             if (s.sifat == null || s.sifat.length != 3)
                 throw new IOException("Arsip 7z rusak (sifat Lizard).");
-            MesinLizard.dekode(masuk, ukuranMasuk, ukuranKeluar, keluar);
+            MesinLizard.dekode(masuk, ukuranMasuk, ukuranKeluar,
+                    keluar, konteks.kamus("Lizard"));
+        } else if (idSama(s.id, 0x04, 0xF7, 0x10, 0x01)) { // LZHAM
+            MesinLzham.dekode(masuk, ukuranMasuk, ukuranKeluar,
+                    keluar, s.sifat, konteks.kamus("LZHAM"));
         } else if (idSama(s.id, 0x04, 0x02, 0x02)) { // BZip2
             MesinBzip2.dekode(masuk, ukuranMasuk, ukuranKeluar, keluar);
         } else if (idSama(s.id, 0x03)) { // Delta

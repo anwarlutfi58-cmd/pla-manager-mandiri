@@ -127,8 +127,7 @@ abstract class BerkasDasar extends Activity {
 
     static final Map<String, List<File>> cacheMedia = new HashMap<>();
 
-    // Menu Putar/Edit audio: daftar lama 7 ekstensi dilengkapi
-    // format umum yang sungguh bisa diputar/diedit (MesinFormatAudio).
+    // Antrean pemutar per ekstensi; menu Putar/Edit dari isi berkas.
     static final Set<String> EXT_AUDIO = MesinFormatAudio.BISA_PUTAR_EDIT;
 
     // Kemampuan buka/edit (MesinFormat lapis 2), melebihi daftar menu
@@ -148,13 +147,24 @@ abstract class BerkasDasar extends Activity {
     boolean sembunyiTitik() { return Ui.prefs(this).getBoolean("sembunyi_titik", true); }
 
     Set<String> tersembunyi() {
-        return Ui.prefs(this).getStringSet("tersembunyi", new HashSet<>());
-    }
+        return Ui.prefs(this).getStringSet("tersembunyi", new HashSet<>()); }
 
     static String ekstensi(File f) { return MesinDaftar.ekstensiNama(f.getName()); }
 
-    // ===== Kerangka layar =====
+    // Gerbang Putar/Edit dari isi berkas, bukan ekstensi saja.
+    boolean audioBisaPutar(File f) {
+        return MesinFormatAudio.bisaPutarIsi(f.getName(), kepalaBerkas(f)); }
+    boolean audioBisaEdit(File f) {
+        return MesinFormatAudio.bisaEditIsi(f.getName(), kepalaBerkas(f)); }
+    private byte[] kepalaBerkas(File f) {
+        try (FileInputStream in = new FileInputStream(f)) {
+            byte[] k = new byte[262144]; int n = 0, r;
+            while (n < k.length && (r = in.read(k, n, k.length - n)) > 0) n += r;
+            return n == k.length ? k : Arrays.copyOf(k, n);
+        } catch (Exception e) { return null; }
+    }
 
+    // ===== Kerangka layar =====
     void bangunLayar() {
         LinearLayout kolom = new LinearLayout(this);
         kolom.setOrientation(LinearLayout.VERTICAL);

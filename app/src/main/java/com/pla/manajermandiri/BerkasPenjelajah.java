@@ -235,7 +235,7 @@ abstract class BerkasPenjelajah extends BerkasKepalaDaftar {
         } else if (MesinFormat.teksBisaEdit(f.getName())) {
             startActivity(new Intent(this, TeksActivity.class)
                     .putExtra("path", f.getAbsolutePath()));
-        } else if (EXT_AUDIO.contains(ext)) {
+        } else if (audioBisaPutar(f)) {
             putarLewatMini(f);
         } else if (EXT_GAMBAR.contains(ext)) {
             bukaEditor(EditorFotoActivity.class, f);

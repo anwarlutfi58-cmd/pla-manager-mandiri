@@ -16,7 +16,9 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
+import android.text.InputType;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
@@ -40,7 +42,50 @@ abstract class PemutarAntrean extends PemutarLayar {
      * pilihan nomor 1. Musik yang sudah terpasang tidak dimulai
      * ulang; belum ada musik = mulai layanan.
      */
+    /** Dialog kata sandi TTA terenkripsi dari layanan pemutar. */
+    void dialogSandiTta(Intent intent) {
+        String jalur = intent.getStringExtra("minta_sandi_tta");
+        if (jalur == null) return;
+        EditText kolom = new EditText(this);
+        kolom.setHint("Kata sandi TTA");
+        kolom.setContentDescription("Kata sandi untuk memutar "
+                + "berkas TTA ini");
+        kolom.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        kolom.setSingleLine(true);
+        String pesan = intent.getStringExtra("pesan_sandi_tta");
+        new AlertDialog.Builder(this)
+                .setTitle("TTA Terkunci Kata Sandi")
+                .setMessage(pesan != null ? pesan
+                        : "Masukkan kata sandi berkas TTA ini.")
+                .setView(kolom)
+                .setPositiveButton("Putar", (d, w) -> {
+                    java.util.List<String> daftar = daftarJalur;
+                    int indeks = indeksKini;
+                    if (daftar == null || daftar.isEmpty()
+                            || !daftar.contains(jalur)) {
+                        daftar = new ArrayList<>();
+                        daftar.add(jalur);
+                        indeks = 0;
+                    } else {
+                        indeks = daftar.indexOf(jalur);
+                    }
+                    PemutarService.putarDenganKataSandi(this,
+                            kolom.getText().toString().toCharArray(),
+                            daftar, indeks);
+                })
+                .setNegativeButton("Batal", (d, w) -> Ui.toast(this,
+                        "Dibatalkan: TTA terkunci kata sandi, "
+                                + "belum diputar."))
+                .show();
+    }
+
     void siapkanAntreanDariIntent(Intent intent, boolean awal) {
+        if (intent != null
+                && intent.hasExtra("minta_sandi_tta")) {
+            dialogSandiTta(intent);
+            return;
+        }
         String jalurMulai = intent != null ? intent.getStringExtra("start_path") : null;
         ArrayList<String> daftar = intent != null
                 ? intent.getStringArrayListExtra("file_paths") : null;
@@ -147,6 +192,11 @@ abstract class PemutarAntrean extends PemutarLayar {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        if (intent != null
+                && intent.hasExtra("minta_sandi_tta")) {
+            dialogSandiTta(intent);
+            return;
+        }
         ArrayList<String> luar = jalurDariAplikasiLain(intent);
         if (luar != null && !luar.isEmpty()) {
             daftarJalur = new ArrayList<>(luar);

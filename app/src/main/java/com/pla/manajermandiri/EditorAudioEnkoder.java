@@ -7,7 +7,7 @@ import java.io.FileOutputStream;
 import java.io.OutputStream;
 
 /** Enkoder ekspor editor audio: MP3 VBR dan AAC ADTS. */
-abstract class EditorAudioEnkoder extends EditorAudioEkspor {
+abstract class EditorAudioEnkoder extends EditorAudioEksporTulis {
     /** Laju yang sanggup ditulis enkoder MP3 sendiri. */
     int fsMp3(int laju) {
         if (laju == 32000 || laju == 44100 || laju == 48000) return laju;

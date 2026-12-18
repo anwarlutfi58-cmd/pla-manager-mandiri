@@ -111,6 +111,9 @@ abstract class PemutarLayananDasar extends Service {
     /** Generasi putar: membatalkan dekode cadangan yang basi. */
     int generasiPutar = 0;
 
+    /** Kata sandi TTA dari dialog pemutar; dipakai sekali. */
+    static volatile char[] kataSandiTta;
+
     /** Sudah ditutup lewat Stop/Tutup: pembaru tidak boleh memposting ulang. */
     volatile boolean ditutupPengguna = false;
 

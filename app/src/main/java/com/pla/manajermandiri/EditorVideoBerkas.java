@@ -163,6 +163,23 @@ abstract class EditorVideoBerkas extends EditorVideoPanel {
                 infoVideo.setText("Video " + sumber.getName());
             }
             pratinjau.setVideoPath(sumber.getAbsolutePath());
+            // Pratinjau gambar bingkai pertama untuk wadah yang
+            // tidak bisa VideoView (avi/flv/ts/mpg/wmv/rm/mov):
+            // dekoder sendiri atau MediaCodec lewat VideoCadangan.
+            final File berkasPratinjau = sumber;
+            new Thread(() -> {
+                try {
+                    Bitmap bmp = VideoCadangan
+                            .bingkaiPratinjau(berkasPratinjau);
+                    if (bmp != null) runOnUiThread(() -> {
+                        if (berkasPratinjau.equals(sumber))
+                            pratinjau.setBackground(
+                                    new android.graphics.drawable
+                                            .BitmapDrawable(
+                                            getResources(), bmp));
+                    });
+                } catch (Exception ignored) {}
+            }).start();
         }
     }
 

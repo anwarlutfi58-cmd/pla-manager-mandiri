@@ -69,6 +69,9 @@ public class UjiMesin {
         UjiMesinAudio.jalankan();
         UjiMesinBerkas.jalankan();
         UjiMesinFormatAudio.jalankan();
+        UjiMesinDekodeLanjut.jalankan();
+        UjiMesinDekodeVarian.jalankan();
+        UjiDekodeAudio2.jalankan();
         UjiMesinPdf.jalankan();
         UjiMesinRuteProyek.jalankan();
         UjiMesinKripto.jalankan();
@@ -80,10 +83,13 @@ public class UjiMesin {
         UjiMesinKolomSaklar.jalankan();
         UjiMesinTransfer.jalankan();
         UjiMesinFormat.jalankan();
+        UjiEksporAudio.jalankan();
+        UjiDokumenBaru.jalankan();
         UjiSisaAudio.main(args); lulus++;
         UjiSisaArsip.main(args); lulus++;
         UjiSisaPdfR6.main(args); lulus++;
         UjiSisaNotif.main(args); lulus++;
+        UjiSisaVideoGambar.jalankan();
         System.out.println("SEMUA UJI MESIN LULUS: " + lulus);
     }
 }

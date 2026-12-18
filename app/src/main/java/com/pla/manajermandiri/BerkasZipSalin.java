@@ -110,10 +110,23 @@ abstract class BerkasZipSalin extends BerkasMenu {
     /** Dialog minta berkas volume berikutnya; di BerkasZipVolume. */
     abstract void dialogVolumeBerikutnya(File f, boolean arsip,
             char[] sandi, Map<String, File> volumePilihan,
+            Map<String, byte[]> kamusPilihan,
             MesinArsipRar7z.PerluVolumeBerikutnya perlu);
+
+    /** Dialog minta berkas kamus eksternal; di BerkasZipKamus. */
+    abstract void dialogKamusEksternal(File f, boolean arsip,
+            char[] sandi, Map<String, File> volumePilihan,
+            Map<String, byte[]> kamusPilihan,
+            MesinArsipRar7z.PerluKamusException perlu);
 
     void ekstrakDenganSandi(File f, boolean arsip, char[] sandi,
             Map<String, File> volumePilihan) {
+        ekstrakDenganSandi(f, arsip, sandi, volumePilihan, null);
+    }
+
+    void ekstrakDenganSandi(File f, boolean arsip, char[] sandi,
+            Map<String, File> volumePilihan,
+            Map<String, byte[]> kamusPilihan) {
         notifBerkas("Ekstrak", f.getName(), 3000);
         latar.execute(() -> {
             File tujuan = new File(f.getParentFile(), namaTanpaEkstensi(f.getName()));
@@ -122,14 +135,17 @@ abstract class BerkasZipSalin extends BerkasMenu {
             boolean perluSandi = false;
             boolean sandiSalah = false;
             MesinArsipRar7z.PerluVolumeBerikutnya perluVolume = null;
+            MesinArsipRar7z.PerluKamusException perluKamus = null;
             try {
                 jumlah = arsip ? MesinArsip.ekstrak(f, tujuan, sandi,
-                                volumePilihan)
+                                volumePilihan, kamusPilihan)
                         : MesinBerkas.ekstrakZip(f, tujuan);
                 if (jumlah <= 0)
                     galat = "Arsip tidak berisi berkas yang bisa diekstrak.";
             } catch (MesinArsipRar7z.PerluVolumeBerikutnya e) {
                 perluVolume = e;
+            } catch (MesinArsipRar7z.PerluKamusException e) {
+                perluKamus = e;
             } catch (MesinArsipRar7z.PerluSandiException e) {
                 perluSandi = true;
             } catch (MesinArsipRar7z.SandiSalahException e) {
@@ -146,19 +162,32 @@ abstract class BerkasZipSalin extends BerkasMenu {
             final boolean sandiSalahAkhir = sandiSalah;
             final MesinArsipRar7z.PerluVolumeBerikutnya perluVolumeAkhir =
                     perluVolume;
+            final MesinArsipRar7z.PerluKamusException perluKamusAkhir =
+                    perluKamus;
             runOnUiThread(() -> {
                 if (perluVolumeAkhir != null) {
                     // Volume berikutnya tidak ada di folder yang
                     // sama: minta Bos memilih berkas bagian itu,
                     // lalu ekstrak dilanjutkan dengan pilihan itu.
                     dialogVolumeBerikutnya(f, arsip, sandi,
-                            volumePilihan, perluVolumeAkhir);
+                            volumePilihan, kamusPilihan,
+                            perluVolumeAkhir);
+                    return;
+                }
+                if (perluKamusAkhir != null) {
+                    // Frame di dalam arsip merujuk kamus
+                    // eksternal: minta Bos memilih berkas
+                    // kamusnya, lalu ekstrak dilanjutkan.
+                    dialogKamusEksternal(f, arsip, sandi,
+                            volumePilihan, kamusPilihan,
+                            perluKamusAkhir);
                     return;
                 }
                 if (perluSandiAkhir || sandiSalahAkhir) {
                     // Arsip 7z AES terkunci: tanya kata sandi, nada
                     // ekstrak hanya sesudah benar-benar berhasil.
                     dialogSandiArsip(f, arsip, volumePilihan,
+                            kamusPilihan,
                             sandiSalahAkhir
                             ? "Kata sandi salah \u2014 arsip ini belum bisa "
                                     + "dibuka. Coba lagi, atau batalkan."
@@ -187,7 +216,8 @@ abstract class BerkasZipSalin extends BerkasMenu {
     }
 
     void dialogSandiArsip(File f, boolean arsip,
-            Map<String, File> volumePilihan, String pesanGalat) {
+            Map<String, File> volumePilihan,
+            Map<String, byte[]> kamusPilihan, String pesanGalat) {
         EditText kolom = new EditText(this);
         kolom.setHint("Kata sandi arsip");
         kolom.setContentDescription("Kata sandi untuk membuka arsip ini");
@@ -200,7 +230,7 @@ abstract class BerkasZipSalin extends BerkasMenu {
                 .setPositiveButton("Ekstrak", (d, w) ->
                         ekstrakDenganSandi(f, arsip,
                                 kolom.getText().toString().toCharArray(),
-                                volumePilihan))
+                                volumePilihan, kamusPilihan))
                 .setNegativeButton("Batal", (d, w) -> {
                     notifBerkas("Ekstrak dibatalkan",
                             "Arsip terkunci kata sandi, belum diekstrak.",

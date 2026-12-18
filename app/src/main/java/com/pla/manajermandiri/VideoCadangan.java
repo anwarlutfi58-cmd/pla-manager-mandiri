@@ -37,8 +37,29 @@ final class VideoCadangan {
     }
 
     static boolean bisaVideo(MesinVideoWadah.Info info) {
-        return info != null && !info.video.isEmpty()
-                && info.mimeVideo != null && !info.mimeVideo.isEmpty();
+        return info != null && !info.video.isEmpty() && !info.berDrm
+                && ((info.mimeVideo != null && !info.mimeVideo.isEmpty())
+                || com.pla.manajermandiri.mesin.MesinVideoPratinjau
+                        .bisaSendiri(info));
+    }
+
+    /** Bingkai pratinjau pertama: dekoder sendiri atau MediaCodec. */
+    static Bitmap bingkaiPratinjau(File berkas) throws Exception {
+        MesinVideoWadah.Info info = info(berkas);
+        if (info == null) throw new Exception("wadah video tidak dikenal");
+        if (info.berDrm) throw new Exception(
+                "video ber-DRM/terenkripsi, tidak bisa didekode");
+        if (com.pla.manajermandiri.mesin.MesinVideoPratinjau
+                .bisaSendiri(info)) {
+            com.pla.manajermandiri.mesin.MesinGambarFormat.Gambar g =
+                    com.pla.manajermandiri.mesin.MesinVideoPratinjau
+                            .bingkaiPada(berkas, info, 0);
+            return Bitmap.createBitmap(g.argb, g.lebar, g.tinggi,
+                    Bitmap.Config.ARGB_8888);
+        }
+        DekoderBingkai dekoder = new DekoderBingkai(berkas, info);
+        try { return dekoder.bingkaiPada(0); }
+        finally { dekoder.tutup(); }
     }
 
     /** Dekoder bingkai berurutan dari sampel demuxer sendiri. */
@@ -54,8 +75,19 @@ final class VideoCadangan {
         DekoderBingkai(File berkas, MesinVideoWadah.Info info) throws Exception {
             this.berkas = berkas;
             this.info = info;
-            buatCodec();
+            // Dekoder sendiri didahulukan bila codec-nya sudah
+            // terbukti, walau MediaCodec juga punya mime-nya.
+            if (com.pla.manajermandiri.mesin.MesinVideoPratinjau
+                    .bisaSendiri(info)
+                    || info.mimeVideo == null
+                    || info.mimeVideo.isEmpty()) {
+                sendiri = true;
+            } else {
+                buatCodec();
+            }
         }
+
+        private boolean sendiri;
 
         private void buatCodec() throws Exception {
             int w = Math.max(2, info.lebar);
@@ -93,6 +125,13 @@ final class VideoCadangan {
 
         /** Bingkai terdekat pada waktuUs (maju berurutan paling cepat). */
         synchronized Bitmap bingkaiPada(long waktuUs) throws Exception {
+            if (sendiri) {
+                com.pla.manajermandiri.mesin.MesinGambarFormat.Gambar g =
+                        com.pla.manajermandiri.mesin.MesinVideoPratinjau
+                                .bingkaiPada(berkas, info, waktuUs);
+                return Bitmap.createBitmap(g.argb, g.lebar, g.tinggi,
+                        Bitmap.Config.ARGB_8888);
+            }
             if (terakhir != null && waktuUs == waktuTerakhirUs)
                 return terakhir;
             if (waktuTerakhirUs >= 0
@@ -163,6 +202,11 @@ final class VideoCadangan {
         }
 
         void tutup() {
+            if (codec == null) {
+                if (terakhir != null) terakhir.recycle();
+                terakhir = null;
+                return;
+            }
             try { codec.stop(); } catch (Exception ignored) {}
             try { codec.release(); } catch (Exception ignored) {}
             if (terakhir != null) terakhir.recycle();

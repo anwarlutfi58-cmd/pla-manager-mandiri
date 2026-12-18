@@ -5,6 +5,8 @@ import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
 import android.provider.OpenableColumns;
+import android.text.InputType;
+import android.widget.EditText;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
@@ -65,11 +67,17 @@ abstract class EditorAudioBerkas extends EditorAudioEfekSendiri {
         Uri uri = data.getData();
         if (req == REQ_UTAMA) {
             new Thread(() -> {
+                String nama = namaDariUri(uri);
+                File salin = null;
                 try {
-                    String nama = namaDariUri(uri);
-                    File salin = salinUri(uri, nama);
+                    salin = salinUri(uri, nama);
                     DekoderAudio.Hasil h = DekoderAudio.dekode(salin);
                     runOnUiThread(() -> terimaBerkas(h, nama));
+                } catch (com.pla.manajermandiri.mesin.MesinDekodeOpsi
+                        .PerluKataSandiException e) {
+                    File berkasSandi = salin;
+                    runOnUiThread(() -> dialogSandiTta(berkasSandi,
+                            nama, e.getMessage()));
                 } catch (Exception e) {
                     runOnUiThread(() -> Ui.toast(this, "Gagal memuat: " + e.getMessage()));
                 }
@@ -115,6 +123,10 @@ abstract class EditorAudioBerkas extends EditorAudioEfekSendiri {
                     kunciBerkas = berkas.getAbsolutePath();
                     muatPenanda();
                 });
+            } catch (com.pla.manajermandiri.mesin.MesinDekodeOpsi
+                    .PerluKataSandiException e) {
+                runOnUiThread(() -> dialogSandiTta(berkas,
+                        berkas.getName(), e.getMessage()));
             } catch (Exception e) {
                 runOnUiThread(() -> {
                     memuat = false;
@@ -123,6 +135,55 @@ abstract class EditorAudioBerkas extends EditorAudioEfekSendiri {
                 });
             }
         }).start();
+    }
+
+    /** Minta kata sandi TTA terenkripsi, lalu muat ulang. */
+    void dialogSandiTta(File berkas, String nama, String pesan) {
+        EditText kolom = new EditText(this);
+        kolom.setHint("Kata sandi TTA");
+        kolom.setContentDescription("Kata sandi untuk membuka "
+                + "berkas TTA ini");
+        kolom.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        kolom.setSingleLine(true);
+        new AlertDialog.Builder(this)
+                .setTitle("TTA Terkunci Kata Sandi")
+                .setMessage(pesan)
+                .setView(kolom)
+                .setPositiveButton("Buka", (d, w) -> {
+                    char[] sandi = kolom.getText().toString()
+                            .toCharArray();
+                    memuat = true;
+                    gambar();
+                    new Thread(() -> {
+                        try {
+                            DekoderAudio.Hasil h = DekoderAudio
+                                    .dekode(berkas, sandi);
+                            runOnUiThread(() -> {
+                                terimaBerkas(h, nama);
+                                kunciBerkas = berkas
+                                        .getAbsolutePath();
+                                muatPenanda();
+                            });
+                        } catch (Exception e) {
+                            runOnUiThread(() -> {
+                                memuat = false;
+                                gambar();
+                                Ui.toast(this, "Gagal memuat: "
+                                        + e.getMessage());
+                            });
+                        } finally {
+                            java.util.Arrays.fill(sandi, '\0');
+                        }
+                    }).start();
+                })
+                .setNegativeButton("Batal", (d, w) -> {
+                    memuat = false;
+                    gambar();
+                    Ui.toast(this, "Dibatalkan: TTA terkunci kata "
+                            + "sandi, belum dimuat.");
+                })
+                .show();
     }
 
     void terimaBerkas(DekoderAudio.Hasil h, String nama) {

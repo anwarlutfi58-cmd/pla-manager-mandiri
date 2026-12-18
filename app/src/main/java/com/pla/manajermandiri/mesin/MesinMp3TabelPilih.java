@@ -30,6 +30,13 @@ abstract class MesinMp3TabelPilih extends MesinMp3Prototipe {
     static int[] tabelHuffman(int tabel) {
         switch (tabel) {
             case 1: return HUFF1;
+            case 2: return MesinMp3HuffmanTabelLain.HUFF2;
+            case 5: return MesinMp3HuffmanTabelLain.HUFF5;
+            case 7: return MesinMp3HuffmanTabelLain.HUFF7;
+            case 8: return MesinMp3HuffmanTabelLain.HUFF8;
+            case 10: return MesinMp3HuffmanTabelLain.HUFF10;
+            case 11: return MesinMp3HuffmanTabelLain.HUFF11;
+            case 13: return MesinMp3HuffmanTabelLain.HUFF13;
             case 3: return HUFF3;
             case 6: return HUFF6;
             case 9: return HUFF9;

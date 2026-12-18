@@ -128,8 +128,11 @@ abstract class PemutarLayananPutar extends PemutarLayananInti {
     void cobaCadanganDekode(File berkas, int generasi, Exception sebab) {
         final int posisiSaat = posisi;
         new Thread(() -> {
+            char[] sandi = kataSandiTta;
+            kataSandiTta = null;
             try {
-                DekoderAudio.Hasil h = DekoderAudio.dekode(berkas);
+                DekoderAudio.Hasil h = DekoderAudio.dekode(berkas,
+                        sandi);
                 File cache = new File(getCacheDir(),
                         "pemutar-cadangan.wav");
                 Files.write(cache.toPath(),
@@ -144,6 +147,21 @@ abstract class PemutarLayananPutar extends PemutarLayananInti {
                         return;
                     putarPosisiKini(cache, true);
                 });
+            } catch (com.pla.manajermandiri.mesin.MesinDekodeOpsi
+                    .PerluKataSandiException e) {
+                handler.post(() -> {
+                    if (generasi != generasiPutar) return;
+                    berbunyi = false;
+                    tampilkanNotifikasi(false);
+                    Intent i = new Intent(this,
+                            PemutarActivity.class);
+                    i.putExtra("minta_sandi_tta",
+                            berkas.getAbsolutePath());
+                    i.putExtra("pesan_sandi_tta", e.getMessage());
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                            | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                    startActivity(i);
+                });
             } catch (Exception e) {
                 handler.post(() -> {
                     if (generasi != generasiPutar) return;
@@ -151,6 +169,9 @@ abstract class PemutarLayananPutar extends PemutarLayananInti {
                     Ui.toast(this, "Gagal memutar: " + e.getMessage());
                     tampilkanNotifikasi(false);
                 });
+            } finally {
+                if (sandi != null)
+                    java.util.Arrays.fill(sandi, '\0');
             }
         }).start();
     }

@@ -42,12 +42,28 @@ public final class MesinZstd {
     public static void dekode(InputStream masuk, long ukuranMasuk,
                               long ukuranKeluar, OutputStream keluar)
             throws IOException {
+        dekode(masuk, ukuranMasuk, ukuranKeluar, keluar, null);
+    }
+
+    /**
+     * Sama seperti dekode di atas, dengan kamus eksternal yang
+     * disediakan pemanggil (byte kamus terformat zstd atau isi kamus
+     * mentah; null berarti tanpa kamus). Isi kamus menjadi riwayat
+     * awal tiap bingkai dan tabel entropinya menjadi tabel
+     * sebelumnya; ID kamus bingkai diperiksa cocok bila kamus
+     * terformat dan bingkai menyatakan ID bukan nol.
+     */
+    public static void dekode(InputStream masuk, long ukuranMasuk,
+                              long ukuranKeluar, OutputStream keluar,
+                              byte[] kamus) throws IOException {
         if (masuk == null || keluar == null) {
             throw new IOException("Aliran Zstandard tidak boleh kosong");
         }
         if (ukuranMasuk < -1 || ukuranKeluar < -1) {
             throw new IOException("Ukuran Zstandard tidak masuk akal");
         }
+        KamusZstd kamusUrai = kamus == null ? null
+                : KamusZstd.urai(kamus);
         Pembaca pembaca = new Pembaca(masuk, ukuranMasuk);
         long totalKeluar = 0;
         int jumlahBingkai = 0;
@@ -72,7 +88,8 @@ public final class MesinZstd {
             }
             long sisaKeluar = (ukuranKeluar >= 0)
                     ? ukuranKeluar - totalKeluar : -1;
-            totalKeluar += dekodeBingkai(pembaca, keluar, sisaKeluar);
+            totalKeluar += dekodeBingkai(pembaca, keluar, sisaKeluar,
+                    kamusUrai);
             jumlahBingkai++;
         }
         if (jumlahBingkai == 0 && ukuranKeluar != 0) {
@@ -87,7 +104,8 @@ public final class MesinZstd {
 
     /** Satu bingkai zstd sesudah magic; mengembalikan byte hasilnya. */
     private static long dekodeBingkai(Pembaca pembaca, OutputStream keluar,
-                                      long sisaKeluar) throws IOException {
+                                      long sisaKeluar, KamusZstd kamus)
+            throws IOException {
         int deskriptor = pembaca.bacaPasti();
         if ((deskriptor & 0x08) != 0) {
             throw new IOException("Bit cadangan bingkai Zstandard terisi");
@@ -106,10 +124,18 @@ public final class MesinZstd {
         }
         int byteIdKamus = new int[]{0, 1, 2, 4}[benderaIdKamus];
         long idKamus = pembaca.bacaKecil(byteIdKamus);
-        if (idKamus != 0) {
-            throw new IOException("Bingkai Zstandard membutuhkan kamus "
-                    + "eksternal (ID kamus " + idKamus + ") yang tidak "
-                    + "tersedia di aplikasi ini");
+        if (idKamus != 0 && kamus != null && kamus.idKamus != 0) {
+            long topeng = byteIdKamus >= 4 ? 0xFFFFFFFFL
+                    : (1L << (8 * byteIdKamus)) - 1;
+            if ((kamus.idKamus & topeng) != idKamus) {
+                throw new MesinArsipRar7z.PerluKamusException(
+                        "Zstandard", idKamus,
+                        "Kamus Zstandard tidak cocok: bingkai "
+                        + "meminta ID kamus " + idKamus
+                        + ", kamus yang disediakan ber-ID "
+                        + kamus.idKamus + "; pilih berkas kamus "
+                        + "Zstandard yang benar untuk mengekstrak.");
+            }
         }
         int byteUkuranKonten;
         if (benderaUkuranKonten == 0) {
@@ -142,9 +168,20 @@ public final class MesinZstd {
         long jendelaUntukRing = (ukuranJendela < 0)
                 ? Long.MAX_VALUE : ukuranJendela;
         JendelaZstd jendela = new JendelaZstd(jendelaUntukRing, keluar,
-                hash, batasKeluaran);
+                hash, batasKeluaran, kamus, idKamus);
         ZstdSekuens.Keadaan keadaan = new ZstdSekuens.Keadaan();
+        keadaan.idKamusBingkai = idKamus;
+        keadaan.kamusDisediakan = kamus != null;
         ZstdHuffman[] pohonSebelum = new ZstdHuffman[1];
+        if (kamus != null) {
+            keadaan.tabelLiteral = kamus.tabelLiteral;
+            keadaan.tabelOffset = kamus.tabelOffset;
+            keadaan.tabelCocok = kamus.tabelCocok;
+            System.arraycopy(kamus.offsetUlang, 0,
+                    keadaan.offsetUlang, 0, 3);
+            pohonSebelum[0] = kamus.pohon;
+        }
+        try {
 
         while (true) {
             int kepalaBlok = (int) pembaca.bacaKecil(3);
@@ -169,7 +206,8 @@ public final class MesinZstd {
                 byte[] blok = new byte[ukuranBlok];
                 pembaca.bacaPenuh(blok, 0, ukuranBlok);
                 dekodeBlokTerkompresi(blok, jendela, keadaan, pohonSebelum,
-                        blokMaks, ukuranJendela);
+                        blokMaks, ukuranJendela + jendela.riwayatAwal(),
+                        idKamus);
             }
             if (blokTerakhir) {
                 break;
@@ -191,6 +229,9 @@ public final class MesinZstd {
             }
         }
         return hasilBingkai;
+        } finally {
+            jendela.tutup();
+        }
     }
 
     private static void salinMentah(Pembaca pembaca, JendelaZstd jendela,
@@ -211,7 +252,8 @@ public final class MesinZstd {
                                               ZstdSekuens.Keadaan keadaan,
                                               ZstdHuffman[] pohonSebelum,
                                               int blokMaks,
-                                              long ukuranJendela)
+                                              long ukuranJendela,
+                                              long idKamus)
             throws IOException {
         if (blok.length == 0) {
             throw new IOException("Blok terkompresi Zstandard kosong");
@@ -290,6 +332,14 @@ public final class MesinZstd {
             } else {
                 pohon = pohonSebelum[0];
                 if (pohon == null) {
+                    if (idKamus != 0)
+                        throw new MesinArsipRar7z
+                                .PerluKamusException("Zstandard",
+                                idKamus, "Bingkai Zstandard "
+                                + "membutuhkan kamus eksternal ID "
+                                + idKamus + " yang tidak tersedia; "
+                                + "pilih berkas kamus Zstandard itu "
+                                + "untuk mengekstrak.");
                     throw new IOException("Literal treeless Zstandard "
                             + "tanpa pohon Huffman sebelumnya");
                 }

@@ -56,6 +56,9 @@ public class UjiSisaArsip {
         UjiArsipVolume.ujiVolumeRar(kerja);
         UjiArsipVolumeEnkripsi.ujiVolumeEnkripsiRar(kerja);
         UjiArsipTambahan.ujiTambahan(kerja);
+        UjiArsipSisa27.ujiSisa27(kerja);
+        UjiArsipSisa28.ujiSisa28(kerja);
+        UjiArsipSisa29.ujiSisa29(kerja);
         if (args.length > 0) ujiFolderEksternal(new File(args[0]), kerja);
         System.out.println("HASIL: " + lulus + " lulus, " + gagal + " gagal");
         if (gagal > 0) System.exit(1);

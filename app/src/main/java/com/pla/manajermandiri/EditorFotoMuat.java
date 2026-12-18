@@ -65,13 +65,66 @@ abstract class EditorFotoMuat extends EditorFotoPanel {
         new Thread(() -> {
             try {
                 byte[] data = bacaBerkas(f);
-                Bitmap bmp = dekodeFoto(data, 2400);
-                if (bmp == null) throw new Exception("foto tidak terbaca");
-                runOnUiThread(() -> tampilkan(bmp, f.getName()));
+                muatDataFoto(data, f.getName());
             } catch (Exception e) {
                 runOnUiThread(() -> Ui.toast(this, "Gagal memuat foto: " + e.getMessage()));
             }
         }).start();
+    }
+
+    /**
+     * Muat foto dari data; DDS bermuka/mipmap banyak ditawarkan
+     * semua mukanya lewat dialog pilihan berlabel jelas
+     * (cubemap/array/volume + tiap tingkat mipmap), bukan
+     * hanya muka pertama.
+     */
+    void muatDataFoto(byte[] data, String nama) throws Exception {
+        if (com.pla.manajermandiri.mesin.MesinGambarFormat
+                .adalahDds(data)) {
+            java.util.List<com.pla.manajermandiri.mesin
+                    .MesinGambarFormat.Gambar> semua =
+                    com.pla.manajermandiri.mesin.MesinGambarFormat
+                            .dekodeSemuaMukaDds(data);
+            if (semua.size() > 1) {
+                java.util.List<String> ket =
+                        com.pla.manajermandiri.mesin
+                                .MesinGambarFormat
+                                .keteranganMukaDds(data);
+                runOnUiThread(() -> pilihMukaDds(semua, ket, nama));
+                return;
+            }
+        }
+        Bitmap bmp = dekodeFoto(data, 2400);
+        if (bmp == null) throw new Exception("foto tidak terbaca");
+        runOnUiThread(() -> tampilkan(bmp, nama));
+    }
+
+    private void pilihMukaDds(
+            java.util.List<com.pla.manajermandiri.mesin
+                    .MesinGambarFormat.Gambar> semua,
+            java.util.List<String> ket, String nama) {
+        String[] label = new String[semua.size()];
+        for (int i = 0; i < semua.size(); i++) {
+            com.pla.manajermandiri.mesin.MesinGambarFormat.Gambar g =
+                    semua.get(i);
+            String k = i < ket.size() ? ket.get(i)
+                    : "gambar " + (i + 1);
+            label[i] = k + ", " + g.lebar + " kali " + g.tinggi
+                    + " piksel";
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Pilih muka DDS " + nama)
+                .setItems(label, (dialog, pilihan) -> {
+                    com.pla.manajermandiri.mesin
+                            .MesinGambarFormat.Gambar g =
+                            semua.get(pilihan);
+                    Bitmap bmp = Bitmap.createBitmap(g.argb,
+                            g.lebar, g.tinggi,
+                            Bitmap.Config.ARGB_8888);
+                    tampilkan(bmp, nama + " " + label[pilihan]);
+                })
+                .setNegativeButton("Batal", null)
+                .show();
     }
 
     static byte[] bacaBerkas(File f) throws Exception {
@@ -194,9 +247,7 @@ abstract class EditorFotoMuat extends EditorFotoPanel {
             if (uri == null) return;
             new Thread(() -> {
                 try (InputStream in = getContentResolver().openInputStream(uri)) {
-                    Bitmap bmp = dekodeFoto(bacaSemua(in), 2400);
-                    if (bmp == null) throw new Exception("foto tidak terbaca");
-                    runOnUiThread(() -> tampilkan(bmp, "pilihan"));
+                    muatDataFoto(bacaSemua(in), "pilihan");
                 } catch (Exception e) {
                     runOnUiThread(() -> Ui.toast(this, "Gagal: " + e.getMessage()));
                 }

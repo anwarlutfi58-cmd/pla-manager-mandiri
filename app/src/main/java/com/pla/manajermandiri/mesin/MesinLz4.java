@@ -11,107 +11,14 @@ import java.io.OutputStream;
  * (jendela 64 KiB), ukuran isi, DictID nol, checksum kepala/blok/isi
  * xxHash32 yang diperiksa, frame skippable (50..5F 2A 4D 18, dipakai
  * pembungkus multithread 7-Zip ZS), frame berurutan, dan frame
- * legacy (02 21 4C 18). DictID bukan nol ditolak: kamusnya tidak
- * ikut di dalam aliran.
+ * legacy (02 21 4C 18). DictID bukan nol diterima: dengan kamus
+ * yang disediakan pemanggil (dekode(..., kamus)) ekor kamus
+ * menjadi riwayat awal frame; tanpa kamus frame tetap dicoba dan
+ * hanya gagal bila match benar-benar merujuk kamus, dengan pesan
+ * jelas menyebut DictID-nya.
  */
 public final class MesinLz4 {
     private MesinLz4() {}
-
-    /** xxHash32 (seed 0) bertahap, untuk checksum kepala/blok/isi. */
-    private static final class XxHash32 {
-        private static final int P1 = 0x9E3779B1;
-        private static final int P2 = 0x85EBCA77;
-        private static final int P3 = 0xC2B2AE3D;
-        private static final int P4 = 0x27D4EB2F;
-        private static final int P5 = 0x165667B1;
-        private int v1 = P1 + P2;
-        private int v2 = P2;
-        private int v3;
-        private int v4 = -P1;
-        private final byte[] sisa = new byte[16];
-        private int isiSisa;
-        private long total;
-        void aturUlang() {
-            v1 = P1 + P2;
-            v2 = P2;
-            v3 = 0;
-            v4 = -P1;
-            isiSisa = 0;
-            total = 0;
-        }
-        private static int putar(int x, int r) { return (x << r) | (x >>> (32 - r)); }
-        private static int u32(byte[] b, int i) {
-            return (b[i] & 0xFF) | ((b[i + 1] & 0xFF) << 8)
-                    | ((b[i + 2] & 0xFF) << 16) | (b[i + 3] << 24);
-        }
-        private void ronde16(byte[] b, int i) {
-            v1 = putar(v1 + u32(b, i) * P2, 13) * P1;
-            v2 = putar(v2 + u32(b, i + 4) * P2, 13) * P1;
-            v3 = putar(v3 + u32(b, i + 8) * P2, 13) * P1;
-            v4 = putar(v4 + u32(b, i + 12) * P2, 13) * P1;
-        }
-        void tambah(byte[] b, int awal, int panjang) {
-            total += panjang;
-            int i = awal;
-            int akhir = awal + panjang;
-            if (isiSisa > 0) {
-                int ambil = Math.min(16 - isiSisa, panjang);
-                System.arraycopy(b, i, sisa, isiSisa, ambil);
-                isiSisa += ambil;
-                i += ambil;
-                if (isiSisa == 16) {
-                    ronde16(sisa, 0);
-                    isiSisa = 0;
-                }
-            }
-            while (i + 16 <= akhir) {
-                ronde16(b, i);
-                i += 16;
-            }
-            if (i < akhir) {
-                System.arraycopy(b, i, sisa, 0, akhir - i);
-                isiSisa = akhir - i;
-            }
-        }
-        void tambah(int satuByte) {
-            sisa[isiSisa++] = (byte) satuByte;
-            total++;
-            if (isiSisa == 16) {
-                ronde16(sisa, 0);
-                isiSisa = 0;
-            }
-        }
-        int nilai() {
-            int h;
-            if (total >= 16) {
-                h = putar(v1, 1) + putar(v2, 7) + putar(v3, 12)
-                        + putar(v4, 18);
-            } else {
-                h = P5;
-            }
-            h += (int) total;
-            int i = 0;
-            while (i + 4 <= isiSisa) {
-                h = putar(h + u32(sisa, i) * P3, 17) * P4;
-                i += 4;
-            }
-            while (i < isiSisa) {
-                h = putar(h + (sisa[i] & 0xFF) * P5, 11) * P1;
-                i++;
-            }
-            h ^= h >>> 15;
-            h *= P2;
-            h ^= h >>> 13;
-            h *= P3;
-            h ^= h >>> 16;
-            return h;
-        }
-        static int hitung(byte[] b, int awal, int panjang) {
-            XxHash32 x = new XxHash32();
-            x.tambah(b, awal, panjang);
-            return x.nilai();
-        }
-    }
 
     /** Pembaca terbatas: menghormati batas ukuran masuk bila ada. */
     private static final class Pembaca {
@@ -185,15 +92,33 @@ public final class MesinLz4 {
         private final byte[] jendela = new byte[65536];
         private final byte[] tampung = new byte[8192];
         private int isiTampung;
-        final XxHash32 checksumIsi = new XxHash32();
+        final XxHash32Arsip checksumIsi = new XxHash32Arsip();
         long total;
         long totalBingkai;
         private long sisaBlok;
+        private long dasarSalin; // posisi tertua yang boleh dirujuk
+        private long idKamusBingkai;
         Penulis(OutputStream keluar, long ukuranKeluar) {
             this.keluar = keluar; this.ukuranKeluar = ukuranKeluar;
         }
-        void mulaiBingkai() { totalBingkai = 0; checksumIsi.aturUlang(); }
-        void mulaiBlok(long maksBlok) { sisaBlok = maksBlok; }
+        void mulaiBingkai(byte[] kamus, long idKamus) {
+            totalBingkai = 0;
+            checksumIsi.aturUlang();
+            idKamusBingkai = idKamus;
+            dasarSalin = 0;
+            if (kamus != null && kamus.length > 0) {
+                int riwayat = Math.min(kamus.length, 65535);
+                for (int i = 0; i < riwayat; i++)
+                    jendela[(i - riwayat) & 65535] =
+                            kamus[kamus.length - riwayat + i];
+                dasarSalin = -riwayat;
+            }
+        }
+        void mulaiBlok(long maksBlok, boolean mandiri,
+                boolean pertama) {
+            sisaBlok = maksBlok;
+            if (mandiri && !pertama) dasarSalin = totalBingkai;
+        }
         private void periksa(int panjang) throws IOException {
             if (panjang > sisaBlok)
                 throw new IOException("Aliran LZ4 rusak (hasil blok "
@@ -229,10 +154,20 @@ public final class MesinLz4 {
             keluar.write(b, awal, panjang);
         }
         void salin(int jarak, int panjang) throws IOException {
-            if (jarak < 1 || jarak > 65535 || jarak > totalBingkai)
+            if (jarak < 1 || jarak > 65535
+                    || jarak > totalBingkai - dasarSalin) {
+                if (idKamusBingkai != 0 && jarak > totalBingkai)
+                    throw new MesinArsipRar7z.PerluKamusException(
+                            "LZ4", idKamusBingkai,
+                            "Frame LZ4 memakai kamus DictID "
+                            + idKamusBingkai
+                            + " yang tidak ikut di dalam aliran; "
+                            + "pilih berkas kamus LZ4 itu untuk "
+                            + "mengekstrak.");
                 throw new IOException("Aliran LZ4 rusak (jarak "
                         + "salinan " + jarak + " di luar data yang "
                         + "sudah keluar).");
+            }
             for (int i = 0; i < panjang; i++)
                 byteKeluar(jendela[(int) ((totalBingkai - jarak)
                         & 65535)] & 0xFF);
@@ -288,7 +223,7 @@ public final class MesinLz4 {
         }
     }
     private static void dekodeBingkaiStandar(Pembaca pembaca,
-            Penulis penulis) throws IOException {
+            Penulis penulis, byte[] kamus) throws IOException {
         int flg = pembaca.byteWajib();
         int bd = pembaca.byteWajib();
         if ((flg >>> 6) != 1 || (flg & 0x02) != 0 || (bd & 0x8F) != 0)
@@ -312,27 +247,24 @@ public final class MesinLz4 {
                 ukuranIsi |= (long) b << (8 * i);
             }
         }
+        long dictId = 0;
         if ((flg & 0x01) != 0) { // DictID 4 byte
-            long dictId = 0;
             for (int i = 0; i < 4; i++) {
                 int b = pembaca.byteWajib();
                 descriptor[isiDescriptor++] = (byte) b;
                 dictId |= (long) b << (8 * i);
             }
-            if (dictId != 0)
-                throw new IOException("Frame LZ4 memakai kamus "
-                        + "DictID " + dictId + " yang tidak ikut di "
-                        + "dalam aliran; belum bisa diekstrak mesin "
-                        + "mandiri.");
         }
         int hc = pembaca.byteWajib();
-        int hcSeharusnya = (XxHash32.hitung(descriptor, 0,
+        int hcSeharusnya = (XxHash32Arsip.hitung(descriptor, 0,
                 isiDescriptor) >>> 8) & 0xFF;
         if (hc != hcSeharusnya)
             throw new IOException("Aliran LZ4 rusak (checksum "
                     + "kepala frame).");
         boolean checksumBlok = (flg & 0x10) != 0;
-        penulis.mulaiBingkai();
+        boolean mandiri = (flg & 0x20) != 0;
+        penulis.mulaiBingkai(kamus, dictId);
+        boolean pertama = true;
         while (true) {
             long ukuran = pembaca.u32le();
             if (ukuran == 0) break; // tanda akhir frame
@@ -345,12 +277,13 @@ public final class MesinLz4 {
             pembaca.bacaTepat(blok, 0, ukuranBlok);
             if (checksumBlok) {
                 long tersimpan = pembaca.u32le();
-                int hitung = XxHash32.hitung(blok, 0, ukuranBlok);
+                int hitung = XxHash32Arsip.hitung(blok, 0, ukuranBlok);
                 if ((hitung & 0xFFFFFFFFL) != tersimpan)
                     throw new IOException("Aliran LZ4 rusak "
                             + "(checksum blok).");
             }
-            penulis.mulaiBlok(maksBlok);
+            penulis.mulaiBlok(maksBlok, mandiri, pertama);
+            pertama = false;
             if (mentah) penulis.tulis(blok, 0, ukuranBlok);
             else dekodeBlok(blok, penulis);
         }
@@ -371,7 +304,7 @@ public final class MesinLz4 {
         // Blok 8 MiB, selalu terkompresi, akhir frame = akhir aliran.
         final int maksBlok = 8 * 1024 * 1024;
         final int maksTersimpan = maksBlok + maksBlok / 255 + 16;
-        penulis.mulaiBingkai();
+        penulis.mulaiBingkai(null, 0);
         while (!pembaca.habis()) {
             int awal = pembaca.byteBerikut();
             if (awal < 0) return;
@@ -392,7 +325,7 @@ public final class MesinLz4 {
                         + "(ukuran blok " + ukuran + ").");
             byte[] blok = new byte[(int) ukuran];
             pembaca.bacaTepat(blok, 0, (int) ukuran);
-            penulis.mulaiBlok(maksBlok);
+            penulis.mulaiBlok(maksBlok, false, false);
             dekodeBlok(blok, penulis);
         }
     }
@@ -406,6 +339,14 @@ public final class MesinLz4 {
      */
     public static void dekode(InputStream masuk, long ukuranMasuk,
             long ukuranKeluar, OutputStream keluar) throws IOException {
+        dekode(masuk, ukuranMasuk, ukuranKeluar, keluar, null);
+    }
+
+    /** Sama seperti di atas, dengan kamus eksternal (null = tanpa
+     *  kamus); ekor kamus 64 KiB menjadi riwayat awal tiap frame. */
+    public static void dekode(InputStream masuk, long ukuranMasuk,
+            long ukuranKeluar, OutputStream keluar, byte[] kamus)
+            throws IOException {
         if (masuk == null || keluar == null)
             throw new IOException("Aliran LZ4 kosong.");
         Pembaca pembaca = new Pembaca(masuk, ukuranMasuk);
@@ -418,7 +359,7 @@ public final class MesinLz4 {
             int b2 = pembaca.byteWajib();
             int b3 = pembaca.byteWajib();
             if (b0 == 0x04 && b1 == 0x22 && b2 == 0x4D && b3 == 0x18) {
-                dekodeBingkaiStandar(pembaca, penulis);
+                dekodeBingkaiStandar(pembaca, penulis, kamus);
                 adaBingkai = true;
             } else if (b0 == 0x02 && b1 == 0x21 && b2 == 0x4C
                     && b3 == 0x18) {

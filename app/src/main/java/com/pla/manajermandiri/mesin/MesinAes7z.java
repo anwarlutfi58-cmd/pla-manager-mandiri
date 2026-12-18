@@ -18,10 +18,11 @@ import javax.crypto.spec.SecretKeySpec;
  * javax.crypto (API platform, sama seperti AES PDF yang sudah ada).
  *
  * Sifat penyandi (terverifikasi terhadap arsip nyata 7z dan py7zr,
- * yang menulis 53 0f + IV 16 byte, salt kosong): byte pertama
- * bit 0-5 = NumCyclesPower, byte kedua nibble atas = ukuran salt,
- * nibble bawah = ukuran IV dikurangi 1, diikuti salt lalu IV
- * (dilengkapi nol sampai 16 byte bila lebih pendek).
+ * yang menulis 53 0f + IV 16 byte, salt kosong), mengikuti
+ * spesifikasi 7zAES: ukuranSalt = bit7 byte pertama + nibble atas
+ * byte kedua, ukuranIv = bit6 byte pertama + nibble bawah byte
+ * kedua, bit 0-5 byte pertama = NumCyclesPower, diikuti salt lalu
+ * IV (dilengkapi nol sampai 16 byte bila lebih pendek).
  */
 public final class MesinAes7z {
 
@@ -152,8 +153,8 @@ public final class MesinAes7z {
         if (sifat.length < 2)
             throw new IOException("Arsip 7z rusak (sifat AES terlalu "
                     + "pendek).");
-        int ukuranSalt = (sifat[1] >>> 4) & 0x0F;
-        int ukuranIv = (sifat[1] & 0x0F) + 1;
+        int ukuranSalt = ((b0 >>> 7) & 1) + ((sifat[1] >>> 4) & 0x0F);
+        int ukuranIv = ((b0 >>> 6) & 1) + (sifat[1] & 0x0F);
         int awalSalt = 2;
         if (2 + ukuranSalt + ukuranIv != sifat.length) {
             // Bentuk lama tanpa byte ukuran: salt 8 byte, sisa IV.
@@ -173,6 +174,35 @@ public final class MesinAes7z {
         byte[] iv = new byte[16];
         System.arraycopy(sifat, awalSalt + ukuranSalt, iv, 0, ukuranIv);
         byte[] kunci = turunkanKunci(sandi, salt, numCyclesPower);
+        try {
+            return aliranDekripsiAes(masuk, kunci, iv);
+        } finally {
+            Arrays.fill(kunci, (byte) 0);
+        }
+    }
+
+    /**
+     * Dekripsi penyandi AES256CBC bawaan 7-Zip (id 06 F0 01 81):
+     * AES-256-CBC tanpa penurunan kunci sandi ("ciphers without
+     * hashing" di Methods.txt). 7-Zip sendiri menolak penyandi ini
+     * sebagai penyandi folder 7z (terbukti di VM: "Unsupported
+     * Method" untuk semua bentuk sifat yang dicoba, dan -mem=
+     * aes256cbc tidak diterima 7-Zip ZS), jadi tidak ada format
+     * sifat arsip resmi yang terverifikasi. Bentuk yang didukung
+     * mesin mandiri: sifat 48 byte = kunci 32 byte + IV 16 byte.
+     * Bantalan nol di akhir dibiarkan; pemanggil membatasi bacaan
+     * pada ukuran keluar penyandi.
+     */
+    public static InputStream dekripsiAes256CbcMentah(
+            InputStream masuk, byte[] sifat) throws IOException {
+        if (masuk == null)
+            throw new IOException("Aliran AES256CBC kosong.");
+        if (sifat == null || sifat.length != 48)
+            throw new IOException("Arsip 7z rusak (sifat AES256CBC "
+                    + (sifat == null ? 0 : sifat.length)
+                    + " byte; yang didukung 48 byte kunci+IV).");
+        byte[] kunci = Arrays.copyOfRange(sifat, 0, 32);
+        byte[] iv = Arrays.copyOfRange(sifat, 32, 48);
         try {
             return aliranDekripsiAes(masuk, kunci, iv);
         } finally {

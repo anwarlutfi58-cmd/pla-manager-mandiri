@@ -10,13 +10,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.view.View;
-import com.pla.manajermandiri.mesin.MesinAudio;
-import com.pla.manajermandiri.mesin.MesinBerkas;
-import com.pla.manajermandiri.mesin.MesinFlac;
-import com.pla.manajermandiri.mesin.MesinMp3;
-import com.pla.manajermandiri.mesin.MesinTulisPcm;
 import java.io.File;
-import java.nio.file.Files;
 
 /** Bagian Proses & Simpan Audio: pilihan format/bit/bitrate/laju/mutu,
  * dialog ekspor dan penulisan hasil. Label/nilai awal ekspor di berkas ini. */
@@ -47,30 +41,43 @@ abstract class EditorAudioEkspor extends EditorAudioPratinjau {
     // Opus tambahan format umum yang encoder-nya terbukti:
     // OGG Vorbis + AMR/AMR-WB (encoder bawaan Android, framing/
     // muxer sendiri) dan AU/CAF/W64/VOC (penulis PCM sendiri).
+    // Sesudah VOC: enkoder tulisan sendiri WavPack/TTA/ALAC
+    // (lossless), MP2, MIDI (partitur melodi satu suara), AC-3,
+    // lalu WMA, APE (lossless), MPC, dan DTS.
     static final String[] FORMAT_EKSPOR = {"MP3", "WAV", "AAC", "M4A",
             "FLAC (Lossless)", "AIFF", "MP3 VBR", "Opus",
-            "OGG (Vorbis)", "AMR", "AMR-WB", "AU", "CAF", "W64", "VOC"};
+            "OGG (Vorbis)", "AMR", "AMR-WB", "AU", "CAF", "W64", "VOC",
+            "WavPack (Lossless)", "TTA (Lossless)", "ALAC (Lossless)",
+            "MP2", "MIDI", "AC-3",
+            "WMA", "APE (Lossless)", "MPC", "DTS"};
 
     static final String[] FORMAT_ID = {"mp3", "wav", "aac", "m4a", "flac",
             "aiff", "mp3vbr", "opus", "ogg", "amr", "awb", "au", "caf",
-            "w64", "voc"};
+            "w64", "voc", "wv", "tta", "alac", "mp2", "mid", "ac3",
+            "wma", "ape", "mpc", "dts"};
 
     static final String[] FORMAT_EXT = {"mp3", "wav", "aac", "m4a", "flac",
             "aiff", "mp3", "opus", "ogg", "amr", "awb", "au", "caf",
-            "w64", "voc"};
+            "w64", "voc", "wv", "tta", "alac", "mp2", "mid", "ac3",
+            "wma", "ape", "mpc", "dts"};
 
     boolean formatBit() {
         return formatIdx == 1 || formatIdx == 4 || formatIdx == 5
-                || formatIdx >= 11;
+                || (formatIdx >= 11 && formatIdx <= 17) || formatIdx == 22;
     }
 
     boolean formatBitrate() {
         return formatIdx == 0 || formatIdx == 2 || formatIdx == 3
-                || (formatIdx >= 7 && formatIdx <= 10);
+                || (formatIdx >= 7 && formatIdx <= 10) || formatIdx == 18
+                || formatIdx == 20 || formatIdx == 21 || formatIdx == 23
+                || formatIdx == 24;
     }
 
     int[] pilihanBit() {
-        if (formatIdx == 4) return new int[]{16, 24};
+        if (formatIdx == 4 || formatIdx == 15 || formatIdx == 16
+                || formatIdx == 22)
+            return new int[]{16, 24};
+        if (formatIdx == 17) return new int[]{16, 24, 32}; // ALAC
         if (formatIdx == 14) return new int[]{8, 16}; // VOC
         return new int[]{8, 16, 24, 32, -32, -64};
     }
@@ -85,6 +92,15 @@ abstract class EditorAudioEkspor extends EditorAudioPratinjau {
             return new int[]{32, 48, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320};
         if (formatIdx == 9) return new int[]{5, 6, 7, 8, 10, 12};
         if (formatIdx == 10) return new int[]{7, 9, 12, 14, 16, 18, 20, 24};
+        if (formatIdx == 18) // MP2 stereo
+            return new int[]{64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384};
+        if (formatIdx == 20) return new int[]{512, 576, 640}; // AC-3
+        if (formatIdx == 21) // WMA
+            return new int[]{40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320};
+        if (formatIdx == 23) // MPC
+            return new int[]{64, 96, 128, 160, 192, 224, 256, 320, 384};
+        if (formatIdx == 24) // DTS
+            return new int[]{128, 192, 256, 320, 384, 448, 512, 640, 768, 960, 1152, 1536};
         return new int[]{16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 256, 320};
     }
 
@@ -96,6 +112,11 @@ abstract class EditorAudioEkspor extends EditorAudioPratinjau {
             return new int[]{0, 8000, 11025, 16000, 22050, 32000, 44100, 48000};
         if (formatIdx == 0 || formatIdx == 6)
             return new int[]{0, 8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000};
+        if (formatIdx == 18 || formatIdx == 20 || formatIdx == 23
+                || formatIdx == 24)
+            return new int[]{0, 32000, 44100, 48000};
+        if (formatIdx == 21) return new int[]{0, 44100, 48000}; // WMA
+        if (formatIdx == 19) return new int[]{0}; // MIDI ikuti sumber
         if (formatIdx == 2 || formatIdx == 3)
             return new int[]{0, 8000, 11025, 12000, 16000, 22050, 24000, 32000,
                     44100, 48000, 64000, 88200, 96000};
@@ -117,7 +138,8 @@ abstract class EditorAudioEkspor extends EditorAudioPratinjau {
         if (!adaDi(pilihanBit(), bitWav))
             bitWav = formatIdx == 14 ? 16 : 24;
         if (formatBitrate() && !adaDi(pilihanBitrate(), bitrate))
-            bitrate = formatIdx == 9 ? 12 : formatIdx == 10 ? 24 : 192;
+            bitrate = formatIdx == 9 ? 12 : formatIdx == 10 ? 24
+                    : formatIdx == 20 ? 640 : formatIdx == 24 ? 768 : 192;
         if (!adaDi(pilihanLaju(), lajuEkspor))
             lajuEkspor = lajuTetapFormat();
     }
@@ -132,7 +154,12 @@ abstract class EditorAudioEkspor extends EditorAudioPratinjau {
         if (tetap != 0) return tetap;
         if (lajuEkspor != 0) return lajuEkspor;
         int sumber = fsSumberEfektif();
-        if (formatIdx == 0 || formatIdx == 6) return fsMp3(sumber);
+        if (formatIdx == 0 || formatIdx == 6 || formatIdx == 18
+                || formatIdx == 20 || formatIdx == 23 || formatIdx == 24)
+            return fsMp3(sumber);
+        // WMA hanya 44,1/48 kHz.
+        if (formatIdx == 21)
+            return sumber == 48000 ? 48000 : 44100;
         // Vorbis bawaan Android: laju sumber di atas 48 kHz diturunkan.
         if (formatIdx == 8) return Math.min(sumber, 48000);
         return sumber;
@@ -145,6 +172,7 @@ abstract class EditorAudioEkspor extends EditorAudioPratinjau {
     }
 
     String rincianEkspor() {
+        if (formatIdx == 19) return "melodi";
         if (formatBit())
             return labelBit(bitWav).replace("-bit", " bit")
                     + " " + lajuAktualEkspor() + " khz";
@@ -277,7 +305,9 @@ abstract class EditorAudioEkspor extends EditorAudioPratinjau {
                     // Format diganti: tangga kembali ke bawaan format itu.
                     bitWav = formatIdx == 14 ? 16 : 24;
                     bitrate = formatIdx == 9 ? 12
-                            : formatIdx == 10 ? 24 : 192;
+                            : formatIdx == 10 ? 24
+                            : formatIdx == 20 ? 640
+                            : formatIdx == 24 ? 768 : 192;
                     lajuEkspor = lajuTetapFormat();
                     segarkan.run();
                 }).show());
@@ -332,148 +362,7 @@ abstract class EditorAudioEkspor extends EditorAudioPratinjau {
         return s;
     }
 
-    /** Label kbps dialog -> bitrate AMR tepat yang dikenal encoder. */
-    static int bitrateAmrTepat(int kbpsLabel, boolean wb) {
-        if (!wb) {
-            switch (kbpsLabel) {
-                case 5: return 4750;
-                case 6: return 5900;
-                case 7: return 6700;
-                case 8: return 7950;
-                case 10: return 10200;
-                default: return 12200;
-            }
-        }
-        switch (kbpsLabel) {
-            case 7: return 6600;
-            case 9: return 8850;
-            case 12: return 12650;
-            case 14: return 14250;
-            case 16: return 15850;
-            case 18: return 18250;
-            case 20: return 19850;
-            default: return 23850;
-        }
-    }
-
-    void ekspor(String nama, boolean hapusMetadata, boolean namaManual) {
-        Ui.toast(this, "Memproses dan menyimpan audio...");
-        final int fmt = formatIdx, bit = bitWav, br = bitrate, mutu = mutuEkspor;
-        new Thread(() -> {
-            try {
-                Hasil h = proses(pcm, fs);
-                float[] cur = h.pcm;
-                int laju = h.fs;
-                int lajuTujuan = lajuAktualEkspor();
-                boolean lajuBerubah = lajuTujuan != laju;
-                if (lajuBerubah) {
-                    cur = MesinAudio.resampleBerkualitas(cur, laju, lajuTujuan);
-                    laju = lajuTujuan;
-                }
-                // Resample sinc bisa overshoot di atas puncak proses;
-                // penahan -1 dBTP sebelum enkoder agar PCM tidak jenuh.
-                // Tanpa alat dan tanpa ganti laju: tidak disentuh.
-                if (h.adaAlat || lajuBerubah)
-                    cur = MesinAudio.penahanPuncak(cur, MesinAudio.LANGIT_AMAN);
-                // Penulis format sendiri tidak menulis metadata pribadi,
-                // jadi hasil selalu bersih; centang privasi tidak mengubah isi.
-                File folder = folderHasil("Edit_Audio");
-                String dasar;
-                if (namaManual && !nama.trim().isEmpty()) {
-                    dasar = namaAman(nama.trim().replaceAll(
-                            "(?i)\\.(wav|wave|mp3|mp2|aac|adts|m4a|m4b|flac|aiff|aif|opus|ogg|oga|amr|awb|au|snd|caf|w64|voc|wma)$", ""));
-                } else {
-                    dasar = namaAman(judul.isEmpty() ? "Audio" : judul)
-                            + " Mastering " + rincianEkspor();
-                }
-                String ext = FORMAT_EXT[fmt];
-                File tujuan = berkasUnik(folder, dasar, "." + ext);
-                int effKbps = Math.max(32, Math.min(320, br * mutu / 100));
-                switch (fmt) {
-                    case 1:
-                        Files.write(tujuan.toPath(),
-                                MesinBerkas.tulisWav(cur, laju, bit));
-                        break;
-                    case 4:
-                        Files.write(tujuan.toPath(),
-                                // Tingkat kompresi FLAC persis lama:
-                                // Mutu Keluaran persen x 12 / 100.
-                                MesinFlac.enkodeFlac(cur, laju, bit,
-                                        mutu * 12 / 100));
-                        break;
-                    case 5:
-                        Files.write(tujuan.toPath(),
-                                MesinFlac.enkodeAiff(cur, laju, bit));
-                        break;
-                    case 0: {
-                        // Enkoder MP3 sendiri MPEG-1 (32/44,1/48 kHz):
-                        // laju pilihan lain disesuaikan ke yang terdekat.
-                        if (laju != fsMp3(laju))
-                            cur = MesinAudio.penahanPuncak(
-                                    MesinAudio.resampleBerkualitas(cur, laju, fsMp3(laju)),
-                                    MesinAudio.LANGIT_AMAN);
-                        byte[] mp3 = MesinMp3.enkode(cur, fsMp3(laju),
-                                kbpsMp3(effKbps));
-                        if (mp3.length == 0) throw new Exception("Hasil MP3 kosong");
-                        Files.write(tujuan.toPath(), mp3);
-                        break;
-                    }
-                    case 6: {
-                        if (laju != fsMp3(laju))
-                            cur = MesinAudio.penahanPuncak(
-                                    MesinAudio.resampleBerkualitas(cur, laju, fsMp3(laju)),
-                                    MesinAudio.LANGIT_AMAN);
-                        byte[] mp3 = enkodeMp3Vbr(cur, fsMp3(laju), mutu);
-                        if (mp3.length == 0) throw new Exception("Hasil MP3 kosong");
-                        Files.write(tujuan.toPath(), mp3);
-                        break;
-                    }
-                    case 2:
-                        enkodeAacAdts(cur, laju, effKbps * 1000, tujuan);
-                        break;
-                    case 7:
-                        DekoderAudio.encodeOpus(cur, 48000, effKbps * 1000, tujuan);
-                        break;
-                    case 8:
-                        DekoderAudio.encodeOggVorbis(cur, laju,
-                                effKbps * 1000, tujuan);
-                        break;
-                    case 9:
-                        DekoderAudio.encodeAmr(cur, 8000,
-                                bitrateAmrTepat(br, false), false, tujuan);
-                        break;
-                    case 10:
-                        DekoderAudio.encodeAmr(cur, 16000,
-                                bitrateAmrTepat(br, true), true, tujuan);
-                        break;
-                    case 11:
-                        Files.write(tujuan.toPath(),
-                                MesinTulisPcm.tulisAu(cur, laju, bit));
-                        break;
-                    case 12:
-                        Files.write(tujuan.toPath(),
-                                MesinTulisPcm.tulisCaf(cur, laju, bit));
-                        break;
-                    case 13:
-                        Files.write(tujuan.toPath(),
-                                MesinTulisPcm.tulisW64(cur, laju, bit));
-                        break;
-                    case 14:
-                        Files.write(tujuan.toPath(),
-                                MesinTulisPcm.tulisVoc(cur, laju, bit));
-                        break;
-                    default:
-                        DekoderAudio.encodeM4a(cur, laju, effKbps * 1000, tujuan);
-                        break;
-                }
-                if (!tujuan.exists() || tujuan.length() == 0)
-                    throw new Exception("Berkas hasil kosong");
-                final String pesan = "Audio berhasil diproses! Tersimpan di "
-                        + "PlaProjects/Edit_Audio/" + tujuan.getName();
-                runOnUiThread(() -> { Ui.toast(this, pesan); Ui.nadaSelesai(this, Ui.NADA_EDITOR_AUDIO); });
-            } catch (Exception e) {
-                runOnUiThread(() -> Ui.toast(this, "Ekspor gagal: " + e.getMessage()));
-            }
-        }).start();
-    }
+    /** Ditulis di EditorAudioEksporTulis. */
+    abstract void ekspor(String nama, boolean hapusMetadata,
+            boolean namaManual);
 }

@@ -24,12 +24,14 @@ abstract class BerkasZipVolume extends BerkasZipSalin {
     private boolean volumeArsipFlag;
     private char[] volumeSandi;
     private Map<String, File> volumePilihan;
+    private Map<String, byte[]> volumeKamus;
     private String volumeDicari;
     private boolean volumeSebelumnya;
 
     @Override
     void dialogVolumeBerikutnya(File f, boolean arsip, char[] sandi,
             Map<String, File> pilihan,
+            Map<String, byte[]> kamusPilihan,
             MesinArsipRar7z.PerluVolumeBerikutnya perlu) {
         String arah = perlu.sebelumnya ? "sebelumnya" : "berikutnya";
         new AlertDialog.Builder(this)
@@ -47,6 +49,7 @@ abstract class BerkasZipVolume extends BerkasZipSalin {
                     volumeSandi = sandi;
                     volumePilihan = pilihan != null ? pilihan
                             : new HashMap<>();
+                    volumeKamus = kamusPilihan;
                     volumeDicari = perlu.namaBerkas;
                     volumeSebelumnya = perlu.sebelumnya;
                     Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -93,6 +96,7 @@ abstract class BerkasZipVolume extends BerkasZipSalin {
         boolean arsipFlag = volumeArsipFlag;
         char[] sandi = volumeSandi;
         Map<String, File> pilihan = volumePilihan;
+        Map<String, byte[]> kamus = volumeKamus;
         String dicari = volumeDicari;
         boolean sebelumnya = volumeSebelumnya;
         volumeArsip = null;
@@ -115,7 +119,8 @@ abstract class BerkasZipVolume extends BerkasZipSalin {
                     pilihan.put(arsipAwal.getName(), arsipAwal);
                     mulai = berkasPilihan;
                 }
-                ekstrakDenganSandi(mulai, arsipFlag, sandi, pilihan);
+                ekstrakDenganSandi(mulai, arsipFlag, sandi, pilihan,
+                        kamus);
             });
         });
     }
@@ -126,7 +131,7 @@ abstract class BerkasZipVolume extends BerkasZipSalin {
      * besar tidak disalin; selain itu disalin ke cache aplikasi
      * seperti pola Ui.pathDariUri yang sudah ada.
      */
-    private File berkasDariUri(Uri uri, String namaDicari) {
+    File berkasDariUri(Uri uri, String namaDicari) {
         try {
             if ("file".equals(uri.getScheme()) && uri.getPath() != null) {
                 File f = new File(uri.getPath());

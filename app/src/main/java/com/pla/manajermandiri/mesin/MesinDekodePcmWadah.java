@@ -53,37 +53,37 @@ final class MesinDekodePcmWadah {
         String codec;
         switch (kompresi) {
             case "NONE": case "twos":
-                antar = MesinDekodePcm.bacaPcm(b, dataMulai, dataPanjang,
+                antar = MesinDekodePcmSampel.bacaPcm(b, dataMulai, dataPanjang,
                         kanal, bit, true, false);
                 codec = "PCM " + bit + "-bit";
                 break;
             case "sowt":
-                antar = MesinDekodePcm.bacaPcm(b, dataMulai, dataPanjang,
+                antar = MesinDekodePcmSampel.bacaPcm(b, dataMulai, dataPanjang,
                         kanal, bit, false, false);
                 codec = "PCM " + bit + "-bit LE";
                 break;
             case "raw ":
-                antar = MesinDekodePcm.bacaPcm(b, dataMulai, dataPanjang,
+                antar = MesinDekodePcmSampel.bacaPcm(b, dataMulai, dataPanjang,
                         kanal, 8, true, true);
                 codec = "PCM 8-bit";
                 break;
             case "fl32": case "FL32":
-                antar = MesinDekodePcm.bacaPcm(b, dataMulai, dataPanjang,
+                antar = MesinDekodePcmSampel.bacaPcm(b, dataMulai, dataPanjang,
                         kanal, -32, true, false);
                 codec = "float 32-bit";
                 break;
             case "fl64": case "FL64":
-                antar = MesinDekodePcm.bacaPcm(b, dataMulai, dataPanjang,
+                antar = MesinDekodePcmSampel.bacaPcm(b, dataMulai, dataPanjang,
                         kanal, -64, true, false);
                 codec = "float 64-bit";
                 break;
             case "alaw": case "ALAW":
-                antar = MesinDekodePcm.bacaG711(b, dataMulai, dataPanjang,
+                antar = MesinDekodePcmSampel.bacaG711(b, dataMulai, dataPanjang,
                         kanal, true);
                 codec = "A-law";
                 break;
             case "ulaw": case "ULAW":
-                antar = MesinDekodePcm.bacaG711(b, dataMulai, dataPanjang,
+                antar = MesinDekodePcmSampel.bacaG711(b, dataMulai, dataPanjang,
                         kanal, false);
                 codec = "mu-law";
                 break;
@@ -92,12 +92,12 @@ final class MesinDekodePcmWadah {
                 codec = "IMA ADPCM";
                 break;
             case "in24":
-                antar = MesinDekodePcm.bacaPcm(b, dataMulai, dataPanjang,
+                antar = MesinDekodePcmSampel.bacaPcm(b, dataMulai, dataPanjang,
                         kanal, 24, true, false);
                 codec = "PCM 24-bit";
                 break;
             case "in32":
-                antar = MesinDekodePcm.bacaPcm(b, dataMulai, dataPanjang,
+                antar = MesinDekodePcmSampel.bacaPcm(b, dataMulai, dataPanjang,
                         kanal, 32, true, false);
                 codec = "PCM 32-bit";
                 break;
@@ -146,7 +146,7 @@ final class MesinDekodePcmWadah {
                     int nib = (n % 2 == 0) ? b[bytePos] & 0xF
                             : (b[bytePos] >> 4) & 0xF;
                     out[(pk * 64 + n) * kanal + c] =
-                            MesinDekodePcm.langkahIma(keadaan, nib) / 32768f;
+                            MesinDekodePcmAdpcm.langkahIma(keadaan, nib) / 32768f;
                 }
             }
         }
@@ -177,28 +177,28 @@ final class MesinDekodePcmWadah {
         String codec;
         switch (encoding) {
             case 1:
-                antar = MesinDekodePcm.bacaG711(b, mulai, panjang, kanal, false);
+                antar = MesinDekodePcmSampel.bacaG711(b, mulai, panjang, kanal, false);
                 codec = "mu-law"; break;
             case 27:
-                antar = MesinDekodePcm.bacaG711(b, mulai, panjang, kanal, true);
+                antar = MesinDekodePcmSampel.bacaG711(b, mulai, panjang, kanal, true);
                 codec = "A-law"; break;
             case 2:
-                antar = MesinDekodePcm.bacaPcm(b, mulai, panjang, kanal, 8, be, false);
+                antar = MesinDekodePcmSampel.bacaPcm(b, mulai, panjang, kanal, 8, be, false);
                 codec = "PCM 8-bit"; break;
             case 3:
-                antar = MesinDekodePcm.bacaPcm(b, mulai, panjang, kanal, 16, be, false);
+                antar = MesinDekodePcmSampel.bacaPcm(b, mulai, panjang, kanal, 16, be, false);
                 codec = "PCM 16-bit"; break;
             case 4:
-                antar = MesinDekodePcm.bacaPcm(b, mulai, panjang, kanal, 24, be, false);
+                antar = MesinDekodePcmSampel.bacaPcm(b, mulai, panjang, kanal, 24, be, false);
                 codec = "PCM 24-bit"; break;
             case 5:
-                antar = MesinDekodePcm.bacaPcm(b, mulai, panjang, kanal, 32, be, false);
+                antar = MesinDekodePcmSampel.bacaPcm(b, mulai, panjang, kanal, 32, be, false);
                 codec = "PCM 32-bit"; break;
             case 6:
-                antar = MesinDekodePcm.bacaPcm(b, mulai, panjang, kanal, -32, be, false);
+                antar = MesinDekodePcmSampel.bacaPcm(b, mulai, panjang, kanal, -32, be, false);
                 codec = "float 32-bit"; break;
             case 7:
-                antar = MesinDekodePcm.bacaPcm(b, mulai, panjang, kanal, -64, be, false);
+                antar = MesinDekodePcmSampel.bacaPcm(b, mulai, panjang, kanal, -64, be, false);
                 codec = "float 64-bit"; break;
             default:
                 throw new IOException("AU encoding " + encoding
@@ -250,17 +250,17 @@ final class MesinDekodePcmWadah {
                 int bitBaca = float32 ? (bit == 64 ? -64 : -32) : bit;
                 // 8-bit CAF bertanda bila flag signed (4) menyala;
                 // tanpa flag pun Apple menulis 8-bit bertanda.
-                antar = MesinDekodePcm.bacaPcm(b, dataMulai, dataPanjang,
+                antar = MesinDekodePcmSampel.bacaPcm(b, dataMulai, dataPanjang,
                         kanal, bitBaca, !le, false);
                 codec = float32 ? "float " + bit + "-bit"
                         : "PCM " + bit + "-bit";
                 break;
             }
             case "ulaw":
-                antar = MesinDekodePcm.bacaG711(b, dataMulai, dataPanjang, kanal, false);
+                antar = MesinDekodePcmSampel.bacaG711(b, dataMulai, dataPanjang, kanal, false);
                 codec = "mu-law"; break;
             case "alaw":
-                antar = MesinDekodePcm.bacaG711(b, dataMulai, dataPanjang, kanal, true);
+                antar = MesinDekodePcmSampel.bacaG711(b, dataMulai, dataPanjang, kanal, true);
                 codec = "A-law"; break;
             case "ima4":
                 antar = dekodeImaQt(b, dataMulai, dataPanjang, kanal);
@@ -270,113 +270,5 @@ final class MesinDekodePcmWadah {
                         + "' belum bisa didekode sendiri (coba jalur Android)");
         }
         return MesinDekodePcm.hasilStereo(antar, kanal, fs, "CAF " + codec, 0);
-    }
-
-    // ===== VOC =====
-
-    static MesinDekodePcm.Hasil dekodeVoc(byte[] b) throws IOException {
-        if (!MesinDekodePcm.teks(b, 0, "Creative Voice File") || b.length < 26)
-            throw new IOException("Bukan berkas VOC");
-        int kepala = MesinDekodePcm.le16(b, 20);
-        List<float[]> potongan = new ArrayList<>();
-        int fs = 0, kanal = 1, totalSampel = 0;
-        // Keadaan dari blok extended (8) untuk blok data berikut.
-        int fsBerikut = 0, kanalBerikut = 1, codecBerikut = -1, bitBerikut = 8;
-        int pos = kepala;
-        while (pos < b.length) {
-            int tipe = b[pos] & 0xFF;
-            if (tipe == 0) break;
-            if (pos + 4 > b.length) break;
-            int len = (b[pos + 1] & 0xFF) | ((b[pos + 2] & 0xFF) << 8)
-                    | ((b[pos + 3] & 0xFF) << 16);
-            int isi = pos + 4;
-            int isiPanjang = Math.min(len, b.length - isi);
-            if (isiPanjang < 0) break;
-            switch (tipe) {
-                case 1: { // data: pembagi laju + codec, atau lanjutan blok 8
-                    if (isiPanjang < 2) break;
-                    int pembagi = b[isi] & 0xFF;
-                    int codec = b[isi + 1] & 0xFF;
-                    int fsBlok, kanalBlok, bitBlok;
-                    if (codecBerikut >= 0) {
-                        fsBlok = fsBerikut; kanalBlok = kanalBerikut;
-                        codec = codecBerikut; bitBlok = bitBerikut;
-                        codecBerikut = -1;
-                    } else {
-                        fsBlok = 1000000 / (256 - pembagi);
-                        kanalBlok = 1; bitBlok = codec == 4 ? 16 : 8;
-                    }
-                    float[] s = bacaBlokVoc(b, isi + 2, isiPanjang - 2,
-                            codec, bitBlok);
-                    if (s != null) {
-                        if (fs == 0) { fs = fsBlok; kanal = kanalBlok; }
-                        potongan.add(s);
-                        totalSampel += s.length;
-                    }
-                    break;
-                }
-                case 2: { // lanjutan data, codec sama seperti sebelumnya
-                    float[] s = bacaBlokVoc(b, isi, isiPanjang, 0, 8);
-                    if (s != null) { potongan.add(s); totalSampel += s.length; }
-                    break;
-                }
-                case 8: { // extended: pembagi, codec, kanal-1
-                    if (isiPanjang < 4) break;
-                    int pembagi = MesinDekodePcm.le16(b, isi);
-                    codecBerikut = b[isi + 2] & 0xFF;
-                    kanalBerikut = (b[isi + 3] & 0xFF) + 1;
-                    bitBerikut = codecBerikut == 4 ? 16 : 8;
-                    fsBerikut = 256000000 / (65536 - pembagi) / kanalBerikut;
-                    break;
-                }
-                case 9: { // data baru: fs u32, bit, kanal, codec u16
-                    if (isiPanjang < 12) break;
-                    int fsBlok = MesinDekodePcm.le32(b, isi);
-                    int bitBlok = b[isi + 4] & 0xFF;
-                    int kanalBlok = b[isi + 5] & 0xFF;
-                    int codec = MesinDekodePcm.le16(b, isi + 6);
-                    float[] s = bacaBlokVoc(b, isi + 12, isiPanjang - 12,
-                            codec, bitBlok);
-                    if (s != null) {
-                        if (fs == 0) { fs = fsBlok; kanal = kanalBlok; }
-                        potongan.add(s);
-                        totalSampel += s.length;
-                    }
-                    break;
-                }
-                default:
-                    break; // hening/penanda/teks: lewati
-            }
-            pos = isi + len;
-        }
-        if (fs <= 0 || totalSampel == 0)
-            throw new IOException("VOC tanpa blok data yang bisa didekode");
-        float[] antar = new float[totalSampel];
-        int tulis = 0;
-        for (float[] s : potongan) {
-            System.arraycopy(s, 0, antar, tulis, s.length);
-            tulis += s.length;
-        }
-        return MesinDekodePcm.hasilStereo(antar, kanal, fs, "VOC PCM", 0);
-    }
-
-    /** Blok data VOC: codec 0 PCM8 tak bertanda, 4 PCM16, 6/7 G.711. */
-    private static float[] bacaBlokVoc(byte[] b, int mulai, int panjang,
-                                       int codec, int bit) {
-        if (panjang <= 0) return null;
-        switch (codec) {
-            case 0:
-                return MesinDekodePcm.bacaPcm(b, mulai, panjang, 1,
-                        bit == 16 ? 16 : 8, false, bit != 16);
-            case 4:
-                return MesinDekodePcm.bacaPcm(b, mulai, panjang, 1,
-                        16, false, false);
-            case 6:
-                return MesinDekodePcm.bacaG711(b, mulai, panjang, 1, true);
-            case 7:
-                return MesinDekodePcm.bacaG711(b, mulai, panjang, 1, false);
-            default:
-                return null; // ADPCM VOC 2/3/4-bit belum didekode
-        }
     }
 }

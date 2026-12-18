@@ -30,8 +30,8 @@ import java.util.Set;
  *    mengeditnya sebagai PCM tidak jujur dijanjikan.
  * 3. DIKENALI: ekstensi/kepala berkasnya dikenali sebagai audio
  *    (MIME benar untuk Bagikan/Buka dengan), tetapi belum ada
- *    dekoder yang terbukti di aplikasi ini (WMA, APE, WavPack,
- *    TTA, MPC, Shorten, RealAudio, DSD, DRM, tracker, dsb).
+ *    dekoder yang terbukti di aplikasi ini (OptimFROG, LA,
+ *    DRM, tracker lain, dsb).
  *    Berkas lapis 3 TIDAK diberi menu Putar/Edit palsu.
  *
  * Catatan ketergantungan perangkat: AC-3/E-AC-3/DTS dan ALAC
@@ -64,14 +64,22 @@ public final class MesinFormatAudio {
      *   khusus audio), 3ga (3GP khusus audio), ac3/eac3/ec3/dts
      *   (tergantung dekoder HP).
      * - Dekoder sendiri MesinDekodePcm: aiff/aif/aifc, au/snd,
-     *   caf, voc, w64, rf64, wav ADPCM/G.711/float/multikanal.
+     *   caf, voc (termasuk ADPCM Creative), w64, rf64, wav
+     *   ADPCM/G.711/GSM 6.10/float/multikanal, gsm mentah, mmf
+     *   (ADPCM Yamaha), spx (Speex NB/WB/UWB), dsf/dff/dsd,
+ *   tracker mod/xm/it/s3m,
+     *   pcm/raw mentah, mqa (inti FLAC), evrc mentah,
+ *   vqf (TwinVQ).
      */
     public static final Set<String> BISA_PUTAR = himpunan(
             "mp3", "mp2", "mp1", "mpa", "aac", "adts", "m4a", "m4b",
             "m4r", "alac", "ogg", "oga", "opus", "flac", "wav", "wave",
             "amr", "awb", "mid", "midi", "kar", "rmi", "mka", "weba",
             "3ga", "ac3", "eac3", "ec3", "dts", "aiff", "aif", "aifc",
-            "au", "snd", "caf", "voc", "w64", "rf64");
+            "au", "snd", "caf", "voc", "w64", "rf64",
+            "gsm", "mmf", "spx", "dsf", "dff", "dsd", "mod", "xm", "it",
+            "s3m", "pcm", "raw", "mqa", "evrc", "vqf",
+            "tta", "wv", "shn", "ape", "mac", "mpc", "mp+", "mpp", "tak");
 
     /**
      * Bisa dimuat editor audio menjadi PCM: semua BISA_PUTAR kecuali
@@ -93,22 +101,21 @@ public final class MesinFormatAudio {
      */
     public static final Set<String> DIKENALI_SAJA = himpunan(
             // Lossless lain: dekodernya belum ditulis sendiri.
-            "ape", "mac", "wv", "tta", "mpc", "mp+", "mpp", "shn",
-            "tak", "ofr", "ofs", "la", "aifc-ima",
-            // Lossy lama/berlisensi: tidak ada dekoder Android umum.
-            "wma", "ra", "ram", "rm", "spx", "gsm", "mmf", "dvf",
-            "msv", "oma", "aa3", "at3", "at9", "son", "qcp", "evrc",
-            "smv", "ivs", "vqf", "mp3pro",
-            // DSD / hi-res khusus.
-            "dsf", "dff", "dsd", "mqa",
+            // OptimFROG/LA formatnya tertutup tanpa spesifikasi.
+            "ofr", "ofs", "off", "la", "aifc-ima",
+            // Lossy lama/berlisensi: wadahnya diurai dan codec/DRM
+            // disebut apa adanya, dekodernya belum ditulis sendiri.
+            "wma", "asf", "ra", "ram", "rm", "dvf",
+            "msv", "oma", "aa3", "at3", "at9", "son", "qcp",
+            "smv", "ivs", "mp3pro",
             // Ber-DRM: memang tidak boleh dibuka aplikasi lain.
             "m4p", "aa", "aax", "aaxc",
-            // Tracker / chiptune / musik gim.
-            "mod", "xm", "it", "s3m", "mtm", "669", "far", "ult",
+            // Tracker lain / chiptune / musik gim.
+            "mtm", "669", "far", "ult",
             "sid", "spc", "nsf", "nsfe", "gbs", "hes", "kss", "ay",
             "vgm", "vgz", "psf", "psf2", "minipsf", "usf", "gsf",
-            // Mentah tanpa kepala: laju/kanal tidak diketahui.
-            "pcm", "raw", "sph", "nist", "ircam", "sf", "pvf",
+            // Mentah lain tanpa kepala yang jelas.
+            "sph", "nist", "ircam", "sf", "pvf",
             "fap", "wve", "txw", "prc", "htk");
 
     /** Semua ekstensi audio yang dikenali aplikasi ini. */
@@ -137,6 +144,25 @@ public final class MesinFormatAudio {
 
     public static boolean bisaEdit(String nama) {
         return BISA_EDIT.contains(ekstensi(nama));
+    }
+
+    /** Alasan jujur format dikenali ini belum bisa dibuka. */
+    public static String pesanBelumBisa(String ext) {
+        return MesinDekodeLanjut.pesanBelum(ext == null ? "" : ext);
+    }
+
+    /**
+     * Bisa putar menurut isi berkas (kepala sekitar 256 KB
+     * pertama): wadah campuran dinilai dari codec di dalamnya,
+     * bukan ekstensinya saja. Lihat MesinFormatAudioIsi.
+     */
+    public static boolean bisaPutarIsi(String nama, byte[] kepala) {
+        return MesinFormatAudioIsi.bisaPutarIsi(nama, kepala);
+    }
+
+    /** Bisa edit menurut isi berkas; MIDI hanya bisa diputar. */
+    public static boolean bisaEditIsi(String nama, byte[] kepala) {
+        return MesinFormatAudioIsi.bisaEditIsi(nama, kepala);
     }
 
     public static boolean dikenali(String nama) {
@@ -170,13 +196,15 @@ public final class MesinFormatAudio {
             {"ec3", "audio/eac3"}, {"dts", "audio/vnd.dts"},
             {"au", "audio/basic"}, {"snd", "audio/basic"},
             {"caf", "audio/x-caf"}, {"voc", "audio/x-voc"},
-            {"wma", "audio/x-ms-wma"}, {"ra", "audio/x-realaudio"},
+            {"wma", "audio/x-ms-wma"}, {"asf", "audio/x-ms-asf"}, {"ra", "audio/x-realaudio"},
             {"ram", "audio/x-pn-realaudio"}, {"rm", "audio/x-pn-realaudio"},
             {"ape", "audio/x-ape"}, {"mac", "audio/x-ape"},
             {"wv", "audio/x-wavpack"}, {"tta", "audio/x-tta"},
             {"mpc", "audio/x-musepack"}, {"mp+", "audio/x-musepack"},
             {"mpp", "audio/x-musepack"}, {"shn", "audio/x-shorten"},
-            {"tak", "audio/x-tak"}, {"dsf", "audio/x-dsf"},
+            {"tak", "audio/x-tak"}, {"ofr", "audio/x-ofr"},
+            {"ofs", "audio/x-ofs"}, {"off", "audio/x-off"},
+            {"la", "audio/x-la"}, {"dsf", "audio/x-dsf"},
             {"dff", "audio/x-dff"}, {"gsm", "audio/x-gsm"},
             {"mmf", "application/vnd.smaf"}, {"qcp", "audio/qcelp"},
             {"aa", "audio/audible"}, {"aax", "audio/vnd.audible.aax"},
@@ -184,6 +212,12 @@ public final class MesinFormatAudio {
             {"mod", "audio/x-mod"}, {"xm", "audio/x-xm"},
             {"it", "audio/x-it"}, {"s3m", "audio/x-s3m"},
             {"sid", "audio/prs.sid"},
+            {"spx", "audio/ogg"}, {"dvf", "audio/x-dvf"},
+            {"msv", "audio/x-msv"}, {"evrc", "audio/evrc"},
+            {"vqf", "audio/x-twinvq"}, {"aa3", "audio/x-oma"},
+            {"at3", "audio/ATRAC3"}, {"at9", "audio/ATRAC9"},
+            {"dsd", "audio/x-dsf"}, {"mqa", "audio/flac"},
+            {"pcm", "audio/x-raw"}, {"raw", "audio/x-raw"},
         };
         for (String[] p : isi) MIME.put(p[0], p[1]);
     }
@@ -222,7 +256,14 @@ public final class MesinFormatAudio {
             return "au";
         if (teks(k, 0, "caff")) return "caf";
         if (teks(k, 0, "Creative Voice File")) return "voc";
-        if (teks(k, 0, "RIFF") && teks(k, 8, "WAVE")) return "wav";
+        if (teks(k, 0, "RIFF") && teks(k, 8, "WAVE")) {
+            // WavPack 1-3 menyamar sebagai WAV: kepala wvpk
+            // di awal chunk data (byte 44 pada kepala baku).
+            // Jangan dibaca sebagai PCM (bunyi derau).
+            if (teks(k, 36, "data") && teks(k, 44, "wvpk"))
+                return "wv";
+            return "wav";
+        }
         if (teks(k, 0, "RF64") && teks(k, 8, "WAVE")) return "rf64";
         if (teks(k, 0, "RIFX") && teks(k, 8, "WAVE")) return "wav";
         // Wave64: GUID riff {72 69 66 66 2E 91 CF 11 ...}.
@@ -250,18 +291,40 @@ public final class MesinFormatAudio {
         // DTS: sync 0x7FFE8001 (atau terbalik byte).
         if (cocok(k, 0, 0x7F, 0xFE, 0x80, 0x01)
                 || cocok(k, 0, 0xFE, 0x7F, 0x01, 0x80)) return "dts";
-        if (teks(k, 0, "MAC ")) return "ape";
+        if (teks(k, 0, "MAC ") || teks(k, 0, "MACF")) return "ape";
         if (teks(k, 0, "wvpk")) return "wv";
         if (teks(k, 0, "TTA1")) return "tta";
         if (teks(k, 0, "MP+") || teks(k, 0, "MPCK")) return "mpc";
         if (teks(k, 0, "ajkg")) return "shn";
         if (teks(k, 0, "tBaK")) return "tak";
+        if (teks(k, 0, "OFRX")) return "off";
+        if (teks(k, 0, "OFR ") || teks(k, 0, "*RIFF")) return "ofr";
+        if (teks(k, 0, "LA0")) return "la";
         if (teks(k, 0, "DSD ")) return "dsf";
         if (teks(k, 0, "FRM8")) return "dff";
         if (teks(k, 0, ".ra")) return "ra";
         // ASF/WMA: GUID kepala ASF.
         if (cocok(k, 0, 0x30, 0x26, 0xB2, 0x75, 0x8E, 0x66, 0xCF, 0x11))
             return "wma";
+        if (teks(k, 0, "MMMD")) return "mmf";
+        if (teks(k, 0, "Extended Module:")) return "xm";
+        if (teks(k, 0, "IMPM")) return "it";
+        if (teks(k, 44, "SCRM")) return "s3m";
+        // MOD: tanda kanal di offset 1080.
+        if (k.length >= 1084) {
+            String tanda = new String(k, 1080, 4,
+                    StandardCharsets.US_ASCII);
+            if (tanda.equals("M.K.") || tanda.equals("M!K!")
+                    || tanda.equals("FLT4") || tanda.equals("FLT8")
+                    || tanda.endsWith("CHN") || tanda.endsWith("CH")
+                    || tanda.endsWith("CN"))
+                return "mod";
+        }
+        if (teks(k, 0, "RIFF") && teks(k, 8, "QLCM")) return "qcp";
+        if (teks(k, 0, "TWIN")) return "vqf";
+        if (teks(k, 0, ".RMF") || teks(k, 0, ".ra")) return "ra";
+        if (teks(k, 0, "MS_VOICE")) return "dvf";
+        if (mengandung(k, "EA3") && mengandung(k, "ea3")) return "oma";
         // MP4/M4A: merek ftyp audio.
         if (k.length >= 12 && teks(k, 4, "ftyp")) {
             String merek = new String(k, 8, 4, StandardCharsets.US_ASCII);

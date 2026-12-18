@@ -269,7 +269,7 @@ abstract class BerkasKategori extends BerkasPenjelajah {
     void bukaKategori(File f) {
         if (f.isDirectory()) { muatFolderKategori(f); return; }
         String ext = ekstensi(f);
-        if (EXT_AUDIO.contains(ext)) {
+        if (audioBisaPutar(f)) {
             putarLewatMini(f);
         } else if (EXT_GAMBAR.contains(ext)) {
             bukaEditor(EditorFotoActivity.class, f);
