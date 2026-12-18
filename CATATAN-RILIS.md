@@ -1,0 +1,1 @@
+PLA Manajer Mandiri update kali ini: pla-Manager dibangun ulang dari nol tanpa pustaka orang lain — manajer berkas, pemutar musik, editor audio, pengubah suara, equalizer dan crossover, editor foto, editor video, PDF, editor teks, ZIP, manajer aplikasi.
