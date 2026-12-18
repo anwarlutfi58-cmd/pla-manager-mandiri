@@ -436,10 +436,14 @@ public final class MesinBerkas {
         return s.substring(buka);
     }
 
+    // Batas nama kunci wajib: /O tidak boleh cocok dengan /OE, /U
+    // dengan /UE, /P dengan /Perms, /Type dengan /Type1, dsb.
+    private static final String BATAS_KUNCI = "(?![A-Za-z0-9_.\\-])";
+
     private static int[] refDariKamus(String kamus, String kunci) {
         if (kamus == null) return null;
-        Matcher m = Pattern.compile("/" + kunci + "\\s+(\\d+)\\s+(\\d+)\\s+R\\b")
-                .matcher(kamus);
+        Matcher m = Pattern.compile("/" + kunci + BATAS_KUNCI
+                + "\\s+(\\d+)\\s+(\\d+)\\s+R\\b").matcher(kamus);
         if (!m.find()) return null;
         try {
             return new int[]{Integer.parseInt(m.group(1)), Integer.parseInt(m.group(2))};
@@ -448,22 +452,23 @@ public final class MesinBerkas {
 
     private static int intDariKamus(String kamus, String kunci, int bawaan) {
         if (kamus == null) return bawaan;
-        Matcher m = Pattern.compile("/" + kunci + "\\s+(-?\\d+)(?!\\s+\\d+\\s+R\\b)")
-                .matcher(kamus);
+        Matcher m = Pattern.compile("/" + kunci + BATAS_KUNCI
+                + "\\s+(-?\\d+)(?!\\s+\\d+\\s+R\\b)").matcher(kamus);
         if (!m.find()) return bawaan;
         try { return Integer.parseInt(m.group(1)); } catch (Exception e) { return bawaan; }
     }
 
     private static String namaDariKamus(String kamus, String kunci) {
         if (kamus == null) return "";
-        Matcher m = Pattern.compile("/" + kunci + "\\s*/([A-Za-z0-9_.\\-]+)").matcher(kamus);
+        Matcher m = Pattern.compile("/" + kunci + BATAS_KUNCI
+                + "\\s*/([A-Za-z0-9_.\\-]+)").matcher(kamus);
         return m.find() ? m.group(1) : "";
     }
 
     /** Byte string PDF (literal atau hex) untuk kunci di kamus. */
     private static byte[] stringDariKamus(String kamus, String kunci) {
         if (kamus == null) return null;
-        Matcher m = Pattern.compile("/" + kunci + "\\s*").matcher(kamus);
+        Matcher m = Pattern.compile("/" + kunci + BATAS_KUNCI + "\\s*").matcher(kamus);
         if (!m.find()) return null;
         int i = m.end();
         if (i >= kamus.length()) return null;
@@ -584,7 +589,17 @@ public final class MesinBerkas {
         KonteksSandi ctx = new KonteksSandi();
         ctx.v = intDariKamus(kamusEnc, "V", 0);
         ctx.r = intDariKamus(kamusEnc, "R", 0);
+        // String di kamus enkripsi sendiri (/O /U /OE /UE /Perms)
+        // tidak terenkripsi dan tidak boleh didekripsi: catat nomor
+        // objeknya dari trailer maupun kamus xref stream (hibrida),
+        // supaya tulisUlang membuang objek itu apa adanya.
         int[] refEnc = refDariKamus(kamusTrailer(pdf, objek), "Encrypt");
+        if (refEnc == null)
+            for (Objek o : objek.values())
+                if ("XRef".equals(namaDariKamus(o.kamus, "Type"))) {
+                    refEnc = refDariKamus(o.kamus, "Encrypt");
+                    if (refEnc != null) break;
+                }
         if (refEnc != null) ctx.nomorObjekEnkripsi = refEnc[0];
         byte[] id = idBerkasPdf(pdf, objek);
         byte[] o = stringDariKamus(kamusEnc, "O");
@@ -780,17 +795,23 @@ public final class MesinBerkas {
         if (metode.equals("V2")) {
             return rc4(kunciObjek(o, ctx, false), data);
         }
-        if (metode.equals("AESV2")) {
+        if (metode.equals("AESV2") || metode.equals("AESV3")) {
+            // AESV2/AESV3: IV 16 byte di depan + isi kelipatan 16
+            // (bantalan PKCS7), jadi minimum 32 byte. String kosong/
+            // pendek yang ditinggal polos sebagian penulis diterima
+            // apa adanya; yang >= 32 tetapi bukan kelipatan 16 tidak
+            // mungkin ciphertext AES — laporkan apa adanya, jangan
+            // diteruskan ke cipher jadi pesan yang menyesatkan.
             if (data.length < 32) return data;
+            if ((data.length - 16) % 16 != 0)
+                throw new IOException("Data " + metode + " objek " + o.nomor
+                        + " rusak: " + data.length
+                        + " byte, sesudah IV 16 byte sisanya bukan kelipatan 16.");
             byte[] iv = Arrays.copyOf(data, 16);
             byte[] isi = Arrays.copyOfRange(data, 16, data.length);
-            return aesCbc(kunciObjek(o, ctx, true), iv, isi, false, true);
-        }
-        if (metode.equals("AESV3")) {
-            if (data.length < 32) return data;
-            byte[] iv = Arrays.copyOf(data, 16);
-            byte[] isi = Arrays.copyOfRange(data, 16, data.length);
-            return aesCbc(ctx.kunciBerkas, iv, isi, false, true);
+            byte[] kunci = metode.equals("AESV2")
+                    ? kunciObjek(o, ctx, true) : ctx.kunciBerkas;
+            return aesCbc(kunci, iv, isi, false, true);
         }
         throw new IOException("Metode enkripsi PDF tidak didukung: " + metode);
     }
@@ -806,7 +827,20 @@ public final class MesinBerkas {
                 Math.min(ctx.panjangKunci + 5, 16));
     }
 
-    /** Dekripsi string-string di kamus objek (di luar aliran). */
+    /**
+     * Dekripsi string-string di kamus objek (di luar aliran), per
+     * objek dengan kunci objeknya. Yang didekripsi hanya string
+     * sungguhan — literal "(...)" dan hex "<...>" satu kurung sudut.
+     * Pembatas kamus "<<"/">>" bukan string: "<" kedua dari "<<"
+     * diikuti spasi/nama, dan memperlakukannya sebagai awal string
+     * hex membuat seluruh isi kamus sampai ">" pertama ter-hex-decode
+     * jadi byte sampah lalu gagal AES (bukan kelipatan 16) atau,
+     * untuk kamus pendek/RC4, diam-diam merusak kamus. Komentar "%"
+     * sampai akhir baris juga bukan string. String di kamus
+     * enkripsi tidak sampai ke sini (objeknya dibuang di
+     * tulisUlangTanpaEnkripsi), /ID trailer tidak pernah diproses,
+     * dan /Contents tanda tangan tidak terenkripsi (spesifikasi).
+     */
     private static String dekripsiStringKamus(String kamus, Objek o, KonteksSandi ctx)
             throws IOException {
         boolean tandaTangan = kamus.contains("/ByteRange");
@@ -815,11 +849,28 @@ public final class MesinBerkas {
         int i = 0;
         while (i < kamus.length()) {
             char c = kamus.charAt(i);
-            if (c == '/') {
+            char d = i + 1 < kamus.length() ? kamus.charAt(i + 1) : '\0';
+            if (c == '<' && d == '<') {
+                hasil.append("<<");
+                namaTerakhir = "";
+                i += 2;
+            } else if (c == '>' && d == '>') {
+                hasil.append(">>");
+                namaTerakhir = "";
+                i += 2;
+            } else if (c == '%') {
+                int akhirBaris = i;
+                while (akhirBaris < kamus.length()
+                        && kamus.charAt(akhirBaris) != '\n'
+                        && kamus.charAt(akhirBaris) != '\r') akhirBaris++;
+                hasil.append(kamus, i, akhirBaris);
+                namaTerakhir = "";
+                i = akhirBaris;
+            } else if (c == '/') {
                 int j = i + 1;
                 while (j < kamus.length()
                         && !Character.isWhitespace(kamus.charAt(j))
-                        && "/<>[](){}".indexOf(kamus.charAt(j)) < 0) j++;
+                        && "/<>[](){}%".indexOf(kamus.charAt(j)) < 0) j++;
                 namaTerakhir = kamus.substring(i + 1, j);
                 hasil.append(kamus, i, j);
                 i = j;
@@ -833,8 +884,9 @@ public final class MesinBerkas {
                             .append(byteKeHex(dekripsiData(mentah, o, ctx, false)))
                             .append('>');
                 }
+                namaTerakhir = "";
                 i = akhir[0];
-            } else if (c == '<' && i + 1 < kamus.length() && kamus.charAt(i + 1) != '<') {
+            } else if (c == '<') {
                 int tutup = kamus.indexOf('>', i);
                 if (tutup < 0) { hasil.append(kamus.substring(i)); break; }
                 byte[] mentah = hexKeByte(kamus.substring(i + 1, tutup));
@@ -845,9 +897,11 @@ public final class MesinBerkas {
                             .append(byteKeHex(dekripsiData(mentah, o, ctx, false)))
                             .append('>');
                 }
+                namaTerakhir = "";
                 i = tutup + 1;
             } else {
                 hasil.append(c);
+                if (!Character.isWhitespace(c)) namaTerakhir = "";
                 i++;
             }
         }
