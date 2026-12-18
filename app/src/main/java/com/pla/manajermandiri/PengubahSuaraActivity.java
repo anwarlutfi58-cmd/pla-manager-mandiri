@@ -71,7 +71,7 @@ public class PengubahSuaraActivity extends Activity {
                             .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).build())
                     .setBufferSizeInBytes(hasil.length * 4)
                     .setTransferMode(AudioTrack.MODE_STATIC).build();
-            t.write(hasil, 0, hasil.length);
+            t.write(hasil, 0, hasil.length, AudioTrack.WRITE_BLOCKING);
             t.play();
             try { Thread.sleep(hasil.length / 2 * 1000L / fs + 300); } catch (Exception ignored) {}
             t.release();

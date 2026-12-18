@@ -86,7 +86,7 @@ public class EqualizerActivity extends Activity {
                             2, true, 32, false, 0, false, 0, true);
                     dp = new DynamicsProcessing(0, 0, cfg.build());
                 }
-                DynamicsProcessing.Eq eq = dp.getPreEq();
+                DynamicsProcessing.Eq eq = dp.getPreEqByChannelIndex(0);
                 for (int i = 0; i < Math.min(32, eq.getBandCount()); i++) {
                     DynamicsProcessing.EqBand band = eq.getBand(i);
                     band.setCutoffFrequency((float) FREK_ISO[i]);
