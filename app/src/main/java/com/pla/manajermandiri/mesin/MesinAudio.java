@@ -757,7 +757,8 @@ public final class MesinAudio {
             for (int t = k + 1; t <= k + 3 && t < jumlahBingkai; t++) {
                 BingkaiAnalisis bT = cincin[t % cincin.length];
                 if (bT != null && bT.transien && p < t) {
-                    BingkaiAnalisis ref = cincin[(t - 3) % cincin.length];
+                    BingkaiAnalisis ref = t >= 3
+                            ? cincin[(t - 3) % cincin.length] : null;
                     if (ref != null)
                         for (int ch = 0; ch < 2; ch++)
                             for (int b = 0; b < bins; b++)
