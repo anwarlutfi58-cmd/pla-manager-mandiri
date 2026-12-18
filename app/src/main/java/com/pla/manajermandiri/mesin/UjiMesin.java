@@ -391,6 +391,26 @@ public final class UjiMesin {
             double energi = Math.sqrt(re * re + im * im) / 4410;
             cek(energi > 500, "nada " + j[1] + " Hz berbunyi di " + (int) j[0] + " ms energi " + (int) energi);
         }
+
+        // --- Alat editor lama: karaoke, tukar kanal, kompresor, eko ---
+        float[] stereo = new float[44100 * 2];
+        for (int i = 0; i < 44100; i++) {
+            double v = Math.sin(2 * Math.PI * 440 * i / 44100.0) * 0.8;
+            stereo[i * 2] = (float) v; stereo[i * 2 + 1] = (float) v;
+        }
+        cek(MesinAudio.rms(MesinAudio.karaoke(stereo)) < 0.001,
+                "karaoke menghilangkan vokal tengah");
+        float[] tukar = MesinAudio.tukarKanal(new float[]{1, 2, 3, 4});
+        cek(tukar[0] == 2 && tukar[1] == 1, "tukar kanal kiri-kanan");
+        cek(MesinAudio.puncak(MesinAudio.kompresor(stereo, 44100, -30, 5.5))
+                < MesinAudio.puncak(stereo), "kompresor menekan puncak");
+        cek(MesinAudio.puncak(MesinAudio.limiter(stereo, -6)) <= 0.51,
+                "limiter menahan ceiling");
+        float[] eko = MesinAudio.eko(stereo, 44100, 100, 50);
+        cek(eko.length == stereo.length && MesinAudio.rms(eko) > 0,
+                "eko berbunyi");
+        cek(Math.abs(MesinAudio.loudnessDb(MesinAudio.normalisasi(stereo, -14)) + 14) < 3,
+                "normalisasi loudness mendekati target");
         System.out.println("SEMUA UJI MESIN LULUS: " + lulus);
     }
 }

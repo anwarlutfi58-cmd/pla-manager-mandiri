@@ -268,4 +268,161 @@ public final class MesinAudio {
         double power = s1 * s1 + s2 * s2 - coeff * s1 * s2;
         return Math.sqrt(Math.max(0, power)) / Math.max(1, n);
     }
+
+    // ===== Alat-alat editor lama, mesin sendiri =====
+    public static float[] panning(float[] in, double posisi) { // -100..100
+        double p = Math.max(-1, Math.min(1, posisi / 100.0));
+        double gl = Math.sqrt((1 - p) / 2) * Math.sqrt(2), gr = Math.sqrt((1 + p) / 2) * Math.sqrt(2);
+        float[] out = new float[in.length];
+        for (int i = 0; i + 1 < in.length; i += 2) {
+            out[i] = (float) (in[i] * Math.min(1, gl));
+            out[i + 1] = (float) (in[i + 1] * Math.min(1, gr));
+        }
+        return out;
+    }
+    public static float[] pelebaranStereo(float[] in, double persen) {
+        double k = 1 + persen / 100.0;
+        float[] out = new float[in.length];
+        for (int i = 0; i + 1 < in.length; i += 2) {
+            double mid = (in[i] + in[i + 1]) / 2.0, side = (in[i] - in[i + 1]) / 2.0 * k;
+            out[i] = (float) (mid + side); out[i + 1] = (float) (mid - side);
+        }
+        return out;
+    }
+    public static float[] tukarKanal(float[] in) {
+        float[] out = new float[in.length];
+        for (int i = 0; i + 1 < in.length; i += 2) { out[i] = in[i + 1]; out[i + 1] = in[i]; }
+        return out;
+    }
+    /** Karaoke: kurangi vokal tengah (selisih kanal). */
+    public static float[] karaoke(float[] in) {
+        float[] out = new float[in.length];
+        for (int i = 0; i + 1 < in.length; i += 2) {
+            float d = (in[i] - in[i + 1]) / 2f;
+            out[i] = d; out[i + 1] = -d;
+        }
+        return out;
+    }
+    public static float[] kompresor(float[] in, int fs, double ambangDb, double rasio) {
+        double ambang = Math.pow(10, ambangDb / 20.0);
+        float[] out = new float[in.length];
+        double env = 0, serang = Math.exp(-1.0 / (0.010 * fs)), lepas = Math.exp(-1.0 / (0.100 * fs));
+        for (int i = 0; i + 1 < in.length; i += 2) {
+            double m = Math.max(Math.abs(in[i]), Math.abs(in[i + 1]));
+            env = m > env ? serang * env + (1 - serang) * m : lepas * env + (1 - lepas) * m;
+            double g = 1;
+            if (env > ambang && env > 0) {
+                double lebihDb = 20 * Math.log10(env / ambang);
+                g = Math.pow(10, (-lebihDb * (1 - 1.0 / Math.max(1, rasio))) / 20.0);
+            }
+            out[i] = (float) (in[i] * g); out[i + 1] = (float) (in[i + 1] * g);
+        }
+        return out;
+    }
+    public static float[] gerbangNoise(float[] in, int fs, double persen) {
+        double ambang = 0.001 + persen / 100.0 * 0.05;
+        float[] out = new float[in.length];
+        double env = 0, lepas = Math.exp(-1.0 / (0.050 * fs));
+        for (int i = 0; i + 1 < in.length; i += 2) {
+            double m = Math.max(Math.abs(in[i]), Math.abs(in[i + 1]));
+            env = Math.max(m, lepas * env);
+            double g = env < ambang ? env / ambang : 1;
+            out[i] = (float) (in[i] * g); out[i + 1] = (float) (in[i + 1] * g);
+        }
+        return out;
+    }
+    public static float[] limiter(float[] in, double ceilingDb) {
+        double c = Math.pow(10, ceilingDb / 20.0);
+        float[] out = new float[in.length];
+        for (int i = 0; i < in.length; i++)
+            out[i] = (float) (c * Math.tanh(in[i] / c));
+        return out;
+    }
+    /** Normalisasi loudness pendekatan RMS ke target dBFS. */
+    public static float[] normalisasi(float[] in, double targetDb) {
+        double r = rms(in);
+        if (r <= 0) return in;
+        double g = Math.pow(10, targetDb / 20.0) / r;
+        double puncakBaru = puncak(in) * g;
+        if (puncakBaru > 0.89) g *= 0.89 / puncakBaru;
+        float[] out = new float[in.length];
+        for (int i = 0; i < in.length; i++) out[i] = (float) (in[i] * g);
+        return out;
+    }
+    public static double loudnessDb(float[] in) {
+        double r = rms(in);
+        return r <= 0 ? -70 : 20 * Math.log10(r);
+    }
+    /** Eko: ulangan terpisah dari gema ruangan. */
+    public static float[] eko(float[] in, int fs, int tundaMs, double umpanBalikPersen) {
+        int tunda = Math.max(1, fs * tundaMs / 1000) * 2;
+        double fb = Math.max(0, Math.min(0.9, umpanBalikPersen / 100.0));
+        float[] out = new float[in.length];
+        for (int i = 0; i < in.length; i++) {
+            double v = in[i] + (i >= tunda ? out[i - tunda] * fb : 0);
+            out[i] = (float) v;
+        }
+        return out;
+    }
+    /** Bandpass kasar untuk efek telepon/radio. */
+    public static float[] bandpass(float[] in, int fs, double rendah, double tinggi) {
+        double[] db = new double[5];
+        // pakai equalizer 5 pita: redam di luar wilayah
+        db[0] = rendah > 200 ? -15 : 0; db[1] = rendah > 400 ? -12 : 0;
+        db[3] = tinggi < 6000 ? -12 : 0; db[4] = tinggi < 8000 ? -15 : 0;
+        return equalizer(in, fs, db);
+    }
+    public static float[] highPass(float[] in, int fs) {
+        return bandpass(in, fs, 300, 20000);
+    }
+    /** Kurangi desis: gerbang lembut + redam tinggi sedikit. */
+    public static float[] kurangiDesis(float[] in, int fs) {
+        return gerbangNoise(bandpass(in, fs, 20, 12000), fs, 30);
+    }
+    public static float[] deEsser(float[] in, int fs) {
+        double[] db = {0, 0, 0, -6, -9};
+        return equalizer(in, fs, db);
+    }
+    /** Hapus hening panjang di awal/akhir dan tengah > 1 detik. */
+    public static float[] hapusHening(float[] in, int fs) {
+        int sampel = in.length / 2, blok = Math.max(1, fs / 10);
+        java.util.List<Float> out = new java.util.ArrayList<>();
+        int hening = 0;
+        for (int b = 0; b * blok < sampel; b++) {
+            double m = 0;
+            int mulai = b * blok, akhir = Math.min(sampel, mulai + blok);
+            for (int i = mulai; i < akhir; i++)
+                m = Math.max(m, Math.max(Math.abs(in[i * 2]), Math.abs(in[i * 2 + 1])));
+            if (m < 0.003) { hening++; if (hening > 10) continue; }
+            else hening = 0;
+            for (int i = mulai; i < akhir; i++) { out.add(in[i * 2]); out.add(in[i * 2 + 1]); }
+        }
+        float[] hasil = new float[out.size()];
+        for (int i = 0; i < out.size(); i++) hasil[i] = out.get(i);
+        return hasil;
+    }
+    /** 8D: suara berputar kiri-kanan. */
+    public static float[] delapanD(float[] in, int fs, double hz) {
+        float[] out = new float[in.length];
+        for (int i = 0; i + 1 < in.length; i += 2) {
+            double t = (i / 2.0) / fs;
+            double p = Math.sin(2 * Math.PI * hz * t);
+            out[i] = (float) (in[i] * (0.5 + 0.5 * (1 - p) / 1) * 0.9);
+            out[i + 1] = (float) (in[i + 1] * (0.5 + 0.5 * (1 + p) / 1) * 0.9);
+        }
+        return out;
+    }
+    /** Chorus lembut: salinan tertunda berayun dicampur. */
+    public static float[] chorus(float[] in, int fs) {
+        float[] out = new float[in.length];
+        for (int i = 0; i + 1 < in.length; i += 2) {
+            double t = (i / 2.0) / fs;
+            int tunda = (int) ((0.015 + 0.007 * Math.sin(2 * Math.PI * 0.8 * t)) * fs) * 2;
+            float cl = i >= tunda ? in[i - tunda] : 0;
+            float cr = i + 1 >= tunda ? in[i + 1 - tunda] : 0;
+            out[i] = in[i] * 0.7f + cl * 0.3f;
+            out[i + 1] = in[i + 1] * 0.7f + cr * 0.3f;
+        }
+        return out;
+    }
 }

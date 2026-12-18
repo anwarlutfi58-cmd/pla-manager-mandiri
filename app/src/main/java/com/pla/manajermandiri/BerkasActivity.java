@@ -31,6 +31,7 @@ import java.util.concurrent.Executors;
 public class BerkasActivity extends Activity {
     LinearLayout isi;
     File folder;
+    File akar;
     String kategori;
     final Set<String> ditandai = new HashSet<>();
     static final List<String> papanSalin = new ArrayList<>();
@@ -48,16 +49,16 @@ public class BerkasActivity extends Activity {
         String pathAwal = getIntent().getStringExtra("path");
         folder = pathAwal != null ? new File(pathAwal)
                 : Environment.getExternalStorageDirectory();
+        akar = folder;
         isi = new LinearLayout(this);
         setContentView(Ui.layar(this, isi));
         tampil();
     }
     protected void onDestroy() { generasi++; latar.shutdownNow(); super.onDestroy(); }
     public void onBackPressed() {
-        if (kategori == null && folder != null && folder.getParentFile() != null
-                && !folder.equals(Environment.getExternalStorageDirectory())
-                && !folder.equals(Penyimpanan.akarSd(this))
-                && folder.getAbsolutePath().startsWith("/storage")) {
+        if (kategori == null && folder != null && akar != null
+                && !folder.equals(akar) && folder.getParentFile() != null
+                && folder.getAbsolutePath().startsWith(akar.getAbsolutePath())) {
             folder = folder.getParentFile(); tampil();
         } else super.onBackPressed();
     }
@@ -127,16 +128,19 @@ public class BerkasActivity extends Activity {
         Map<File, Long> kunciMap = new HashMap<>();
         for (File f : hasil) {
             dirMap.put(f, f.isDirectory());
-            kunciMap.put(f, urut == 1 ? f.length() : urut == 2 ? f.lastModified() : 0L);
+            kunciMap.put(f, urut >= 4 ? f.length() : urut >= 2 ? f.lastModified() : 0L);
         }
         hasil.sort((a, b2) -> {
             boolean da = dirMap.get(a), db = dirMap.get(b2);
             if (da != db) return da ? -1 : 1;
-            if (urut != 0) {
-                int cmp = Long.compare(kunciMap.get(b2), kunciMap.get(a));
+            if (urut >= 2) {
+                int cmp = (urut == 2 || urut == 4)
+                        ? Long.compare(kunciMap.get(b2), kunciMap.get(a))
+                        : Long.compare(kunciMap.get(a), kunciMap.get(b2));
                 if (cmp != 0) return cmp;
             }
-            return a.getName().compareToIgnoreCase(b2.getName());
+            int nama = a.getName().compareToIgnoreCase(b2.getName());
+            return urut == 1 ? -nama : nama;
         });
         return hasil;
     }
@@ -145,7 +149,7 @@ public class BerkasActivity extends Activity {
         final int gen = ++generasi;
         halamanTampil = 1;
         isi.removeAllViews();
-        Ui.judul(this, isi, kategori != null ? "Kategori " + kategori : folder.getAbsolutePath());
+        kepala();
         Ui.teks(this, isi, "Memuat, tunggu sebentar");
         latar.execute(() -> {
             try {
@@ -161,8 +165,7 @@ public class BerkasActivity extends Activity {
                 runOnUiThread(() -> {
                     if (gen != generasi || isFinishing()) return;
                     isi.removeAllViews();
-                    Ui.judul(this, isi, kategori != null
-                            ? "Kategori " + kategori : folder.getAbsolutePath());
+                    kepala();
                     Ui.teks(this, isi, e.getMessage());
                     Ui.tombol(this, isi, "Segarkan", v -> tampil());
                 });
@@ -170,23 +173,55 @@ public class BerkasActivity extends Activity {
         });
     }
 
+    String namaAkar() {
+        if (akar == null) return "Memori Telepon";
+        if (akar.equals(Environment.getExternalStorageDirectory())) return "Memori Telepon";
+        File sd = Penyimpanan.akarSd(this);
+        if (sd != null && akar.equals(sd)) return "Kartu SD";
+        return akar.getName();
+    }
+    String namaKategori() {
+        if (kategori == null) return namaAkar();
+        switch (kategori) {
+            case "gambar": return "Gambar";
+            case "audio": return "Audio";
+            case "video": return "Video";
+            case "dokumen": return "Dokumen";
+            case "unduhan": return "Download";
+            default: return kategori;
+        }
+    }
+    /** Kepala persis lama: breadcrumb Beranda > akar > folder.
+     *  Memori Telepon dibuka = khusus memori telepon, Kartu SD =
+     *  khusus kartu SD, kategori = khusus kategori itu. Tidak ada
+     *  tombol penyimpanan/kategori lain tercampur di dalamnya. */
+    void kepala() {
+        if (kategori != null) { Ui.judul(this, isi, namaKategori()); return; }
+        Ui.tombol(this, isi, "Ke Beranda", v -> finish());
+        // rantai dari akar ke folder sekarang
+        List<File> rantai = new ArrayList<>();
+        File f = folder;
+        while (f != null && akar != null
+                && f.getAbsolutePath().startsWith(akar.getAbsolutePath())) {
+            rantai.add(0, f);
+            if (f.equals(akar)) break;
+            f = f.getParentFile();
+        }
+        if (rantai.isEmpty()) rantai.add(folder);
+        for (int i = 0; i < rantai.size(); i++) {
+            File tingkat = rantai.get(i);
+            String label = i == 0 ? namaAkar() : tingkat.getName();
+            if (i == rantai.size() - 1) {
+                android.widget.TextView t = Ui.judul(this, isi, label);
+                t.setContentDescription(label + ", folder saat ini");
+            } else {
+                Ui.tombol(this, isi, "Ke " + label, v -> { folder = tingkat; tampil(); });
+            }
+        }
+    }
     void gambar() {
         isi.removeAllViews();
-        Ui.judul(this, isi, kategori != null ? "Kategori " + kategori : folder.getAbsolutePath());
-        if (kategori == null) {
-            Ui.tombol(this, isi, "Memori Telepon", v -> {
-                folder = Environment.getExternalStorageDirectory(); tampil(); });
-            Ui.tombol(this, isi, "Kartu SD", v -> {
-                File sd = Penyimpanan.akarSd(this);
-                if (sd != null) { folder = sd; tampil(); }
-                else Ui.toast(this, "Kartu SD tidak ditemukan");
-            });
-            for (String k : new String[]{"audio", "video", "gambar", "dokumen", "unduhan"})
-                Ui.tombol(this, isi, "Kategori " + k, v -> {
-                    Intent i = new Intent(this, BerkasActivity.class);
-                    i.putExtra("kategori", k); startActivity(i);
-                });
-        }
+        kepala();
         EditText kolomCari = new EditText(this);
         kolomCari.setHint("Kolom pencarian");
         kolomCari.setContentDescription("Kolom pencarian");
@@ -194,31 +229,38 @@ public class BerkasActivity extends Activity {
         isi.addView(kolomCari);
         Ui.tombol(this, isi, "Cari", v -> { cari = kolomCari.getText().toString(); tampil(); });
         Ui.tombol(this, isi, "Segarkan", v -> { tampil(); Ui.toast(this, "Disegarkan"); });
-        Ui.tombol(this, isi, "Urutkan: " + (urut == 0 ? "nama" : urut == 1 ? "ukuran" : "tanggal"),
-                v -> { urut = (urut + 1) % 3; tampil(); });
+        Ui.tombol(this, isi, "Sortir Berdasarkan", v -> {
+            String[] opsi = {"Nama (A-Z)", "Nama (Z-A)", "Tanggal (Terbaru)",
+                    "Tanggal (Terlama)", "Ukuran (Terbesar)", "Ukuran (Terkecil)"};
+            new AlertDialog.Builder(this).setTitle("Sortir Berdasarkan")
+                    .setSingleChoiceItems(opsi, urut, (d, w) -> { urut = w; d.dismiss(); tampil(); })
+                    .setNegativeButton("Batal", null).show();
+        });
         if (kategori == null)
-            Ui.tombol(this, isi, "Buat Folder", v -> dialogTeks("Nama folder baru", nama -> {
+            Ui.tombol(this, isi, "Buat Baru", v -> dialogTeks("Buat Baru", nama -> {
                 if (new File(folder, nama).mkdirs()) { Ui.nadaSelesai(this); tampil(); }
                 else Ui.toast(this, "Gagal membuat folder");
             }));
-        if (!papanSalin.isEmpty())
+        if (!papanSalin.isEmpty() && kategori == null) {
             Ui.tombol(this, isi, "Tempel (" + papanSalin.size() + " berkas)", v -> tempel());
+            Ui.tombol(this, isi, "Batalkan", v -> { papanSalin.clear(); gambar(); });
+        }
         Ui.teks(this, isi, daftarPenuh.size() + " berkas");
-        Ui.tombol(this, isi, "Tandai Semua", v -> {
+        Ui.tombol(this, isi, "Tandai Semua (" + ditandai.size() + ")", v -> {
             if (ditandai.size() == daftarPenuh.size()) ditandai.clear();
             else for (File f : daftarPenuh) ditandai.add(f.getAbsolutePath());
             gambar();
         });
         if (!ditandai.isEmpty()) {
-            Ui.tombol(this, isi, "Salin yang ditandai (" + ditandai.size() + ")", v -> {
+            Ui.tombol(this, isi, "Salin", v -> {
                 papanSalin.clear(); papanSalin.addAll(ditandai); papanPindah = false;
                 Ui.toast(this, ditandai.size() + " berkas disalin, buka folder tujuan lalu Tempel");
             });
-            Ui.tombol(this, isi, "Pindah yang ditandai (" + ditandai.size() + ")", v -> {
+            Ui.tombol(this, isi, "Pindahkan", v -> {
                 papanSalin.clear(); papanSalin.addAll(ditandai); papanPindah = true;
                 Ui.toast(this, "Buka folder tujuan lalu Tempel");
             });
-            Ui.tombol(this, isi, "Hapus yang ditandai (" + ditandai.size() + ")", v ->
+            Ui.tombol(this, isi, "Hapus", v ->
                     konfirmasi("Hapus " + ditandai.size() + " berkas?", () -> {
                         for (String p : ditandai) hapusRekursif(new File(p));
                         ditandai.clear(); Ui.nadaSelesai(this); tampil();
@@ -258,6 +300,12 @@ public class BerkasActivity extends Activity {
             PemutarService.posisi = pos;
             PemutarService.mulai(this, "putar");
             startActivity(new Intent(this, PemutarActivity.class));
+        } else if (n.matches(".*\\.(jpg|jpeg|png|webp|gif|bmp)$")) {
+            Intent i = new Intent(this, EditorFotoActivity.class);
+            i.putExtra("path", f.getAbsolutePath()); startActivity(i);
+        } else if (n.matches(".*\\.(mp4|mkv|webm|3gp|mov)$")) {
+            Intent i = new Intent(this, EditorVideoActivity.class);
+            i.putExtra("path", f.getAbsolutePath()); startActivity(i);
         } else if (n.endsWith(".txt")) {
             Intent i = new Intent(this, TeksActivity.class);
             i.putExtra("path", f.getAbsolutePath()); startActivity(i);
@@ -270,26 +318,27 @@ public class BerkasActivity extends Activity {
         } else menuBerkas(f);
     }
     void menuBerkas(File f) {
-        String[] menu = {"Tandai / lepas tanda", "Ubah nama", "Sembunyikan", "Hapus", "Bagikan"};
+        String[] menu = {"Tandai", "Salin", "Pindahkan", "Ganti Nama", "Hapus", "Lainnya"};
         new AlertDialog.Builder(this).setTitle(f.getName())
                 .setItems(menu, (d, w) -> {
                     if (w == 0) {
                         if (!ditandai.remove(f.getAbsolutePath())) ditandai.add(f.getAbsolutePath());
                         gambar();
-                    } else if (w == 1) dialogTeks("Nama baru", nama -> {
+                    } else if (w == 1) {
+                        papanSalin.clear(); papanSalin.add(f.getAbsolutePath());
+                        papanPindah = false; Ui.toast(this, "Disalin: " + f.getName()); gambar();
+                    } else if (w == 2) {
+                        papanSalin.clear(); papanSalin.add(f.getAbsolutePath());
+                        papanPindah = true; Ui.toast(this, "Siap pindah: " + f.getName()); gambar();
+                    } else if (w == 3) dialogTeks("Ganti Nama", nama -> {
                         if (f.renameTo(new File(f.getParentFile(), nama))) {
                             Ui.nadaSelesai(this); tampil();
                         } else Ui.toast(this, "Gagal ubah nama");
                     });
-                    else if (w == 2) {
-                        Set<String> s = new HashSet<>(Ui.prefs(this)
-                                .getStringSet("tersembunyi", new HashSet<>()));
-                        s.add(f.getAbsolutePath());
-                        Ui.prefs(this).edit().putStringSet("tersembunyi", s).apply();
-                        tampil();
-                    } else if (w == 3) konfirmasi("Hapus " + f.getName() + "?", () -> {
+                    else if (w == 4) konfirmasi("Hapus " + f.getName() + "?", () -> {
                         hapusRekursif(f); Ui.nadaSelesai(this); tampil();
                     });
+                    else if (w == 5) menuLainnya(f);
                     else {
                         Intent kirim = new Intent(Intent.ACTION_SEND);
                         kirim.setType("*/*");
@@ -299,6 +348,55 @@ public class BerkasActivity extends Activity {
                         Ui.nadaSelesai(this);
                     }
                 }).show();
+    }
+    void menuLainnya(File f) {
+        String[] menu = {"Bagikan", "Sembunyikan", "Kompresikan (ZIP)", "Buka dengan"};
+        new AlertDialog.Builder(this).setTitle(f.getName())
+                .setItems(menu, (d, w) -> {
+                    if (w == 0) {
+                        Intent kirim = new Intent(Intent.ACTION_SEND);
+                        kirim.setType("*/*");
+                        kirim.putExtra(Intent.EXTRA_STREAM, Uri.fromFile(f));
+                        kirim.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        startActivity(Intent.createChooser(kirim, "Bagikan"));
+                        Ui.nadaSelesai(this);
+                    } else if (w == 1) {
+                        Set<String> s = new HashSet<>(Ui.prefs(this)
+                                .getStringSet("tersembunyi", new HashSet<>()));
+                        s.add(f.getAbsolutePath());
+                        Ui.prefs(this).edit().putStringSet("tersembunyi", s).apply();
+                        tampil();
+                    } else if (w == 2) {
+                        new Thread(() -> {
+                            try {
+                                File zip = new File(f.getParentFile(), f.getName() + ".zip");
+                                try (java.util.zip.ZipOutputStream z =
+                                        new java.util.zip.ZipOutputStream(new FileOutputStream(zip))) {
+                                    zipTambah(z, f, f.getName());
+                                }
+                                runOnUiThread(() -> { Ui.nadaSelesai(this); tampil(); });
+                            } catch (Exception e) {
+                                runOnUiThread(() -> Ui.toast(this, "Gagal ZIP: " + e.getMessage()));
+                            }
+                        }).start();
+                    } else {
+                        Intent buka = new Intent(Intent.ACTION_VIEW);
+                        buka.setDataAndType(Uri.fromFile(f), "*/*");
+                        buka.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        try { startActivity(Intent.createChooser(buka, "Buka dengan")); }
+                        catch (Exception e) { Ui.toast(this, "Tidak ada aplikasi untuk membuka file ini"); }
+                    }
+                }).show();
+    }
+    static void zipTambah(java.util.zip.ZipOutputStream z, File f, String nama) throws IOException {
+        if (f.isDirectory()) {
+            File[] anak = f.listFiles();
+            if (anak != null) for (File a : anak) zipTambah(z, a, nama + "/" + a.getName());
+        } else {
+            z.putNextEntry(new java.util.zip.ZipEntry(nama));
+            Files.copy(f.toPath(), z);
+            z.closeEntry();
+        }
     }
     void tempel() {
         new Thread(() -> {
