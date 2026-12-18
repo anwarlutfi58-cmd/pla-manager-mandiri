@@ -40,7 +40,7 @@ public final class UjiSisaArsip {
         uji7zBcjFixture(kerja);
         ujiBcjAliran();
         ujiVarianTerkompresi(kerja);
-        ujiVarianDitolak(kerja);
+        ujiPpmTerbukti(kerja);
         ujiJalurBerbahaya(kerja);
         if (args.length > 0) ujiFolderEksternal(new File(args[0]), kerja);
         System.out.println("HASIL: " + lulus + " lulus, " + gagal + " gagal");
@@ -681,6 +681,24 @@ public final class UjiSisaArsip {
                 "7z BCJ2");
         periksaCrc(tujuanBcj2, "kode-mini.bin", 2000, 0x5D79C942L, "7z BCJ2");
 
+        // 7z BCJ IA64+LZMA2 (7-Zip nyata) dan BZip2 blok acak lama.
+        File ia64 = tulis(kerja, "fixture-ia64.7z",
+                dariBase64(FIXTURE_7Z_IA64));
+        File tujuanIa64 = new File(kerja, "keluar-fixture-ia64");
+        int nIa64 = MesinArsipRar7z.ekstrak(ia64, tujuanIa64);
+        periksa(nIa64 == 1, "7z BCJ IA64 jumlah berkas 1 (dapat "
+                + nIa64 + ")");
+        periksaCrc(tujuanIa64, "kode-ia64-kecil.bin", 4109,
+                0xDF319E0BL, "7z BCJ IA64");
+        File bzAcak = tulis(kerja, "fixture-bzip2-acak.7z",
+                dariBase64(FIXTURE_7Z_BZIP2_ACAK));
+        File tujuanBzAcak = new File(kerja, "keluar-fixture-bzip2-acak");
+        int nBzAcak = MesinArsipRar7z.ekstrak(bzAcak, tujuanBzAcak);
+        periksa(nBzAcak == 1, "7z BZip2 blok acak jumlah berkas 1 "
+                + "(dapat " + nBzAcak + ")");
+        periksaCrc(tujuanBzAcak, "kecil-asli.bin", 6467,
+                0x105CF48EL, "7z BZip2 blok acak");
+
         // 7z hanya berkas kosong tanpa aliran data: tidak ditolak.
         List<String[]> kosongSaja = new ArrayList<>();
         kosongSaja.add(new String[]{"kosong.txt", ""});
@@ -739,17 +757,36 @@ public final class UjiSisaArsip {
         return arsip.toByteArray();
     }
 
-    static void ujiVarianDitolak(File kerja) throws IOException {
-        // RAR4 blok PPM nyata (rar CLI): belum terbukti, ditolak
-        // jujur menyebut PPM.
-        periksaDitolak(tulis(kerja, "ppm.rar4",
-                        dariBase64(FIXTURE_RAR4_PPM)),
-                new File(kerja, "tolak-ppm"), "RAR4 terkompresi PPM",
+    static void ujiPpmTerbukti(File kerja) throws IOException {
+        // RAR4 blok PPM nyata (rar CLI): data/kecil.txt halo x10.
+        File ppm = tulis(kerja, "ppm.rar4", dariBase64(FIXTURE_RAR4_PPM));
+        File tujuanPpm = new File(kerja, "keluar-ppm");
+        int nPpm = MesinArsipRar7z.ekstrak(ppm, tujuanPpm);
+        StringBuilder halo = new StringBuilder();
+        for (int i = 0; i < 10; i++) halo.append("halo dunia\n");
+        periksa(nPpm == 1, "RAR4 PPM jumlah berkas 1 (dapat " + nPpm + ")");
+        periksaIsi(tujuanPpm, "data/kecil.txt",
+                halo.toString().getBytes(StandardCharsets.UTF_8),
                 "RAR4 PPM");
-        // 7z PPMd nyata (p7zip): belum terbukti, ditolak jujur
-        // menyebut PPMd.
-        periksaDitolak(tulis(kerja, "ppmd.7z", dariBase64(FIXTURE_PPMD)),
-                new File(kerja, "tolak-ppmd"), "penyandi PPMd", "7z PPMd");
+        // 7z PPMd nyata (p7zip): teks-kecil.txt 2600 byte.
+        File ppmd = tulis(kerja, "ppmd.7z", dariBase64(FIXTURE_PPMD));
+        File tujuanPpmd = new File(kerja, "keluar-ppmd");
+        int nPpmd = MesinArsipRar7z.ekstrak(ppmd, tujuanPpmd);
+        periksa(nPpmd == 1, "7z PPMd jumlah berkas 1 (dapat "
+                + nPpmd + ")");
+        periksaCrc(tujuanPpmd, "teks-kecil.txt", 2600, 0x09E13329L,
+                "7z PPMd");
+        // 7z PPMd memori model 64K: restart model di tengah berkas
+        // 53664 byte harus sama persis dengan encoder.
+        File ppmdRestart = tulis(kerja, "ppmd-restart.7z",
+                dariBase64(FIXTURE_PPMD_RESTART));
+        File tujuanRestart = new File(kerja, "keluar-ppmd-restart");
+        int nRestart = MesinArsipRar7z.ekstrak(ppmdRestart,
+                tujuanRestart);
+        periksa(nRestart == 1, "7z PPMd restart jumlah berkas 1 "
+                + "(dapat " + nRestart + ")");
+        periksaCrc(tujuanRestart, "isi/teks.txt", 53664, 0x2A8E71DAL,
+                "7z PPMd restart mem64k");
     }
 
     static void ujiJalurBerbahaya(File kerja) throws IOException {
@@ -973,7 +1010,7 @@ public final class UjiSisaArsip {
             + "X3ADRDokjGu0JzFILoSkqG8JDX0ECApxuCf8SDZaWkSvgkc6TJpMmkyYbGscKg4D"
             + "BrcAALcAAIAAAQJRT+LxpYoyANIuLjCHSbEpAgML0K0ABKCcAbCDApjb5nKAAwEJ"
             + "YXVkaW8uYmluCgMTWOwkaywkcgMdd1ZRAwUEAA==";
-    // Fixture RAR4 blok PPM (rar CLI), untuk penolakan jujur.
+    // Fixture RAR4 blok PPM (rar CLI).
     private static final String FIXTURE_RAR4_PPM =
             "UmFyIRoHAM+QcwAADQAAAAAAAAAVznQgkDMAHwAAAG4AAAADTHdtvoM9kl0dNQ4A"
             + "sIEAAGRhdGFca2VjaWwudHh0ALDGOxPnF/9n95rgohNV29Fuv6T8SElkr0YQAAC/"
@@ -1039,7 +1076,89 @@ public final class UjiSisaArsip {
             + "yXldzbeFHAAABQIZDQAAAAAAAAAAAAAAAAAROQBrAG8AZABlAC0AbQBpAG4AaQAu"
             + "AGIAaQBuAAAAdABlAGsAcwAtAG0AaQBuAGkALgB0AHgAdAAAABkCAAAUEgEAY6o2"
             + "nc2O3QGQDzedzY7dARUKAQAggLCBIICwgQAA";
-    // Fixture 7z PPMd (p7zip), untuk penolakan jujur.
+    // Fixture 7z BCJ IA64+LZMA2 (7-Zip nyata): kode-ia64-kecil.bin 4109 byte CRC DF319E0B.
+    private static final String FIXTURE_7Z_IA64 =
+            "N3q8ryccAATLocWu0wsAAAAAAAByAAAAAAAAACLdU7TgEAwLy10AGAAMjd9JAQx6"
+            + "iN7iXVRm5lzmiJGHgvb+xsxDa+Yh4uYEzrCbUGfE/CBT3te4nLW5mLukYi4PtIa8"
+            + "2iCp2Rk1rmerrSWN36xlEVxbm2Jq3gkWPXgUWbqq8Hq3efqpESxCrYBAblhh25qQ"
+            + "wcZFS1VMXyfW5t5quTbSo9TdaUo3v2yjuGPY1XY7ET8dZfgqSK2Te22Lk+kYFZL1"
+            + "Zc4WE+ZpmF03HErzuuWm5uzz8F1359JvDEbxPOV71lHAHt8NACa0b/OfwBRrAp96"
+            + "wXdeJTkjd9AIWfOQVriv/aeiyXfImLUO7DLGTIqt11PnI3n5Z4gn+T1hoXqhy+vk"
+            + "Opw92B9lrssvua1Jt6EzEoBlx9QfatzW6/4DDlMBjBS1QnDgDOgtq6he0e20LjCP"
+            + "hlTTe5oLvOHhg13r/379o/dB9Uc2XZ8HGuB3t/Igj2ixSZUhojRaGkWzD/U3eq2a"
+            + "VB3jPFY4Ioy7dqOMu9aBSiOaKQI363fxdRVF5vj+cQRemKuYjuh4bjAbL5TMmAY/"
+            + "c0T1205gOOWFvaqyX9jNYaczU21J7/0n8e0MJvJojZeA/Iq9xFjucyUu+6I30ZrQ"
+            + "QwXeQf49A3BFzEiyngh0xad1qcN9SIpF1qpKe6yUJCcXpbzV9+cBYaSl1krS5Oik"
+            + "nlt0urZsrs4fb11B6rIqh90fRW3q0QjlTF/tBgi4aOltL0Bt7TW0hZVTm/hg3OlF"
+            + "e0McyKva2sHYBszddITUJstj2HKS5DbDbbhRx9btJSkUejykvg/sbYpOeHK6ttQw"
+            + "isF3SpCRhy0GhK1tultuFhmCNTrZwfZhwJmkD8u0GTn7jfvPpTH4oORDHT+7vSz4"
+            + "WCSTF4gkTOlqpbvE0lr0YSyDcMsc0PM4j4bPDuRA9rc9ABghEYSTIjztAScfK8cQ"
+            + "Oh179UsHGBQwFPWGaulWCnlViGhdtasKtYwdLGunvDf4SOnIadLRXtiIW+mpJIvk"
+            + "vxHWCmqjQhFYAY+3yVJj5RG9U/Sxe0fktgIyLAlzBnG4DCfWPH6vHT2eLkzTU6vf"
+            + "0GJwihVoBNFifChdn7qvTBu/NpMCNW0J8/lgBP+I3DhIFjJTW8Up+CnY8r3vWI93"
+            + "e7jaVxeULdqO6IJKWtS4Y9Uh6n4ARF2p0Uf3ICZCZ/nAKC9L2YhybHrqQGvptfm1"
+            + "3CPYk6OCoYqcOa+Q9x0cV8IIKQlbyQpV+iPQtiSMO4sbwfO0qzvMLCGn821UGG2v"
+            + "+FrIMc6/OkWw5Q18msEHl/RloUeSgA5E23TVgpVsAq/rZBY9qu8hkYf8CALdctUH"
+            + "62c+OOO/rL+KcIGyo9KfLZYk1E3m2c5eKEA8+CWJWdf5lv0atJ4LbR8PosFbk73z"
+            + "xXdl5luDRxUzOlxmroxPtxumXGLf16YduFZuKjEh9NMkmceM1if2tpMtiMxma1+w"
+            + "mxVGetpIuy5cUf9tvJFN9NCWM+TqH65ubgkYAUTZjfzDoou44cBIreCYPnYay9X0"
+            + "QH4NRnC6u7l7HdmUSyTRsjKF41MMwRKOkfKDxMKF/Rp5Qxo24u9P+YFk3OXEIFTN"
+            + "MEGJokaCSbZ0SZ8hginKSE8jM+AvsMNAH4xDWlCRve8ES6oN9Gtmp56c2pB9X+Z6"
+            + "G/KDnsdGtks1kFldM+QEnJb3oMk4VE0IaBpbpoPekzP0/4DwyeBFGYV4NAKp+ge/"
+            + "8kIQ+rafIv7fXZAKzhkxA1s2u6uIeqWHHpJY8NbkbbNFY/U004DigTZtlkjoA1IN"
+            + "8DCBDmeacvk5iLykELQO1Nwp77IIlCIyTjS2VadQC0tZLAtzCFaUIgOQbcLvHndu"
+            + "lZQzr2HckywlAQcgbVgVCEL+y6OnkKEa7e4wSMNVynvB0bM87d4s1YxRLnAoFUbQ"
+            + "e2AsTHXQmdqP5s4/Ngb3nalyYzdICGKd6Tred8wseWOGlrsCJ/XB4UHU4uaGLHPy"
+            + "VEOjMOGd5hbtDD5KH7b+WxPeeUWnI42pRwI8cRBh+uGoZWkqjNlKC6GrcD1BUMJv"
+            + "gCtpd2cUxvQIwVYwbakjDo36DmQNkj2Nuq3STeznl0gAhoWBra92ytQAIPsVIyqW"
+            + "Kfmwg8bE+e4/742Bc2hxvAfAKLMQzxozJxJ8Zxq+WQio8X8KmGrus4PScHiPzRSf"
+            + "Rx0GyLY2lXiHDEpij5TFEogOjUo2ZUTMNbCvjiQEpd0URgEGgeiHDkmBlKY8N7w6"
+            + "50omHcECHZNwRWN6y1qedmL17y7t26gXmSLOiGne364YRE5MMAHQaBPJNp9oz1SL"
+            + "hfm4U1K0Lmiivj+TzD78R7bJxSXivLHoAueWqHUCo+x22Fkjbrvru9Zv6FO4tPKe"
+            + "BYMisoVnpCV+xM4qUwthIIWRV07Vvu/yKJGQpkLcch2ZTiz3B5bK7xDMuq6ccRSV"
+            + "dkluFCX/GqWuUfJefOaHLsle62iItpaIvaFOxUZ46MzvX7d4j6S25LzERMjWeW2+"
+            + "ldG9xr7wGZMX6VPTDIPiuSQg9GWGEfSA7QEngoi0d8nQgXqj5oclzPCHLFxcCPbG"
+            + "5CdI1GRnCEuwzd7uR8/BjUL/W0toALuxaob6nrPhY6rOqu+/fZfh33bS9CHb8xSl"
+            + "qsDO0iODXx4MF16mx2MOpATz7SYQR46K3dlcnk99WZBdXTjp4zoWvhaAbxQBr2oV"
+            + "fxsHwaWHjg01cOdzTJ4EzUad2vQrOW/dj5zEnxKscfL03lO/A120GMPP6Ut+QqTx"
+            + "PaFRVIY3p9t6wIbOVfpTDTIFRZi8jdIqJhX5q24XHb3KWe5cPDChhM08Ol13eIs1"
+            + "wJrbXbzC7Q7XCbsT6Kw19KqBucY2cFONz2ywVfgLxe6vM+JfGtfPM3/b2X94oNZG"
+            + "+jHvzQaKqibwtthIbctFyvMiOM4z8XeFmuCINdKMGIpn7WjoR2ybROtFNObMsfhq"
+            + "Ka6y+x0SCW9byQBG9HpekcCpPuUAvvi3nnapsO8j0mEQqXUiLeV/SoRurfw6CPyI"
+            + "9r+jE8rMAJekPDM+GM2J5zXtn32WppceCj1jarRlW+lrpcJ0fIlPH7Ozz9KwxSry"
+            + "0LW14gMt1AebAZ1BsNzt8ZiQJZ6deoziKGPE4njuS3UZByKI6DtAmB4sSa96mdwc"
+            + "yyMSGGa0Px85MfiaSf82C5Vy2wMbPNCJxrijcEQzH2GHj4iAFdb97QbyfPrLP46Z"
+            + "xlzdY72EUfQJCHrH5CXRA/6DE/r35cYFopkrmppxuugtvnNOWhzgI8nww/YEa/yL"
+            + "KP8OZGpccAiqDDX1Z6XUwbgKHmNUkc5JdbcjCZo1tOPU9tbggWKSpE8sKd1hnrnp"
+            + "RrWOQFgerNN22NwJj8MJ9l+Nho4bCSUQHy8UETL1gHCIyzNMWh67tu3cCRkdhDAC"
+            + "kVTu8vaJkD4TeOcvVvayPkH3k2E32UyEQzdX2SoDUy3g/GfbRinBl2af0v9c7uUe"
+            + "0ijDIjzYjaQil050YnpirrZhOcCX1D2ucADLIy2i1mYaTC9rFlQCXMdoE96LqvqE"
+            + "R+WHRPVuUGX9KwjukgA5cfnxa5cdRDdz5y4ddCLecNuIlkSZfyNRD/iEXQQh+mIq"
+            + "+w3aRM92plOwiMwv2OWjUCBuclh+ikwaJ+MHwXTqOIf1b6IBNDgCi4Z0DJBXzpO2"
+            + "rExdioyubFDb9oRTSGb/SoNjUmYsZe/+UeZBu1V/OIp5RR0xPwsEeTc/gbSToZGR"
+            + "7Pv5CMZ3pl99BngPSWfebK7Ggw+U+AjW1VKbv8FeYfUJuBxkn5fWZ4dsv9eUV/cH"
+            + "nRQgOjoE1EG6vSNNgE6dAm3XJwAwsWT9E1tafVlY+VCwGr2dD3KQjaDWPaJOwAcN"
+            + "SgL/VrZ5oNAAMEZCNN5pSa9n1PzXGwtUJIuzIK0dP6vOUjdV/aRMlmFb2euiFrnF"
+            + "h48+/aoFI+7FcbbqriXh1rad1jEm1/zptN3Cy2JhuQ8VOsPF5emTtfMbR5pNxYgP"
+            + "mTcvhx3YOwiAMM0gm7cJUFiaCwjxOtRGxG462x8rBsIHBtcT/wgFiiSKfSWOlyAY"
+            + "KyM/wfbnT8ei4brFPAxdMpWvoiPoCKhwqKBa0o9CWHZ8pQABBAYAAQmL0wAHCwEA"
+            + "AiEhAQEEAwMEAQEADJANkA0ACAoBC54x3wAABQEZAQARKQBrAG8AZABlAC0AaQBh"
+            + "ADYANAAtAGsAZQBjAGkAbAAuAGIAaQBuAAAAGQIAABQKAQA2w4Qm2Y7dARUGAQAg"
+            + "gLCBAAA=";
+    // Fixture 7z BZip2 blok acak lama: kecil-asli.bin 6467 byte CRC 105CF48E.
+    private static final String FIXTURE_7Z_BZIP2_ACAK =
+            "N3q8ryccAAQjJRsbqAEAAAAAAABCAAAAAAAAAO9I1E9CWmgxMUFZJlNZzWbLGIAD"
+            + "t1+AgBJiB3/gMARAAD///oAAAKABgABQmmTQZAyNAAMRoUJpk0GQMjQADEaGCAIV"
+            + "iCEAAiCAAA26BCEIQAeAAABCFwAAAB4ghCEDQBAAPoAACQQQhAFAAAAEHYAAAEBs"
+            + "XBAAATCAEISAAAAQOAAAAgzCAAbBACFQAACBYABCIQQguAAAQXgAAIGAAAOAghCI"
+            + "AABBiAAAgyAAAQZgAAIEhhgMGQAAAEAmBREAIcxBAAAAhjAAAAgUAIABjAAAAgaA"
+            + "IABcAAAAUIIQhBuAAABA4IAgA4QAgCDwAAAAEEAAAAIGgAAAQFAAAABBwAAABByA"
+            + "AABB4AAABAkAAAAEHwgBAAIghCEIAbdAAAAQCCEIQArCAAAtQAAABA8AAACAgAgA"
+            + "F4AAAEBghCAAICAABwhCEAFgAAAAg+CAAAGEAIQhDFQEAAACADQAAAIHgCAAcgAA"
+            + "AIIACAASPAAAAgEAAAACAoAAAEAgAAAIBAAAAQCAAAAhDUUAAACAYAAAEAwhCEAD"
+            + "gCAAWAAAAQJAAAAgP+LuSKcKEhms2WMAAQQGAAEJgagABwsBAAEDBAICDJlDCgGO"
+            + "9FwQAAAFAREfAGsAZQBjAGkAbAAtAGEAcwBsAGkALgBiAGkAbgAAAAAA";
+    // Fixture 7z PPMd (p7zip).
     private static final String FIXTURE_PPMD =
             "N3q8ryccAASmh1eQSQAAAAAAAABqAAAAAAAAANSrKhcAUBs6lbyOlzUGQpsmEAD4"
             + "o0HHoDz9JwZNcsk8XOBH1asyxWUIBOn0XiTrk7eIqKz5AOq3hwAAAAAAAAAAAAAA"
@@ -1047,6 +1166,61 @@ public final class UjiSisaArsip {
             + "BQAAAAAAER8AdABlAGsAcwAtAGsAZQBjAGkAbAAuAHQAeAB0AAAAGQQAAAAAFAoB"
             + "ALg44JrNjt0BFQYBACCAsIEAAA==";
 
+    // Fixture 7z PPMd mem64k restart: teks.txt 53664 byte CRC 2A8E71DA.
+    private static final String FIXTURE_PPMD_RESTART =
+            "N3q8ryccAARtRCfNYAkAAAAAAABiAAAAAAAAAErfuOwAQiFjSFFMal8HNNJpSOhY"
+            + "alFtQICFTnWq54ybhTBq+oF2M8AAiohcuodok/7A3X7XQx/FS/uYhBR2xk5MyjpJ"
+            + "hsIloJJ3L80M78dNfzeOHlmXFJJWgNTQYdsIp9ThKmTajOVSZFFHR2yC3uU32zam"
+            + "s/ilV5VyltI96ksXmbXEsXv2OwEV77PnMZQJVAci/sqnPjJ94yEWcNOuTkT2PUr3"
+            + "BshOVBBgRLOolcdDzOpRCewztqq3lZz3DvnIbA6rgd1mDhm/178eXhu2Zc0BpO7U"
+            + "8Vnh3CrDwm+hvze/giAnODuwussBUQS3lQ9/MDtsAt5iz6Dv+4/Qnrg3esPHL4/k"
+            + "YDPaiRoCpinlR6ORu9AmpLkFr1JTQr1SolIAKoPhWwKt5OV6qizi0CrnYggr4+ka"
+            + "nZFp8/EWBAhgxEzMjxB8PZcZJWA9pCq7rt4e6XVvKs9T6KuIWF9Q/Spe8iBcj8rZ"
+            + "FuNnAtbpCPK1PZp7uIzRNh1PYZV3iur2aloH5yGvckCbpgXouvyt49SoJgrdmAGQ"
+            + "H5+mCKL7+VJlfHHdWTAkM1bBxFE2rY0gAo/URuY+VGJP1ZXDnNqPX8s8fGldsgUI"
+            + "ALw9gW7rK/nGs3C4hRto8zTNApLWRDbyeRczPghbERW+E9AcSTqU1AqOliovhOKU"
+            + "LKu2E8oayND69Qzj9p1DjshNWgadVJXeN9w89Q+xejvPS7ksk/z6Zt/e5zKs1wuH"
+            + "hyvFvE/HNh24AhN8d6HV47Jllo0nUpRHNueJfGtZH+n7aFVc+b8Tn1gsoZiknNc2"
+            + "6+nesz1ga6+r6cP1n2pafFSlgTVwHpfUGpnUeN2N+xqGPj0CbbTS1grcPSrpVYxf"
+            + "Nj5jbZ4uOnL0FeGDhHbBqITvNePUoQm+1vuf4qI/wnV4EuwDuGlZbHevVQHFbVw2"
+            + "oOhhB/RHxQfUqBufGMkKrVhcvft3Ui7Q0ga1zYRVyBdmFBpU/eJ4NSr43nzezBRK"
+            + "py8Kk9BjR0FANltctBIbibqpeDtGh4Y4Zc0O7JgJ/JLsD7ylbcta84NmKYzUPgzp"
+            + "5TWd9840OJnCbz7El6cHHXxDlhnUmDGFzTrrli+kCcayGJzAPi6UjlNKWdDYeRIg"
+            + "Jy5cyRTqLYZFEZs5MqH4wej6bX8jfG0cajhmxlKiglWySphHxNpgaQcbyaGNzgAR"
+            + "mvULPQWn2IeYGBWF/4+h+WxdDwU86ljUlbKP1JaBfUvO0N5/3SqWUUQNdnCOvWx5"
+            + "R3n4VdBcRgdf2/11UbPUsf5R3pag0Uno4miJ9Llnk7yrWoJ4t/Ir95FAj4B/d9QE"
+            + "slS0XLxOTK+SM8TCA4FcO/wiePkNv+6C7D1K19DUP5pUFY30pg7JPgCUDllfxpDr"
+            + "18/sOe+DOOF4pb0aK6Y9viOKyz4GPjixlIuu6zsIzgecAIzkN3K9kSHJif8N8ADp"
+            + "56wAoV9pmJAa4pKoA3OUwAvdlnwih6VnOAv3+8nZ/EyGd0arKccAKvVyJcIf+kXl"
+            + "Tfp2SFJn5m5GG1CkZn7fHdguuDWZ+5TWnrBS2494MzSfV3k4ouxxcGi8Xlq/apRq"
+            + "ID7WKOZXEA195EYWFrZV2SeerWwRPoj1X9UAIH3VmgbgsbsRc+vJ8oJIyzbRYDvD"
+            + "uP1y1o6UbtVSUg6855TmlaSlc8H+5/onhqJBrFPeX5Vfccw5204Hi3TNqYBLfPRv"
+            + "2hvzuo6pV8rhKNENZDt855TEi+fpKkzGR/PIAIr/SgrV7t5+dzTL0WPZmW4XXZYu"
+            + "JboSyNzJYh+VXbu4oGQ2Q8hCQgl3bP1RYDqgh6E9S1QHqvVgA+NN0fetgjAF5E94"
+            + "gs1tZsWZafoNbbwau0yLatycO8P4uJ/bnM8kIfws+ltKBkTgh9IxmGDamIazQ2BY"
+            + "pkurwlbe0R0nLGd6roFx1BiSEJmG6bqEQCfVMq/4LZwwth2eKwCma+KasjCQZuxU"
+            + "eoKpN19wqqBeg6hzNgG25YqxpyFMLFJEGc1tCcwllAzRe2eFx8+X2nkk0lpCUt6c"
+            + "isd0c0FBXZkXgt82b/ynF0t0G257cYgVK9CQqp5/XmOKvZmHRbqsVmgivohUixjZ"
+            + "NYNKJXNtqbIergQi5vDCYOpdcM+s0lpEgU8okQnp9E7a5AeI1phvPLXysEqcC07k"
+            + "XRGNN9I/z1H3Pm0i9IAPcfwhVWhEE0Y6wkE5i3Z/YdeR1VSFMcG/CZDFPBZ+b6lP"
+            + "jK6mqHW1hGwE9LQkG5nlaimDiKq0owzQf8N7wZfDbccw9au2snEJaB7+3SlhmvAE"
+            + "8/R63eoKK4/D+VHyKhrzK48xi3TOx2VRxOa9eMk1oG6W5CDsECC7bPfi4tmHkJLV"
+            + "YK5MdfDhcs5KtSvioF/UlTWSaxqxX3ZtrFUcZd7mpD2bmVEq6kDE0bG0DwW8YruR"
+            + "pJbNnqwWLYg3kyyP87wzrwfkqq2dBsGHiFOprFZHmoof93//C4xfqUrqoXcUl71a"
+            + "7lg+2semgilbsnam7KO2J75+enE2w0TSy36It0Z5h7vg2DL5XiX9jBw+vaUTfePr"
+            + "fiR67AYazzRA58pzbOwG58uFjquEN25Lfncp05B7W0Mhie9M14I1wzQ9W327GOOb"
+            + "5WkjT9pAGOBHgfZW0UTsM6en0vhINlB1nyBnAwHRnpwVAvJwn8eegtK5Ds/j8+Lm"
+            + "Zzqb23a82jYd6+9cDHjVAYBB8wJkYCyDlYkK1fUDRCFD1DkOFr1zZvuNI0QgV3li"
+            + "X2dM0MoRdBymR0sAchwgeOLPOb9oWSz9JA2d/tpHPkdfYyg0wg7tI9dceAcNx5Jn"
+            + "WPDwPihU7LLuTnlSZqyy8PntLDSHpl/CG6xINoa9Vl46sBA0bXFVzPmSAR873Ixz"
+            + "Q/jiVdCUuCk8yfR9Ipyu+AZydkuB/+BDq/Zp7WZgTxwLhFrlxK3Tnh+sh37h5hLu"
+            + "PcSPBU+HniSuSPi44ma0HJC0a0xbiU9HpWQkkCaUSqsB5HMVsKQ1BgAa8eouWkd2"
+            + "neAtkrvzQX6IMDj9/PZwGscLmZxWY1aOa4bAacYj51xA9lgNrjjjozXj+mqdpWN2"
+            + "lZKvPqA9GwMH/h26vUjMBSbbrR2ooNUCukTMQJub/RJ5ysy0ixmiQDkT0JzXqrF8"
+            + "KbD0Kx5vsVHDiSg/WQXYq/S98aNWQI53nC8TeMRO8f+R3cKDNHKrZS2uM7o6Z/0A"
+            + "Mg7hCXyFUM0Ni5bTjr7WhOWHpPdkjAAs6zbVJJLTvgABBAYAAQmJYAAHCwEAASMD"
+            + "BAEFBgAAAQAMwKDRAAgKAdpxjioAAAUBGQMAAAARGwBpAHMAaQAvAHQAZQBrAHMA"
+            + "LgB0AHgAdAAAABkAFAoBAOF4t8jYjt0BFQYBACCAsIEAAA==";
     // Fixture ditulis py7zr 1.1.4 (encoder liblzma), isi berpola sama
     // dengan isiTxt()/lainTxt()/dataBin()/kosong.txt di atas, struktur
     // catatan/isi.txt, catatan/lain.txt, data.bin, kosong.txt.

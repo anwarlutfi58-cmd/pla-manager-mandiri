@@ -16,6 +16,37 @@ final class PembacaBitRar4 {
         this.sisaPaket = ukuranPaket;
     }
 
+    /** Pembaca lanjutan dengan sisa bit kepala blok yang sudah terbaca. */
+    PembacaBitRar4(InputStream masuk, long ukuranPaket,
+            int bitAwal, int jumlahBitAwal) {
+        this.masuk = masuk;
+        this.sisaPaket = ukuranPaket;
+        this.penampung = bitAwal;
+        this.jumlahBit = jumlahBitAwal;
+    }
+
+    InputStream aliran() {
+        return masuk;
+    }
+
+    long sisaPaket() {
+        return sisaPaket;
+    }
+
+    /**
+     * Byte mentah berikutnya dari paket yang sama, untuk range
+     * decoder PPM. Harus dipanggil saat sejajar byte.
+     */
+    int byteMentah() throws IOException {
+        if (jumlahBit != 0)
+            throw new IOException("Pembaca bit RAR tidak sejajar byte");
+        if (sisaPaket <= 0) return -1;
+        int b = masuk.read();
+        if (b < 0) throw new IOException("Data RAR terpotong");
+        sisaPaket--;
+        return b;
+    }
+
     int baca(int n) throws IOException {
         if (n == 0) return 0;
         while (jumlahBit < n) {

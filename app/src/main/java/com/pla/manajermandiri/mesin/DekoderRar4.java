@@ -10,8 +10,9 @@ import java.util.List;
  *
  * Satu instance dipakai untuk satu arsip: keadaan kamus, tabel Huffman,
  * riwayat jarak, dan program saringan persisten antarberkas
- * solid. Blok PPM dan saringan Itanium belum terbukti dan
- * ditolak jujur menyebut variannya.
+ * solid. Blok PPM didekode model PPM yang sama dengan PPMd
+ * 7z; saringan Itanium RAR4 belum terbukti dan ditolak jujur
+ * menyebut variannya.
  * untuk arsip solid. Untuk arsip tidak solid, buat instance baru atau
  * panggil {@link #aturUlang()} sebelum berkas pertama.
  *
@@ -47,6 +48,11 @@ public final class DekoderRar4 {
     private int panjangTerakhir, jarakTerakhir;
     private int lowRep, lowCount;
     private final PenguraiSaringanRar4 penguraiSaringan = new PenguraiSaringanRar4();
+    private MesinPpm modelPpm;
+    private PembacaRentangPpm rentangPpm;
+    private int escChar = 2;
+    private boolean modePpm;
+    private boolean akhirBerkasPpm;
     // Keadaan per berkas.
     private PembacaBitRar4 bit;
     private OutputStream keluar;
@@ -70,6 +76,10 @@ public final class DekoderRar4 {
         panjangTerakhir = jarakTerakhir = 0;
         lowRep = lowCount = 0;
         penguraiSaringan.aturUlang();
+        modelPpm = null;
+        rentangPpm = null;
+        escChar = 2;
+        modePpm = false;
     }
 
     /**
@@ -121,20 +131,24 @@ public final class DekoderRar4 {
             return;
         }
 
-        boolean lanjutanSolid = solid && sudahPernah && tabelLD != null;
+        akhirBerkasPpm = false;
+        boolean lanjutanSolid = solid && sudahPernah && tabelLD != null
+                && !modePpm;
         if (lanjutanSolid && ukuranPaket <= 64L * 1024 * 1024) {
             byte[] paket = bacaSeluruhPaket(masuk, ukuranPaket);
+            bit = new PembacaBitRar4(new ByteArrayInputStream(paket),
+                    paket.length);
             if (mulaiBlokBaru(paket)) {
-                bit = new PembacaBitRar4(new ByteArrayInputStream(paket), paket.length);
                 bacaKepalaBlok();
             } else {
-                bit = new PembacaBitRar4(new ByteArrayInputStream(paket), paket.length);
+                modePpm = false;
             }
         } else {
             bit = new PembacaBitRar4(masuk, ukuranPaket);
             bacaKepalaBlok();
         }
         dekodeAliran();
+        if (modePpm && !akhirBerkasPpm) konsumsiAkhirPpm();
         bit.buangSisa();
         siramTertunda(true);
         sudahPernah = true;
@@ -196,16 +210,48 @@ public final class DekoderRar4 {
         }
     }
 
-    /** Baca kepala blok: PPM atau tabel LZ. */
+    /**
+     * Baca kepala blok pada batas byte: byte pertama bit
+     * tertinggi 1 = blok PPM (byte itu flags-nya), 0 = tabel
+     * LZ yang bit-bitnya mulai dari sisa byte yang sama.
+     */
     private void bacaKepalaBlok() throws IOException {
-        int bit0 = bit.baca(1);
-        if (bit0 == 1) {
-            throw new IOException("RAR4 terkompresi PPM (blok PPM "
-                    + "algoritma RAR) belum bisa diekstrak mesin "
-                    + "mandiri; yang didukung RAR4 tersimpan dan "
-                    + "terkompresi LZ.");
+        bit.sejajarkanByte();
+        int flags = bit.byteMentah();
+        if (flags < 0) throw new IOException("Data RAR terpotong");
+        if ((flags & 0x80) != 0) {
+            boolean reset = (flags & 0x20) != 0;
+            int maxMb = -1;
+            if (reset) {
+                maxMb = bit.byteMentah();
+                if (maxMb < 0)
+                    throw new IOException("Data RAR terpotong");
+            } else if (modelPpm == null) {
+                throw new IOException("Blok PPM RAR4 tanpa reset "
+                        + "sebelum model PPM ada; arsip rusak.");
+            }
+            if ((flags & 0x40) != 0) {
+                escChar = bit.byteMentah();
+                if (escChar < 0)
+                    throw new IOException("Data RAR terpotong");
+            }
+            rentangPpm = new PembacaRentangPpm(bit::byteMentah, true);
+            if (reset) {
+                int order = (flags & 0x1F) + 1;
+                if (order > 16) order = 16 + (order - 16) * 3;
+                if (order == 1)
+                    throw new IOException("Order PPM RAR4 1 rusak.");
+                modelPpm = new MesinPpm(order, (maxMb + 1) << 20,
+                        false);
+            }
+            modePpm = true;
+            return;
         }
-        PembacaTabelRar4.Hasil hasil = PembacaTabelRar4.baca(bit, false, panjangLama);
+        modePpm = false;
+        bit = new PembacaBitRar4(bit.aliran(), bit.sisaPaket(),
+                flags & 0x7F, 7);
+        PembacaTabelRar4.Hasil hasil =
+                PembacaTabelRar4.baca(bit, false, panjangLama);
         if (hasil == null) throw new IOException("Tabel Huffman RAR rusak");
         panjangLama = hasil.panjangLama;
         tabelLD = hasil.tabel[0];
@@ -214,10 +260,87 @@ public final class DekoderRar4 {
         tabelRD = hasil.tabel[3];
     }
 
+    private int simbolPpm() throws IOException {
+        int simbol = modelPpm.dekodeSimbol(rentangPpm);
+        if (simbol < 0)
+            throw new IOException("Aliran PPM RAR4 rusak "
+                    + "(escape melewati akar model).");
+        return simbol;
+    }
+
+    /** Ukuran berkas tercapai di PPM: konsumsi escape akhir berkas. */
+    private void konsumsiAkhirPpm() throws IOException {
+        int ch = simbolPpm();
+        if (ch != escChar)
+            throw new IOException("Aliran PPM RAR4 rusak (akhir "
+                    + "berkas bukan escape).");
+        int kode = simbolPpm();
+        if (kode != 2)
+            throw new IOException("Aliran PPM RAR4 rusak (kode "
+                    + "akhir berkas " + kode + ").");
+        akhirBerkasPpm = true;
+    }
+
+    private void dekodeSimbolPpm() throws IOException {
+        int ch = simbolPpm();
+        if (ch != escChar) {
+            tulisResidual((byte) ch);
+            return;
+        }
+        int kode = simbolPpm();
+        switch (kode) {
+            case 0: // ganti blok: kepala blok berikut
+                bacaKepalaBlok();
+                break;
+            case 1: // EscChar harfiah
+                tulisResidual((byte) escChar);
+                break;
+            case 2: // akhir berkas
+                akhirBerkasPpm = true;
+                if (posisiBerkas < ukuranAsliBerkas)
+                    throw new IOException("Berkas PPM RAR4 berakhir "
+                            + "sebelum ukuran aslinya tercapai.");
+                break;
+            case 3: { // kode saringan VM
+                int pertama = simbolPpm();
+                int panjang = (pertama & 7) + 1;
+                if (panjang == 7) panjang = simbolPpm() + 7;
+                else if (panjang == 8)
+                    panjang = simbolPpm() * 256 + simbolPpm();
+                if (panjang < 1 || panjang > 65536)
+                    throw new IOException("Panjang kode saringan "
+                            + "PPM RAR4 rusak");
+                byte[] kodeSaringan = new byte[panjang];
+                for (int i = 0; i < panjang; i++)
+                    kodeSaringan[i] = (byte) simbolPpm();
+                penguraiSaringan.parseSaringan(pertama, kodeSaringan,
+                        wilayahSaringan, registerSaringan,
+                        jenisSaringan);
+                siramTertunda(false);
+                break;
+            }
+            case 4: { // match LZ dari PPM
+                int jarak = 0;
+                for (int i = 0; i < 3; i++)
+                    jarak = (jarak << 8) | simbolPpm();
+                int panjang = simbolPpm() + 32;
+                salinMatch(jarak + 2, panjang);
+                break;
+            }
+            case 5: // RLE jarak 1
+                salinMatch(1, simbolPpm() + 4);
+                break;
+            default:
+                throw new IOException("Kode escape PPM RAR4 " + kode
+                        + " rusak.");
+        }
+    }
+
 
     private void dekodeAliran() throws IOException {
-        while (posisiBerkas < ukuranAsliBerkas) {
-            dekodeSimbolLz();
+        while (posisiBerkas < ukuranAsliBerkas && !akhirBerkasPpm) {
+            if (modePpm) dekodeSimbolPpm();
+            else dekodeSimbolLz();
         }
     }
 

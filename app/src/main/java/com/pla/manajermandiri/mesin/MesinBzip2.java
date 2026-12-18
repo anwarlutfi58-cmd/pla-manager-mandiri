@@ -8,9 +8,9 @@ import java.io.OutputStream;
  * Dekoder BZip2 tulisan sendiri dari nol untuk penyandi 7z BZip2
  * (id 04 02 02): aliran bzip2 utuh termasuk kepala "BZh[1-9]",
  * banyak blok/aliran, CRC blok dan gabungan diperiksa. Blok acak
- * (randomised) bzip2 sangat lama (sebelum 0.9.5, tidak pernah
- * ditulis 7z/bzip2 kini) ditolak jelas: tabel acaknya tidak ada
- * di aliran dan tidak bisa diturunkan dari formatnya.
+ * (randomised) bzip2 sangat lama (sebelum 0.9.5) juga dibuka:
+ * bit terendah byte RLE1 yang dibalik encoder pada jarak tabel
+ * baku dibalik kembali di sini (lihat TabelAcakBzip2).
  */
 public final class MesinBzip2 {
 
@@ -257,10 +257,7 @@ public final class MesinBzip2 {
             if (ajaib != AJAIB_BLOK)
                 throw new IOException("Aliran BZip2 rusak (tanda blok).");
             int crcBlokTersimpan = pb.bit(32);
-            if (pb.bit() != 0)
-                throw new IOException("Blok BZip2 acak (randomised) "
-                        + "dari bzip2 sangat lama tidak bisa dibuka; "
-                        + "buat ulang arsipnya dengan bzip2/7z kini.");
+            boolean acak = pb.bit() != 0;
             int asalPtr = pb.bit(24);
             int nBlok = dekodeIsiBlok(pb, blok, kapasitas);
             if (asalPtr < 0 || asalPtr >= Math.max(1, nBlok)
@@ -268,7 +265,7 @@ public final class MesinBzip2 {
                 throw new IOException("Aliran BZip2 rusak (penunjuk "
                         + "asal blok).");
             penulis.mulaiBlok();
-            keluarkanBlok(blok, nBlok, asalPtr, penulis);
+            keluarkanBlok(blok, nBlok, asalPtr, acak, penulis);
             int crcBlok = ~penulis.crcBlok;
             if (crcBlok != crcBlokTersimpan)
                 throw new IOException("CRC blok BZip2 tidak cocok; "
@@ -397,9 +394,29 @@ public final class MesinBzip2 {
         return nBlok;
     }
 
+    /**
+     * Balik kembali bit terendah yang dibalik blok acak lama:
+     * penghitung mulai 0 per blok, mengambil jarak tabel
+     * berikutnya (melilit sesudah entri terakhir) tiap habis,
+     * dan byte dibalik saat penghitung sesudah dikurangi
+     * menjadi 1. Byte jumlah RLE1 ikut dihitung.
+     */
+    private static void balikBitAcak(byte[] hasil, int nBlok) {
+        int hitungMundur = 0;
+        int posisiTabel = 0;
+        for (int i = 0; i < nBlok; i++) {
+            if (hitungMundur == 0) {
+                hitungMundur = TabelAcakBzip2.JARAK[posisiTabel];
+                posisiTabel = (posisiTabel + 1)
+                        % TabelAcakBzip2.JARAK.length;
+            }
+            if (--hitungMundur == 1) hasil[i] ^= 1;
+        }
+    }
+
     /** Balik BWT lalu buka RLE1, tulis ke penulis. */
     private static void keluarkanBlok(byte[] blok, int nBlok, int asalPtr,
-            Penulis penulis) throws IOException {
+            boolean acak, Penulis penulis) throws IOException {
         if (nBlok == 0) return;
         // next[i] = baris yang rotasinya mulai satu byte lebih awal.
         int[] hitung = new int[256];
@@ -421,6 +438,7 @@ public final class MesinBzip2 {
             hasil[k] = blok[baris];
         }
         hasil[nBlok - 1] = blok[asalPtr];
+        if (acak) balikBitAcak(hasil, nBlok);
         // Buka RLE1: 4 byte sama diikuti byte jumlah tambahan.
         int byteUlang = -1;
         int panjangUlang = 0;

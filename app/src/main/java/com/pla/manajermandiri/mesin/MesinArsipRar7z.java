@@ -18,14 +18,14 @@ import java.util.zip.CheckedOutputStream;
 /**
  * Ekstrak RAR dan 7z buatan sendiri (nol pustaka orang), pelengkap
  * {@link MesinArsip} yang menangani ZIP/TAR/GZ. Yang didukung:
- * RAR4 tersimpan dan terkompresi LZ (metode 0x30-0x35, versi
+ * RAR4 tersimpan dan terkompresi LZ/PPM (metode 0x30-0x35, versi
  * algoritma 29, solid, saringan Delta/E8/E8E9/RGB/Audio), RAR5
  * tersimpan dan terkompresi (metode 0-5, solid), dan 7z folder
  * graf penyandi umum multi-aliran dengan penyandi Copy, LZMA,
- * LZMA2, Deflate, BZip2, BCJ2, saringan Delta dan BCJ x86, serta
- * AES-256 berkunci sandi (termasuk kepala terenkripsi) bila sandi
- * diberikan. Varian yang belum terbukti (blok PPM RAR4, saringan
- * Itanium RAR4, penyandi PPMd 7z, blok BZip2 acak sangat lama,
+ * LZMA2, Deflate, BZip2 (termasuk blok acak lama), BCJ2, PPMd,
+ * saringan Delta, BCJ x86 dan BCJ IA64, serta AES-256 berkunci
+ * sandi (termasuk kepala terenkripsi) bila sandi diberikan.
+ * Varian yang belum terbukti (saringan Itanium RAR4,
  * multi-volume, kepala RAR terenkripsi) ditolak dengan IOException
  * berbahasa Indonesia yang menyebut variannya persis. Jalur keluar
  * folder tujuan (../, zip-slip) ditolak. CRC32 berkas diperiksa
@@ -1221,11 +1221,11 @@ public final class MesinArsipRar7z {
         if (idSama(id, 0x03)) return "Delta";
         if (idSama(id, 0x03, 0x03, 0x01, 0x03)) return "BCJ x86";
         if (idSama(id, 0x03, 0x03, 0x01, 0x1B)) return "BCJ2";
-        if (idSama(id, 0x03, 0x03, 0x05, 0x01)) return "BCJ PowerPC";
-        if (idSama(id, 0x03, 0x03, 0x06, 0x01)) return "BCJ IA64";
-        if (idSama(id, 0x03, 0x03, 0x07, 0x01)) return "BCJ SPARC";
-        if (idSama(id, 0x03, 0x03, 0x08, 0x05)) return "BCJ ARM";
-        if (idSama(id, 0x03, 0x03, 0x09, 0x01)) return "BCJ ARM Thumb";
+        if (idSama(id, 0x03, 0x03, 0x02, 0x05)) return "BCJ PowerPC";
+        if (idSama(id, 0x03, 0x03, 0x04, 0x01)) return "BCJ IA64";
+        if (idSama(id, 0x03, 0x03, 0x08, 0x05)) return "BCJ SPARC";
+        if (idSama(id, 0x03, 0x03, 0x05, 0x01)) return "BCJ ARM";
+        if (idSama(id, 0x03, 0x03, 0x07, 0x01)) return "BCJ ARM Thumb";
         if (idSama(id, 0x03, 0x04, 0x01)) return "PPMd";
         if (idSama(id, 0x04, 0x01, 0x08)) return "Deflate";
         if (idSama(id, 0x04, 0x01, 0x09)) return "Deflate64";
@@ -1244,7 +1244,7 @@ public final class MesinArsipRar7z {
         return new IOException("7z dengan penyandi " + namaPenyandi7z(s.id)
                 + " belum bisa diekstrak mesin mandiri; yang didukung "
                 + "Copy, LZMA, LZMA2, Deflate, BZip2, BCJ2, Delta, "
-                + "BCJ x86, dan AES-256 berkunci sandi.");
+                + "BCJ x86, BCJ IA64, PPMd, dan AES-256 berkunci sandi.");
     }
 
     /**
@@ -1436,12 +1436,55 @@ public final class MesinArsipRar7z {
             SaringanBcjX86 bcj = new SaringanBcjX86(keluar, s.sifat);
             salinTepat(masuk, bcj, ukuranKeluar);
             bcj.selesai();
+        } else if (idSama(s.id, 0x03, 0x03, 0x04, 0x01)) { // BCJ IA64
+            SaringanIa64 ia64 = new SaringanIa64(keluar, s.sifat);
+            salinTepat(masuk, ia64, ukuranKeluar);
+            ia64.selesai();
         } else if (idSama(s.id, 0x03, 0x04, 0x01)) { // PPMd
-            throw new IOException("7z dengan penyandi PPMd belum bisa "
-                    + "diekstrak mesin mandiri; varian PPMd masih "
-                    + "dikerjakan dan belum terbukti.");
+            dekodePpmd7z(masuk, ukuranMasuk, ukuranKeluar, s.sifat,
+                    keluar);
         } else {
             throw penyandiTidakDidukung(s);
+        }
+    }
+
+    /**
+     * Dekode penyandi PPMd 7z: sifat 5 byte = order lalu ukuran
+     * memori model u32 LE. Simbol dibaca dari model PPM sampai
+     * ukuran keluaran folder tercapai.
+     */
+    static void dekodePpmd7z(InputStream masuk, long ukuranMasuk,
+            long ukuranKeluar, byte[] sifat, OutputStream keluar)
+            throws IOException {
+        if (sifat == null || sifat.length != 5)
+            throw new IOException("Arsip 7z rusak (sifat PPMd "
+                    + (sifat == null ? 0 : sifat.length) + " byte).");
+        int order = sifat[0] & 0xFF;
+        long memori = u32le(sifat, 1);
+        if (memori > Integer.MAX_VALUE)
+            throw new IOException("Memori model PPMd 7z " + memori
+                    + " byte melebihi batas mesin mandiri.");
+        MesinPpm model = new MesinPpm(order, (int) memori, true);
+        final long[] sisa = {ukuranMasuk};
+        PembacaRentangPpm rc = new PembacaRentangPpm(() -> {
+            if (sisa[0] <= 0) return -1;
+            int b = masuk.read();
+            if (b >= 0) sisa[0]--;
+            return b;
+        }, false);
+        byte[] buf = new byte[8192];
+        long sisaKeluar = ukuranKeluar;
+        while (sisaKeluar > 0) {
+            int n = (int) Math.min(buf.length, sisaKeluar);
+            for (int i = 0; i < n; i++) {
+                int simbol = model.dekodeSimbol(rc);
+                if (simbol < 0)
+                    throw new IOException("Aliran PPMd 7z rusak "
+                            + "(escape melewati akar model).");
+                buf[i] = (byte) simbol;
+            }
+            keluar.write(buf, 0, n);
+            sisaKeluar -= n;
         }
     }
 

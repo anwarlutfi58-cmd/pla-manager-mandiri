@@ -33,7 +33,7 @@ final class PenguraiSaringanRar4 {
         parseSaringan(pertama, kode, wilayahSaringan, registerSaringan, jenisSaringan);
     }
 
-    private void parseSaringan(int pertama, byte[] kode, java.util.List<long[]> wilayahSaringan, java.util.List<int[]> registerSaringan, java.util.List<Integer> jenisSaringan) throws IOException {
+    void parseSaringan(int pertama, byte[] kode, java.util.List<long[]> wilayahSaringan, java.util.List<int[]> registerSaringan, java.util.List<Integer> jenisSaringan) throws IOException {
         PembacaBitRar4 b = new PembacaBitRar4(new ByteArrayInputStream(kode), kode.length);
         int nomorSaringan = -1;
         if ((pertama & 0x80) != 0) nomorSaringan = bacaDataVm(b);
