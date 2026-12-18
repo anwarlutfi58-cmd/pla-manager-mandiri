@@ -86,32 +86,32 @@ public final class Ui {
     public static void toast(Context c, String pesan) {
         Toast.makeText(c, pesan, Toast.LENGTH_SHORT).show();
     }
-    /** Nada selesai disintesis sendiri. */
+    /**
+     * Nada selesai SAMA PERSIS pla-Manager lama: arpeggio C mayor
+     * C5-E5-G5-C6 + akord penutup, 1,05 detik, disintesis sendiri
+     * (MesinSuara). Hanya bunyi saat operasi benar-benar berhasil
+     * dan saklar "Suara Selesai Operasi Berkas" menyala (bawaan
+     * menyala). Tidak pernah menggagalkan operasi.
+     */
     public static void nadaSelesai(Context c) {
-        if (!prefs(c).getBoolean("nada_selesai", true)) return;
+        try {
+            if (!prefs(c).getBoolean("nada_selesai", true)) return;
+        } catch (Exception e) { return; }
         new Thread(() -> {
             try {
-                int fs = 44100;
-                double[] nada = {523.25, 659.25, 783.99, 1046.5};
-                int per = fs * 13 / 100;
-                short[] buf = new short[per * nada.length];
-                for (int n = 0; n < nada.length; n++)
-                    for (int i = 0; i < per; i++) {
-                        double env = 1.0 - (double) i / per;
-                        buf[n * per + i] = (short) (12000 * env
-                                * Math.sin(2 * Math.PI * nada[n] * i / fs));
-                    }
+                short[] buf = com.pla.manajermandiri.mesin.MesinSuara.pcmNadaSelesai();
                 AudioTrack t = new AudioTrack.Builder()
                         .setAudioAttributes(new AudioAttributes.Builder()
                                 .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION).build())
-                        .setAudioFormat(new AudioFormat.Builder().setSampleRate(fs)
+                        .setAudioFormat(new AudioFormat.Builder()
+                                .setSampleRate(com.pla.manajermandiri.mesin.MesinSuara.SAMPLE_RATE)
                                 .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                                 .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
                         .setBufferSizeInBytes(buf.length * 2)
                         .setTransferMode(AudioTrack.MODE_STATIC).build();
                 t.write(buf, 0, buf.length);
                 t.play();
-                Thread.sleep(700);
+                Thread.sleep(1200);
                 t.release();
             } catch (Exception ignored) {}
         }).start();

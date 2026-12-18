@@ -166,7 +166,10 @@ public class PemisahSuaraActivity extends Activity {
             String kode = kolomKode.getText().toString().trim();
             umumkan("Mencoba kode pairing, tunggu sebentar.");
             AdbMandiri.cobaKodePairing(this, kode, (ok, pesan) ->
-                    runOnUiThread(() -> umumkan(pesan)));
+                    runOnUiThread(() -> {
+                        umumkan(pesan);
+                        if (ok) Ui.nadaSelesai(this);
+                    }));
         });
 
         Ui.tombol(this, isi, "Periksa Status Aplikasi", v -> periksaStatusAplikasi());
@@ -382,7 +385,10 @@ public class PemisahSuaraActivity extends Activity {
             AdbMandiri.mulaiPenolong(this, h, p, apk,
                     berkasPeta().getAbsolutePath(), berkasStatus().getAbsolutePath(),
                     (berhasil, kabar) -> runOnUiThread(() -> {
-                        if (berhasil) umumkan("Pemisah suara menyala. " + kabar);
+                        if (berhasil) {
+                            umumkan("Pemisah suara menyala. " + kabar);
+                            Ui.nadaSelesai(this);
+                        }
                         else gagalNyalakan(kabar);
                     }));
         });
@@ -470,6 +476,7 @@ public class PemisahSuaraActivity extends Activity {
             if (kode == null || kode.toString().trim().isEmpty()) return;
             final PendingResult tertunda = goAsync();
             AdbMandiri.cobaKodePairing(context, kode.toString().trim(), (ok, pesan) -> {
+                if (ok) Ui.nadaSelesai(context);
                 AdbMandiri.tutupNotifikasiPairing(context);
                 NotificationManager nm = (NotificationManager)
                         context.getSystemService(Context.NOTIFICATION_SERVICE);

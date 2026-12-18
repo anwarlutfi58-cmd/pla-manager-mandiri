@@ -322,6 +322,75 @@ public final class UjiMesin {
         cek(galatServer[0] == null && "HALO-UJI".equals(hasilServer[0]),
                 "server TLS menerima data dan sertifikat klien"
                         + (galatServer[0] != null ? ": " + galatServer[0] : ""));
+
+        // --- Penyimpanan persis lama: nominal, desimal koma, SD removable ---
+        cek(MesinPenyimpanan.formatUkuran(64_000_000_000L).equals("64 GB"),
+                "format 64 GB desimal");
+        cek(MesinPenyimpanan.formatUkuran(50_800_000_000L).equals("50,8 GB"),
+                "format koma desimal 50,8 GB");
+        cek(MesinPenyimpanan.formatUkuran(811_000_000L).equals("811 MB"),
+                "format 811 MB");
+        // HP 64 GB: total asli 68,7 GB desimal, bebas 13,2 GB -> 50,8 / 64
+        cek(MesinPenyimpanan.infoInternalNominal(68_719_476_736L, 13_200_000_000L)
+                        .equals("50,8 GB / 64 GB"),
+                "memori internal nominal 64 GB persis lama: "
+                        + MesinPenyimpanan.infoInternalNominal(68_719_476_736L, 13_200_000_000L));
+        cek(MesinPenyimpanan.infoInternalNominal(137_438_953_472L, 20_000_000_000L)
+                        .equals("108 GB / 128 GB"),
+                "memori internal nominal 128 GB");
+        cek(MesinPenyimpanan.infoAsli(127_000_000_000L, 6_000_000_000L)
+                        .equals("121 GB / 127 GB"),
+                "kartu SD total asli 121/127 GB persis lama");
+        java.util.List<MesinPenyimpanan.Volume> vols = java.util.Arrays.asList(
+                new MesinPenyimpanan.Volume(false, "mounted", "/storage/emulated/0"),
+                new MesinPenyimpanan.Volume(true, "unmounted", "/storage/1234-ABCD"),
+                new MesinPenyimpanan.Volume(true, "mounted", "/storage/1234-ABCD"));
+        cek("/storage/1234-ABCD".equals(MesinPenyimpanan.pilihAkarSd(vols)),
+                "SD dipilih dari volume removable terpasang, bukan emulated");
+        cek(MesinPenyimpanan.pilihAkarSd(java.util.Collections.singletonList(
+                new MesinPenyimpanan.Volume(false, "mounted", "/storage/emulated/0"))) == null,
+                "tanpa SD removable hasilnya null");
+        cek("/storage/1234-ABCD".equals(MesinPenyimpanan.akarSdDariFolderEksternal(
+                new String[]{"/storage/emulated/0/Android/data/x/files",
+                        "/storage/1234-ABCD/Android/data/x/files"})),
+                "cadangan SD dari folder eksternal kedua");
+        cek(MesinPenyimpanan.jalurAplikasiDikecualikan("/storage/emulated/0/Android/data/a/b.mp3")
+                && !MesinPenyimpanan.jalurAplikasiDikecualikan("/storage/emulated/0/Musik/b.mp3"),
+                "Android/data dikecualikan dari hitungan");
+        cek(MesinPenyimpanan.barisTersembunyi(".lagu.mp3", null, null)
+                && MesinPenyimpanan.barisTersembunyi("lagu.mp3", ".hidden/", null)
+                && !MesinPenyimpanan.barisTersembunyi("lagu.mp3", "Musik/", "/storage/emulated/0/Musik/lagu.mp3"),
+                "saringan berkas titik dua lapis");
+
+        // --- Daftar lagu besar bertahap: 20000 lagu, halaman 200 ---
+        java.util.List<String> lagu = new java.util.ArrayList<>();
+        for (int i = 0; i < 20000; i++) lagu.add("lagu-" + i + ".mp3");
+        cek(MesinDaftar.halaman(lagu, 0).size() == 200
+                && MesinDaftar.halaman(lagu, 99).size() == 200
+                && MesinDaftar.halaman(lagu, 100).isEmpty(),
+                "20000 lagu digambar 200 per halaman, 100 halaman");
+        cek(MesinDaftar.sudahTampil(7065, 1) == 200 && MesinDaftar.masihAda(7065, 1)
+                && MesinDaftar.sudahTampil(7065, 36) == 7065 && !MesinDaftar.masihAda(7065, 36),
+                "7065 lagu tampil bertahap sampai habis");
+
+        // --- Nada selesai persis lama: 1,05 detik, 4 nada C mayor ---
+        short[] nada = MesinSuara.pcmNadaSelesai();
+        cek(nada.length == 44100 * 1050 / 1000, "nada selesai 1,05 detik persis lama");
+        double puncak = 0;
+        for (short v : nada) puncak = Math.max(puncak, Math.abs(v / 32768.0));
+        cek(Math.abs(puncak - 0.72) < 0.01, "puncak nada selesai 0,72 persis lama " + puncak);
+        // Energi tiap nada di jendelanya sendiri (Goertzel sederhana)
+        double[][] jendela = {{0, 523.25}, {130, 659.25}, {260, 783.99}, {390, 1046.50}};
+        for (double[] j : jendela) {
+            int mulai = (int) (44100 * j[0] / 1000);
+            double re = 0, im = 0;
+            for (int i = mulai; i < Math.min(nada.length, mulai + 4410); i++) {
+                double ph = 2 * Math.PI * j[1] * (i - mulai) / 44100.0;
+                re += nada[i] * Math.cos(ph); im -= nada[i] * Math.sin(ph);
+            }
+            double energi = Math.sqrt(re * re + im * im) / 4410;
+            cek(energi > 500, "nada " + j[1] + " Hz berbunyi di " + (int) j[0] + " ms energi " + (int) energi);
+        }
         System.out.println("SEMUA UJI MESIN LULUS: " + lulus);
     }
 }

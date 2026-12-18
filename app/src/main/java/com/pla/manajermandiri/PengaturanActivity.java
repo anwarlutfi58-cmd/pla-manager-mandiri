@@ -87,7 +87,7 @@ public class PengaturanActivity extends Activity {
         halaman("Suara dan Equalizer");
         saklar("Tampilkan Tombol Equalizer di Beranda", "tampil_equalizer", true);
         saklar("Aktifkan Equalizer", "eq_enabled", false);
-        saklar("Suara Selesai Operasi Berkas", "nada_selesai", true);
+        saklarNadaSelesai();
         Ui.judul(this, isi, "Pemisah Suara");
         saklar("Aktifkan Pemisah Suara", "pemisah_aktif", false);
     }
@@ -122,6 +122,23 @@ public class PengaturanActivity extends Activity {
                         Uri.parse("package:" + getPackageName())));
             } catch (Exception e) { Ui.toast(this, "Gagal membuka pengaturan aplikasi"); }
         });
+    }
+    /** Saklar suara selesai persis lama: bawaan menyala, dinyalakan
+     *  langsung terdengar contoh bunyinya. */
+    void saklarNadaSelesai() {
+        String label = "Suara Selesai Operasi Berkas";
+        CheckBox c = Ui.centang(this, isi, label);
+        c.setChecked(Ui.prefs(this).getBoolean("nada_selesai", true));
+        c.setContentDescription(label + (c.isChecked() ? ", tercentang" : ", tidak tercentang"));
+        c.setOnCheckedChangeListener((v, on) -> {
+            Ui.prefs(this).edit().putBoolean("nada_selesai", on).apply();
+            v.setContentDescription(label + (on ? ", tercentang" : ", tidak tercentang"));
+            Ui.toast(this, on ? "Suara selesai operasi berkas AKTIF"
+                    : "Suara selesai operasi berkas MATI");
+            if (on) Ui.nadaSelesai(this);
+        });
+        Ui.teks(this, isi, "Bila aktif, ada nada selesai untuk aktivitas tertentu. "
+                + "Bila mati, tidak ada suara.");
     }
     void saklar(String label, String kunci, boolean bawaan) {
         CheckBox c = Ui.centang(this, isi, label);
