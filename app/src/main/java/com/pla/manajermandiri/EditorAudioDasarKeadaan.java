@@ -47,8 +47,8 @@ abstract class EditorAudioDasarKeadaan extends Activity {
     abstract void dialogEkspor();
     abstract int fsMp3(int laju);
     abstract int kbpsMp3(int kbps);
-    abstract byte[] enkodeMp3Vbr(float[] pcm, int fs, int mutu) throws Exception;
-    abstract void enkodeAacAdts(float[] pcm, int fs, int bitrate, File tujuan) throws Exception;
+    abstract void enkodeMp3VbrAliran(com.pla.manajermandiri.mesin.MesinSumberPcm.Sumber pcm, int fs, int mutu, java.io.File tujuan) throws Exception;
+    abstract void enkodeAacAdts(com.pla.manajermandiri.mesin.MesinSumberPcm.Sumber pcm, int fs, int bitrate, File tujuan) throws Exception;
     abstract void mulaiGabung();
     abstract void gabungBanyak(java.util.List<android.net.Uri> daftar, boolean crossfade);
     abstract void muatPenanda();

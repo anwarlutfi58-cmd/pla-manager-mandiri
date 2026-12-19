@@ -24,6 +24,7 @@ final class MesinAliranNada extends MesinNadaTempoVocoder {
     private final double[] win = new double[N];
     private final BingkaiAnalisis[] cincinBing = new BingkaiAnalisis[16];
     private final double[][] faseSintesis = new double[2][BINS];
+    private final double[] faseMidSintesis = new double[BINS];
     private final double[][] magI = new double[2][BINS];
     private final double[] mid = new double[BINS];
     private final double[] harap = new double[BINS];
@@ -209,15 +210,21 @@ final class MesinAliranNada extends MesinNadaTempoVocoder {
                         for (int b = 0; b < BINS; b++)
                             faseSintesis[ch][b] = bDekat.fase[ch][b]
                                     + harap[b] * (mBerikut - dekat);
+                    for (int b = 0; b < BINS; b++)
+                        faseMidSintesis[b] = faseTengah(bDekat, b)
+                                + harap[b] * (mBerikut - dekat);
                     if (dekat == k) fracMag = 0;
                     else if (dekat == k + 1) fracMag = 1;
                     gainSiap = false;
                 }
             }
             pLalu = p;
-            if (pertama)
+            if (pertama) {
                 for (int ch = 0; ch < 2; ch++)
                     System.arraycopy(bA.fase[ch], 0, faseSintesis[ch], 0, BINS);
+                for (int b = 0; b < BINS; b++)
+                    faseMidSintesis[b] = faseTengah(bA, b);
+            }
             for (int ch = 0; ch < 2; ch++)
                 for (int b = 0; b < BINS; b++)
                     magI[ch][b] = bA.mag[ch][b] * (1 - fracMag)
@@ -236,6 +243,10 @@ final class MesinAliranNada extends MesinNadaTempoVocoder {
             }
             for (int b = 0; b < BINS; b++)
                 mid[b] = (magI[0][b] + magI[1][b]) / 2;
+            double[] energiKanal = new double[2];
+            for (int ch = 0; ch < 2; ch++)
+                for (int b = 0; b < BINS; b++)
+                    energiKanal[ch] += magI[ch][b] * magI[ch][b];
             if (nada != 1.0) {
                 double[] gainBaru = gainAmplopFormant(mid, 44100, N, nada);
                 if (!gainSiap) { gainFormant = gainBaru; gainSiap = true; }
@@ -244,8 +255,41 @@ final class MesinAliranNada extends MesinNadaTempoVocoder {
                 for (int ch = 0; ch < 2; ch++)
                     for (int b = 0; b < BINS; b++)
                         magI[ch][b] *= gainFormant[b];
+                // Pulihkan energi tiap kanal: rasio L/R dan posisi
+                // stereo tidak bergeser oleh gain formant; level
+                // total formant dipertahankan lewat faktor bersama.
+                double faktorLevelFormant = 1.0;
+                {
+                    double totalAsli = energiKanal[0] + energiKanal[1];
+                    double totalBaru = 0;
+                    for (int ch = 0; ch < 2; ch++)
+                        for (int b = 0; b < BINS; b++)
+                            totalBaru += magI[ch][b] * magI[ch][b];
+                    if (totalAsli > 1e-18 && totalBaru > 1e-18)
+                        faktorLevelFormant = Math.sqrt(
+                                totalBaru / totalAsli);
+                }
+                for (int ch = 0; ch < 2; ch++) {
+                    double energiBaru = 0;
+                    for (int b = 0; b < BINS; b++)
+                        energiBaru += magI[ch][b] * magI[ch][b];
+                    if (energiBaru > 1e-18 && energiKanal[ch] > 0) {
+                        double skala = Math.sqrt(
+                                energiKanal[ch] / energiBaru)
+                                * faktorLevelFormant;
+                        for (int b = 0; b < BINS; b++)
+                            magI[ch][b] *= skala;
+                    }
+                }
                 for (int b = 0; b < BINS; b++)
                     mid[b] = (magI[0][b] + magI[1][b]) / 2;
+            }
+            // Kompensasi level bersama (sama persis ekspor):
+            // fase terkopel stereo menurunkan RMS OLA ~4 persen.
+            if (R != 1.0) {
+                for (int ch = 0; ch < 2; ch++)
+                    for (int b = 0; b < BINS; b++) magI[ch][b] *= 1.045;
+                for (int b = 0; b < BINS; b++) mid[b] *= 1.045;
             }
             double maksMid = 0;
             for (int b = 0; b < BINS; b++) maksMid = Math.max(maksMid, mid[b]);
@@ -255,15 +299,23 @@ final class MesinAliranNada extends MesinNadaTempoVocoder {
                     if (mid[b] >= mid[b - 1] && mid[b] >= mid[b + 1]
                             && mid[b] > maksMid * 3e-5)
                         puncakBin[jumlahPuncak++] = b;
-            if (!pertama)
+            if (!pertama) {
+                // Satu putaran fase bersama kedua kanal (dari fase
+                // tengah) + beda fase asli tiap kanal: posisi
+                // stereo tetap, tidak terbolak-balik sekilas.
+                BingkaiAnalisis bFaseAwal = fracMag < 0.5 ? bA : bB;
                 for (int i = 0; i < jumlahPuncak; i++) {
                     int pk = puncakBin[i];
-                    for (int ch = 0; ch < 2; ch++) {
-                        double d = bB.fase[ch][pk] - bA.fase[ch][pk] - harap[pk];
-                        d -= 2 * Math.PI * Math.round(d / (2 * Math.PI));
-                        faseSintesis[ch][pk] += harap[pk] + d;
-                    }
+                    double d = faseTengah(bB, pk) - faseTengah(bA, pk)
+                            - harap[pk];
+                    faseMidSintesis[pk] += harap[pk] + bungkusFase(d);
+                    double tengahFase = faseTengah(bFaseAwal, pk);
+                    for (int ch = 0; ch < 2; ch++)
+                        faseSintesis[ch][pk] = faseMidSintesis[pk]
+                                + bungkusFase(bFaseAwal.fase[ch][pk]
+                                        - tengahFase);
                 }
+            }
             if (jumlahPuncak > 0) {
                 BingkaiAnalisis bFase = fracMag < 0.5 ? bA : bB;
                 int batasKiri = 0;

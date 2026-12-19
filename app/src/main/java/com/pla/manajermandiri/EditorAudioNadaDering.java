@@ -7,10 +7,11 @@ import android.net.Uri;
 import android.os.Environment;
 import android.provider.MediaStore;
 import android.provider.Settings;
+import com.pla.manajermandiri.mesin.MesinAliran;
 import com.pla.manajermandiri.mesin.MesinAudio;
+import com.pla.manajermandiri.mesin.MesinSumberPcm;
 import com.pla.manajermandiri.mesin.MesinMp3;
 import java.io.File;
-import java.nio.file.Files;
 
 /** Bagian Jadikan Nada Dering editor audio. */
 abstract class EditorAudioNadaDering extends EditorAudioPenanda {
@@ -26,15 +27,39 @@ abstract class EditorAudioNadaDering extends EditorAudioPenanda {
         final String judulSnap = judul;
         final int mutuSnap = mutuEkspor;
         new Thread(() -> {
+            MesinSumberPcm.BerkasMentah mentah = null;
+            MesinSumberPcm.BerkasMentah mentah44 = null;
             try {
-                Hasil h = proses(sumber, fsSumber, false, potret, null);
-                float[] siap = h.fs == 44100 ? h.pcm
-                        : MesinAudio.resampleBerkualitas(h.pcm, h.fs, 44100);
-                if (h.adaAlat || h.fs != 44100)
-                    siap = MesinAudio.penahanPuncak(siap, MesinAudio.LANGIT_AMAN);
+                // Render bertahap sama seperti ekspor/pratinjau.
+                MesinAliran.Parameter par = buatParameterDari(potret);
+                int fsRender = fsSumberEfektif(potret, fsSumber);
+                par.targetFs = fsRender != fsSumber ? fsRender : 0;
+                MesinAliran aliran = new MesinAliran(
+                        MesinSumberPcm.dariArray(sumber), fsSumber);
+                aliran.aturParameter(par);
+                aliran.mulaiDari(0);
+                mentah = new MesinSumberPcm.BerkasMentah(
+                        new File(getCacheDir(), "nada-dering.raw"));
+                mentah.mulaiTulis();
+                float[] buf = new float[8192 * 2];
+                int n;
+                while ((n = aliran.isiBlok(buf, 8192)) > 0)
+                    mentah.tulis(buf, n);
+                mentah.selesaiTulis();
+                if (mentah.totalFrame() == 0)
+                    throw new Exception("Hasil nada dering kosong");
+                MesinSumberPcm.Sumber siap = mentah;
+                if (fsRender != 44100) {
+                    mentah44 = new MesinSumberPcm.BerkasMentah(
+                            new File(getCacheDir(), "nada-dering-44100.raw"));
+                    MesinSumberPcm.resampleKeBerkas(mentah, fsRender,
+                            44100, mentah44, null);
+                    siap = mentah44;
+                }
+                double[] pr = MesinSumberPcm.puncakRms(siap);
+                double gain = pr[0] > MesinAudio.LANGIT_AMAN
+                        ? MesinAudio.LANGIT_AMAN / pr[0] : 1.0;
                 int mutu = Math.max(10, Math.min(100, mutuSnap));
-                byte[] mp3 = MesinMp3.enkode(siap, 44100, kbpsMp3(192 * mutu / 100));
-                if (mp3.length == 0) throw new Exception("Hasil nada dering kosong");
                 File folder = Environment.getExternalStoragePublicDirectory(
                         Environment.DIRECTORY_RINGTONES);
                 if (!folder.exists() && !folder.mkdirs())
@@ -42,11 +67,31 @@ abstract class EditorAudioNadaDering extends EditorAudioPenanda {
                 String dasar = namaAman(judulSnap.isEmpty() ? "Audio" : judulSnap)
                         + " Mastering 192 kbps";
                 File tujuan = berkasUnik(folder, dasar, ".mp3");
-                Files.write(tujuan.toPath(), mp3);
+                MesinMp3.enkodeAliran(MesinSumberPcm.gain(siap, gain),
+                        44100, kbpsMp3(192 * mutu / 100), tujuan, null);
+                if (!tujuan.isFile() || tujuan.length() == 0)
+                    throw new Exception("Hasil nada dering kosong");
                 runOnUiThread(() -> pasangNadaDering(tujuan));
-            } catch (Exception e) {
+            } catch (Throwable e) {
+                String sebab = e instanceof OutOfMemoryError
+                        ? "memori kerja aplikasi tidak cukup (bukan ruang "
+                                + "penyimpanan)"
+                        : String.valueOf(e.getMessage());
                 runOnUiThread(() -> Ui.toast(this,
-                        "Nada dering gagal: " + e.getMessage()));
+                        "Nada dering gagal: " + sebab));
+            } finally {
+                if (mentah != null) {
+                    mentah.tutup();
+                    if (mentah.berkas().exists()
+                            && !mentah.berkas().delete())
+                        mentah.berkas().deleteOnExit();
+                }
+                if (mentah44 != null) {
+                    mentah44.tutup();
+                    if (mentah44.berkas().exists()
+                            && !mentah44.berkas().delete())
+                        mentah44.berkas().deleteOnExit();
+                }
             }
         }).start();
     }

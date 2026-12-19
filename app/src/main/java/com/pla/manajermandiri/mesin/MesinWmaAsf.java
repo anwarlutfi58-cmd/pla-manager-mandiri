@@ -1,6 +1,8 @@
 package com.pla.manajermandiri.mesin;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
 import java.util.List;
 
 /**
@@ -23,9 +25,20 @@ final class MesinWmaAsf extends MesinEksporBantu {
     }
 
     static byte[] wadahAsf(List<byte[]> bingkai, int kbps, int fs,
-            int blockAlign, int jumlahSampel) {
+            int blockAlign, long jumlahSampel) {
+        ByteArrayOutputStream o = new ByteArrayOutputStream();
+        try {
+            tulisKepala(o, bingkai.size(), kbps, fs, blockAlign, jumlahSampel);
+            for (int i = 0; i < bingkai.size(); i++)
+                tulisPaket(o, i, bingkai.get(i), fs, blockAlign);
+        } catch (IOException e) { throw new RuntimeException(e); }
+        return o.toByteArray();
+    }
+
+    /** Kepala ASF (ukuran diketahui dari jumlah paket). */
+    static void tulisKepala(OutputStream keluar, long n, int kbps, int fs,
+            int blockAlign, long jumlahSampel) throws IOException {
         int ukuranPaket = blockAlign + 30;
-        int n = bingkai.size();
         long durasi100 = jumlahSampel * 10000000L / fs;
         int ukuranKepala = 30 + 104 + 114;
         long ukuranData = 50L + (long) n * ukuranPaket;
@@ -60,22 +73,26 @@ final class MesinWmaAsf extends MesinEksporBantu {
         le64(o, ukuranData);
         for (int i = 0; i < 16; i++) o.write(0);
         le64(o, n); le16(o, 0x0101);
-        for (int i = 0; i < n; i++) {
-            int pts = (int) ((long) i * FRAME * 1000 / fs);
-            int dur = FRAME * 1000 / fs;
-            o.write(0x82); o.write(0); o.write(0);    // koreksi galat
-            o.write(0x09); o.write(0x5D); o.write(0); // bendera paket, bantalan
-            le32(o, pts); le16(o, dur);
-            o.write(0x81);                            // satu payload
-            o.write(0x81);                            // aliran 1 + keyframe
-            o.write(i & 0xFF);                        // nomor objek media
-            le32(o, 0);                               // offset
-            o.write(8);                               // panjang data ulangan
-            le32(o, blockAlign); le32(o, pts);
-            le16(o, blockAlign);                      // panjang payload
-            byte[] fr = bingkai.get(i);
-            o.write(fr, 0, fr.length);
-        }
-        return o.toByteArray();
+        keluar.write(o.toByteArray());
     }
+
+    static void tulisPaket(OutputStream keluar, long i, byte[] fr,
+            int fs, int blockAlign) throws IOException {
+        ByteArrayOutputStream o = new ByteArrayOutputStream();
+        int pts = (int) (i * FRAME * 1000 / fs);
+        int dur = FRAME * 1000 / fs;
+        o.write(0x82); o.write(0); o.write(0);
+        o.write(0x09); o.write(0x5D); o.write(0);
+        le32(o, pts); le16(o, dur);
+        o.write(0x81);
+        o.write(0x81);
+        o.write((int) i & 0xFF);
+        le32(o, 0);
+        o.write(8);
+        le32(o, blockAlign); le32(o, pts);
+        le16(o, blockAlign);
+        o.write(fr, 0, fr.length);
+        keluar.write(o.toByteArray());
+    }
+
 }

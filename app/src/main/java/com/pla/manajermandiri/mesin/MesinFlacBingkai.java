@@ -13,6 +13,12 @@ abstract class MesinFlacBingkai extends MesinFlacCrc {
 
     static byte[] enkodeFrameFlac(int[] kiri, int[] kanan, int awal, int n,
                                   int fs, int bit, int tingkat) {
+        return enkodeFrameFlac(kiri, kanan, awal, awal, n, fs, bit, tingkat);
+    }
+
+    static byte[] enkodeFrameFlac(int[] kiri, int[] kanan, int awal,
+                                  long nomorSampel, int n,
+                                  int fs, int bit, int tingkat) {
         PenulisBit w = new PenulisBit();
         w.tulis(0x3FFE, 14);      // sync
         w.tulis(0, 1);            // reserved
@@ -26,7 +32,7 @@ abstract class MesinFlacBingkai extends MesinFlacCrc {
         w.tulis(1, 4);            // kanal: 2 kanal kiri/kanan mandiri
         w.tulis(bit == 16 ? 4 : 6, 3); // ukuran sampel
         w.tulis(0, 1);            // reserved
-        tulisNomorUtf8(w, awal);  // nomor sampel pertama frame ini
+        tulisNomorUtf8(w, nomorSampel);  // nomor sampel pertama frame ini
         if (kodeBlok == 6) w.tulis(n - 1, 8);
         else if (kodeBlok == 7) w.tulis(n - 1, 16);
         if (kodeFs == 12) w.tulis(fs / 1000, 8);

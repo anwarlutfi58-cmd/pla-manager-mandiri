@@ -40,6 +40,7 @@ abstract class MesinNadaTempoVocoder extends MesinNadaTempoFormant {
         double[] re = new double[n], im = new double[n];
 
         double[][] faseSintesis = new double[2][bins];
+        double[] faseMidSintesis = new double[bins];
         double[][] magI = new double[2][bins];
         double[] mid = new double[bins];
         double[] gainFormant = new double[bins];
@@ -159,6 +160,9 @@ abstract class MesinNadaTempoVocoder extends MesinNadaTempoFormant {
                     for (int b = 0; b < bins; b++)
                         faseSintesis[ch][b] = bDekat.fase[ch][b]
                                 + harap[b] * (m - dekat);
+                for (int b = 0; b < bins; b++)
+                    faseMidSintesis[b] = faseTengah(bDekat, b)
+                            + harap[b] * (m - dekat);
                 if (dekat == k) fracMag = 0;
                 else if (dekat == k + 1) fracMag = 1;
             }
@@ -166,6 +170,8 @@ abstract class MesinNadaTempoVocoder extends MesinNadaTempoFormant {
             if (m == 0) {
                 for (int ch = 0; ch < 2; ch++)
                     System.arraycopy(bA.fase[ch], 0, faseSintesis[ch], 0, bins);
+                for (int b = 0; b < bins; b++)
+                    faseMidSintesis[b] = faseTengah(bA, b);
             }
             for (int ch = 0; ch < 2; ch++)
                 for (int b = 0; b < bins; b++)
@@ -191,6 +197,14 @@ abstract class MesinNadaTempoVocoder extends MesinNadaTempoFormant {
             for (int b = 0; b < bins; b++)
                 mid[b] = (magI[0][b] + magI[1][b]) / 2;
 
+            // Energi tiap kanal sebelum formant: dipulihkan
+            // sesudahnya supaya rasio L/R (posisi stereo) tidak
+            // bergeser oleh gain formant yang sama di kedua kanal
+            // tetapi isi spektralnya berbeda.
+            double[] energiKanal = new double[2];
+            for (int ch = 0; ch < 2; ch++)
+                for (int b = 0; b < bins; b++)
+                    energiKanal[ch] += magI[ch][b] * magI[ch][b];
             // Formant preserved: warp amplop cepstral.
             if (faktorFormant != 1.0) {
                 // Gain diperbarui TIAP bingkai dan dihaluskan
@@ -209,9 +223,41 @@ abstract class MesinNadaTempoVocoder extends MesinNadaTempoFormant {
                 for (int ch = 0; ch < 2; ch++)
                     for (int b = 0; b < bins; b++)
                         magI[ch][b] *= gainFormant[b];
+                // Rasio energi L/R dipulihkan (posisi stereo tetap),
+                // level total formant dipertahankan faktor bersama.
+                double faktorLevelFormant = 1.0;
+                {
+                    double totalAsli = energiKanal[0] + energiKanal[1];
+                    double totalBaru = 0;
+                    for (int ch = 0; ch < 2; ch++)
+                        for (int b = 0; b < bins; b++)
+                            totalBaru += magI[ch][b] * magI[ch][b];
+                    if (totalAsli > 1e-18 && totalBaru > 1e-18)
+                        faktorLevelFormant = Math.sqrt(
+                                totalBaru / totalAsli);
+                }
+                for (int ch = 0; ch < 2; ch++) {
+                    double energiBaru = 0;
+                    for (int b = 0; b < bins; b++)
+                        energiBaru += magI[ch][b] * magI[ch][b];
+                    if (energiBaru > 1e-18 && energiKanal[ch] > 0) {
+                        double skala = Math.sqrt(
+                                energiKanal[ch] / energiBaru)
+                                * faktorLevelFormant;
+                        for (int b = 0; b < bins; b++)
+                            magI[ch][b] *= skala;
+                    }
+                }
                 for (int b = 0; b < bins; b++)
                     mid[b] = (magI[0][b] + magI[1][b]) / 2;
             }
+            // Kompensasi level bersama kedua kanal: fase terkopel
+            // stereo mengurangi interferensi konstruktif OLA
+            // sehingga RMS turun ~4 persen; faktor bersama ini
+            // memulihkan level tanpa menggeser posisi stereo.
+            for (int ch = 0; ch < 2; ch++)
+                for (int b = 0; b < bins; b++) magI[ch][b] *= 1.045;
+            for (int b = 0; b < bins; b++) mid[b] *= 1.045;
 
             // Puncak spektral (bersama kedua kanal: channels together).
             double maksMid = 0;
@@ -223,14 +269,21 @@ abstract class MesinNadaTempoVocoder extends MesinNadaTempoFormant {
                             && mid[b] > maksMid * 3e-5)
                         puncakBin[jumlahPuncak++] = b;
             if (!reset) {
-                // Majukan fase puncak dengan frekuensi sejati bingkai ini.
+                // Majukan fase puncak SEKALI untuk kedua kanal
+                // (dari fase tengah), lalu tiap kanal diletakkan
+                // pada beda fase aslinya terhadap tengah: posisi
+                // stereo tidak melayang/terbolak-balik.
+                BingkaiAnalisis bFaseAwal = fracMag < 0.5 ? bA : bB;
                 for (int i = 0; i < jumlahPuncak; i++) {
                     int pk = puncakBin[i];
-                    for (int ch = 0; ch < 2; ch++) {
-                        double d = bB.fase[ch][pk] - bA.fase[ch][pk] - harap[pk];
-                        d -= 2 * Math.PI * Math.round(d / (2 * Math.PI));
-                        faseSintesis[ch][pk] += harap[pk] + d;
-                    }
+                    double d = faseTengah(bB, pk) - faseTengah(bA, pk)
+                            - harap[pk];
+                    faseMidSintesis[pk] += harap[pk] + bungkusFase(d);
+                    double tengahFase = faseTengah(bFaseAwal, pk);
+                    for (int ch = 0; ch < 2; ch++)
+                        faseSintesis[ch][pk] = faseMidSintesis[pk]
+                                + bungkusFase(bFaseAwal.fase[ch][pk]
+                                        - tengahFase);
                 }
             }
             if (jumlahPuncak > 0) {

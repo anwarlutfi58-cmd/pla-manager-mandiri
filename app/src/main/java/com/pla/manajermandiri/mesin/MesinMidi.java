@@ -1,6 +1,12 @@
 package com.pla.manajermandiri.mesin;
 
+import java.io.BufferedOutputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -136,17 +142,35 @@ public final class MesinMidi extends MesinEksporBantu {
 
     /** Enkode PCM stereo menjadi berkas .mid utuh. */
     public static byte[] enkode(float[] pcmStereo, int fs) {
+        ByteArrayOutputStream o = new ByteArrayOutputStream();
+        try { enkodeAliran(MesinSumberPcm.dariArray(pcmStereo), fs, o, null); }
+        catch (IOException e) { throw new RuntimeException(e); }
+        return o.toByteArray();
+    }
+    public static void enkodeAliran(MesinSumberPcm.Sumber pcmStereo, int fs,
+            File tujuan, MesinSumberPcm.Kemajuan k) throws IOException {
+        try (OutputStream o = new BufferedOutputStream(new FileOutputStream(tujuan), 65536)) {
+            enkodeAliran(pcmStereo, fs, o, k);
+        }
+    }
+    public static void enkodeAliran(MesinSumberPcm.Sumber pcmStereo, int fs,
+            OutputStream hasil, MesinSumberPcm.Kemajuan kemajuan)
+            throws IOException {
         periksa(pcmStereo, fs);
-        int total = jumlahFrame(pcmStereo);
-        float[] mono = new float[total];
-        for (int i = 0; i < total; i++)
-            mono[i] = 0.5f * (sampel(pcmStereo, i * 2)
-                    + sampel(pcmStereo, i * 2 + 1));
+        long total = jumlahFrame(pcmStereo);
         int win = Math.max(256, fs / 20);       // 50 ms
         int hop = Math.max(128, win / 2);       // 25 ms
         List<int[]> jendela = new ArrayList<>(); // {nada, kecepatan}
-        for (int awal = 0; awal < total; awal += hop) {
-            double[] d = deteksi(mono, awal, win, fs);
+        float[] bufStereo = new float[win * 2];
+        float[] mono = new float[win];
+        for (long awal = 0; awal < total; awal += hop) {
+            int dapat = pcmStereo.baca(awal, bufStereo, win);
+            java.util.Arrays.fill(mono, 0f);
+            for (int i = 0; i < dapat; i++)
+                mono[i] = 0.5f * (bufStereo[i * 2] + bufStereo[i * 2 + 1]);
+            double[] d = deteksi(mono, 0, win, fs);
+            if (kemajuan != null && total > 0)
+                kemajuan.lapor((int) (Math.min(total, awal + hop) * 100 / total));
             int kecepatan = (int) Math.max(30,
                     Math.min(127, Math.round(30 + d[1] * 180)));
             jendela.add(new int[]{(int) d[0], kecepatan});
@@ -215,6 +239,6 @@ public final class MesinMidi extends MesinEksporBantu {
         byte[] isiTrek = trek.toByteArray();
         be32(o, isiTrek.length);
         o.write(isiTrek, 0, isiTrek.length);
-        return o.toByteArray();
+        hasil.write(o.toByteArray());
     }
 }

@@ -1,6 +1,11 @@
 package com.pla.manajermandiri.mesin;
 
 import java.io.ByteArrayOutputStream;
+import java.io.BufferedOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
 
 /** Bagian MesinMp3: enkode MP3 dan periksa info MP3.
  * Ubah bagian ini hanya di berkas ini; bagian lain tidak ikut berubah.
@@ -16,18 +21,41 @@ abstract class MesinMp3EnkodePeriksa extends MesinMp3HuffmanKuantisasi {
      * @param kbps 128/160/192/224/256/320 (pilihan editor)
      */
     public static byte[] enkode(float[] pcmStereo, int fs, int kbps) {
+        ByteArrayOutputStream o = new ByteArrayOutputStream();
+        try {
+            enkodeAliran(MesinSumberPcm.dariArray(pcmStereo), fs, kbps, o, null);
+        } catch (IOException e) { throw new RuntimeException(e); }
+        return o.toByteArray();
+    }
+
+    /** Enkode MP3 bertahap: sampel dibaca per frame dari Sumber,
+     *  hasil ditulis langsung; memori tetap kecil berapa pun
+     *  panjang lagu, tanpa batas buatan durasi. */
+    public static void enkodeAliran(MesinSumberPcm.Sumber pcmStereo,
+                                    int fs, int kbps, File tujuan,
+                                    MesinSumberPcm.Kemajuan kemajuan)
+            throws IOException {
+        try (OutputStream o = new BufferedOutputStream(
+                new FileOutputStream(tujuan), 65536)) {
+            enkodeAliran(pcmStereo, fs, kbps, o, kemajuan);
+        }
+    }
+
+    public static void enkodeAliran(MesinSumberPcm.Sumber pcmStereo,
+                                    int fs, int kbps, OutputStream hasil,
+                                    MesinSumberPcm.Kemajuan kemajuan)
+            throws IOException {
         int idxFs = indeksFs(fs);
         int idxBitrate = indeksBitrate(kbps);
         int[] batas = BATAS_BAND[idxFs];
-        int jumlahSampel = pcmStereo.length / 2;
-        if (jumlahSampel == 0) return new byte[0];
-        int jumlahFrame = (jumlahSampel + 1151) / 1152;
+        long jumlahSampel = pcmStereo.totalFrame();
+        if (jumlahSampel == 0) return;
+        long jumlahFrame = (jumlahSampel + 1151) / 1152;
         Analisis[] analisis = {new Analisis(), new Analisis()};
         // Sampel subband granule sebelumnya per kanal: [kanal][subband][18]
         double[][][] subSebelum = new double[2][32][18];
-        ByteArrayOutputStream hasil = new ByteArrayOutputStream();
         int sisaPad = 0;
-        for (int frame = 0; frame < jumlahFrame; frame++) {
+        for (long frame = 0; frame < jumlahFrame; frame++) {
             // Padding supaya bitrate rata-rata persis.
             int dasar = 144 * kbps * 1000 / fs;
             sisaPad += (144 * kbps * 1000) % fs;
@@ -45,10 +73,10 @@ abstract class MesinMp3EnkodePeriksa extends MesinMp3HuffmanKuantisasi {
                 for (int t = 0; t < 18; t++) {
                     double[][] x = new double[2][32];
                     for (int i = 0; i < 32; i++) {
-                        int pos = frame * 1152 + gr * 576 + t * 32 + i;
+                        long pos = frame * 1152 + gr * 576 + t * 32 + i;
                         if (pos < jumlahSampel) {
-                            x[0][i] = pcmStereo[pos * 2];
-                            x[1][i] = pcmStereo[pos * 2 + 1];
+                            x[0][i] = pcmStereo.sampel(pos * 2);
+                            x[1][i] = pcmStereo.sampel(pos * 2 + 1);
                         }
                     }
                     for (int ch = 0; ch < 2; ch++) {
@@ -146,8 +174,9 @@ abstract class MesinMp3EnkodePeriksa extends MesinMp3HuffmanKuantisasi {
                     tulisGranul(bw, granul[gr][ch], batas);
             byte[] bingkai = bw.selesai(byteFrame);
             hasil.write(bingkai, 0, bingkai.length);
+            if (kemajuan != null)
+                kemajuan.lapor((int) ((frame + 1) * 100 / jumlahFrame));
         }
-        return hasil.toByteArray();
     }
 
     public static Info periksa(byte[] mp3) {

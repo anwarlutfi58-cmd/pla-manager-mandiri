@@ -113,7 +113,7 @@ abstract class RepoDetailUnduhApk extends RepoDetailBangun {
             kirim.putExtra(Intent.EXTRA_STREAM, Ui.uriBerkas(this, berkas));
             kirim.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivity(Intent.createChooser(kirim, "Bagikan APK"));
-            Ui.nadaSelesai(this, Ui.NADA_KIRIM);
+            Ui.nadaSelesai(this, Ui.NADA_KIRIM_APK);
         } catch (Exception e) {
             toastPanjang("Gagal membagikan: " + e.getMessage());
         }

@@ -1,6 +1,12 @@
 package com.pla.manajermandiri.mesin;
 
+import java.io.BufferedOutputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -229,6 +235,100 @@ public final class MesinApe extends MesinEksporBantu {
         byte[] selesai() {
             for (int i = 0; i < 5; i++) geserRendah();
             return out.toByteArray();
+        }
+    }
+
+    /** Enkode APE bertahap: bingkai 8192 blok ditulis ke berkas
+     *  sementara (ditukar per kata 32-bit), kepala+tabel cari
+     *  ditulis sesudah ukuran bingkai diketahui, lalu disalin
+     *  mengalir. Memori tetap kecil berapa pun panjang lagu. */
+    public static void enkodeAliran(MesinSumberPcm.Sumber sumber, int fs,
+            int bit, File tujuan, MesinSumberPcm.Kemajuan kemajuan)
+            throws IOException {
+        periksa(sumber, fs);
+        if (bit != 16 && bit != 24) throw new IllegalArgumentException(
+                "Kedalaman bit APE harus 16 atau 24: " + bit);
+        long jumlah = Math.max(1, sumber.totalFrame());
+        File sementara = new File(tujuan.getParentFile(),
+                tujuan.getName() + ".bingkai");
+        java.util.List<Long> ukuran = new java.util.ArrayList<>();
+        long totalMentah = 0;
+        try {
+            try (OutputStream o = new BufferedOutputStream(
+                    new FileOutputStream(sementara), 65536)) {
+                float[] buf = new float[BLOK_PER_BINGKAI * 2];
+                int[] kiri = new int[BLOK_PER_BINGKAI];
+                int[] kanan = new int[BLOK_PER_BINGKAI];
+                long pos = 0;
+                byte[] grup = new byte[4];
+                int grupIsi = 0;
+                while (pos < jumlah) {
+                    int n = (int) Math.min(BLOK_PER_BINGKAI, jumlah - pos);
+                    int dapat = sumber.baca(pos, buf, n);
+                    for (int i = 0; i < n; i++) {
+                        kiri[i] = (int) kuantisasi(
+                                i < dapat ? buf[i * 2] : 0, bit);
+                        kanan[i] = (int) kuantisasi(
+                                i < dapat ? buf[i * 2 + 1] : 0, bit);
+                    }
+                    byte[] b = enkodeBingkai(kiri, kanan, 0, n, bit);
+                    // Tukar tiap kelompok 4 byte persis penulis
+                    // lama: kelompok melintasi batas bingkai,
+                    // sisa byte dibawa ke bingkai berikutnya,
+                    // bantalan nol hanya di akhir aliran.
+                    for (byte nilai : b) {
+                        grup[grupIsi++] = nilai;
+                        if (grupIsi == 4) {
+                            for (int j = 3; j >= 0; j--) o.write(grup[j]);
+                            grupIsi = 0;
+                        }
+                    }
+                    ukuran.add((long) b.length);
+                    totalMentah += b.length;
+                    pos += n;
+                    if (kemajuan != null)
+                        kemajuan.lapor((int) (pos * 100 / jumlah));
+                }
+                if (grupIsi > 0) {
+                    for (int j = 3; j >= 0; j--)
+                        o.write(j < grupIsi ? grup[j] : 0);
+                    totalMentah += 4 - grupIsi;
+                }
+            }
+            int nBingkai = ukuran.size();
+            long blokTerakhir = jumlah - (long) (nBingkai - 1) * BLOK_PER_BINGKAI;
+            try (OutputStream o = new BufferedOutputStream(
+                    new FileOutputStream(tujuan), 65536)) {
+                ByteArrayOutputStream kepala = new ByteArrayOutputStream();
+                ascii(kepala, "MAC ");
+                le16(kepala, 3980); le16(kepala, 0);
+                le32(kepala, 52); le32(kepala, 24);
+                le32(kepala, 4L * nBingkai);
+                le32(kepala, 0);
+                le32(kepala, totalMentah);
+                le32(kepala, 0); le32(kepala, 0);
+                for (int i = 0; i < 16; i++) kepala.write(0);
+                le16(kepala, 1000); le16(kepala, 32);
+                le32(kepala, BLOK_PER_BINGKAI);
+                le32(kepala, blokTerakhir);
+                le32(kepala, nBingkai);
+                le16(kepala, bit); le16(kepala, 2);
+                le32(kepala, fs);
+                long posTabel = 52 + 24 + 4L * nBingkai;
+                for (long u : ukuran) {
+                    le32(kepala, posTabel);
+                    posTabel += u;
+                }
+                o.write(kepala.toByteArray());
+                try (java.io.InputStream in = new java.io.BufferedInputStream(
+                        new FileInputStream(sementara), 65536)) {
+                    byte[] salin = new byte[65536]; int n;
+                    while ((n = in.read(salin)) > 0) o.write(salin, 0, n);
+                }
+            }
+        } finally {
+            if (sementara.exists() && !sementara.delete())
+                sementara.deleteOnExit();
         }
     }
 }

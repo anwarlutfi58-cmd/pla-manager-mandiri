@@ -232,7 +232,7 @@ abstract class BerkasMenu extends BerkasMenuHapus {
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
                     | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
             startActivity(Intent.createChooser(i, "Bagikan File via"));
-            Ui.nadaSelesai(this, Ui.NADA_KIRIM);
+            Ui.nadaKirim(this, f.getName());
         } catch (Exception e) {
             Ui.toastPanjang(this, "Gagal membagikan: " + e.getMessage());
         }
@@ -254,7 +254,8 @@ abstract class BerkasMenu extends BerkasMenuHapus {
             i.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivity(Intent.createChooser(i, "Bagikan via"));
-            Ui.nadaSelesai(this, Ui.NADA_KIRIM);
+            Ui.nadaKirim(this, berkas.isEmpty() ? ""
+                    : berkas.get(0).getName());
         } catch (Exception e) {
             Ui.toast(this, "Gagal: " + e.getMessage());
         }

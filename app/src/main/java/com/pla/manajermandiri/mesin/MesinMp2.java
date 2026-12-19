@@ -1,6 +1,11 @@
 package com.pla.manajermandiri.mesin;
 
 import java.io.ByteArrayOutputStream;
+import java.io.BufferedOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
 
 /**
  * Enkoder MP2 (MPEG-1 Audio Layer II) tulisan sendiri dari nol.
@@ -87,19 +92,32 @@ public final class MesinMp2 extends MesinEksporBantu {
 
     /** Enkode PCM stereo menjadi MP2 utuh. */
     public static byte[] enkode(float[] pcmStereo, int fs, int kbps) {
+        ByteArrayOutputStream o = new ByteArrayOutputStream();
+        try { enkodeAliran(MesinSumberPcm.dariArray(pcmStereo), fs, kbps, o, null); }
+        catch (IOException e) { throw new RuntimeException(e); }
+        return o.toByteArray();
+    }
+    public static void enkodeAliran(MesinSumberPcm.Sumber pcmStereo, int fs,
+            int kbps, File tujuan, MesinSumberPcm.Kemajuan k) throws IOException {
+        try (OutputStream o = new BufferedOutputStream(new FileOutputStream(tujuan), 65536)) {
+            enkodeAliran(pcmStereo, fs, kbps, o, k);
+        }
+    }
+    public static void enkodeAliran(MesinSumberPcm.Sumber pcmStereo, int fs,
+            int kbps, OutputStream hasil, MesinSumberPcm.Kemajuan kemajuan)
+            throws IOException {
         periksa(pcmStereo, fs);
         int idxFs = indeksFs(fs);
         int idxBr = indeksBitrate(kbps);
         int[] ts = tabelDanSubband(fs, kbps);
         int tabel = ts[0], jumlahSb = ts[1];
-        int total = jumlahFrame(pcmStereo);
-        if (total == 0) return new byte[0];
-        int jumlahFrame = (total + 1151) / 1152;
+        long total = jumlahFrame(pcmStereo);
+        if (total == 0) return;
+        long jumlahFrame = (total + 1151) / 1152;
         MesinMp3Dasar.Analisis[] analisis = {
                 new MesinMp3Dasar.Analisis(), new MesinMp3Dasar.Analisis()};
-        ByteArrayOutputStream hasil = new ByteArrayOutputStream();
         int sisaPad = 0;
-        for (int frame = 0; frame < jumlahFrame; frame++) {
+        for (long frame = 0; frame < jumlahFrame; frame++) {
             int dasar = 144 * kbps * 1000 / fs;
             sisaPad += (144 * kbps * 1000) % fs;
             int pad = 0;
@@ -111,7 +129,7 @@ public final class MesinMp2 extends MesinEksporBantu {
             for (int t = 0; t < 36; t++) {
                 double[][] x = new double[2][32];
                 for (int i = 0; i < 32; i++) {
-                    int pos = frame * 1152 + t * 32 + i;
+                    long pos = frame * 1152 + t * 32 + i;
                     if (pos < total) {
                         x[0][i] = sampel(pcmStereo, pos * 2);
                         x[1][i] = sampel(pcmStereo, pos * 2 + 1);
@@ -233,7 +251,8 @@ public final class MesinMp2 extends MesinEksporBantu {
                         + w.totalBit + " > " + byteFrame * 8);
             byte[] b = w.selesai(byteFrame);
             hasil.write(b, 0, b.length);
+            if (kemajuan != null) kemajuan.lapor((int) ((frame + 1) * 100 / jumlahFrame));
         }
-        return hasil.toByteArray();
+        if (kemajuan != null) kemajuan.lapor(100);
     }
 }

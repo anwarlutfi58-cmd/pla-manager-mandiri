@@ -1,6 +1,12 @@
 package com.pla.manajermandiri.mesin;
 
+import java.io.BufferedOutputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
 
 /**
  * Enkoder Musepack SV7 tulisan sendiri dari nol. Analisis
@@ -68,12 +74,26 @@ public final class MesinMpc extends MesinEksporBantu {
 
     /** Enkode PCM stereo menjadi Musepack SV7 utuh. */
     public static byte[] enkode(float[] pcmStereo, int fs, int kbps) {
+        ByteArrayOutputStream o = new ByteArrayOutputStream();
+        try { enkodeAliran(MesinSumberPcm.dariArray(pcmStereo), fs, kbps, o, null); }
+        catch (IOException e) { throw new RuntimeException(e); }
+        return o.toByteArray();
+    }
+    public static void enkodeAliran(MesinSumberPcm.Sumber pcmStereo, int fs,
+            int kbps, File tujuan, MesinSumberPcm.Kemajuan k) throws IOException {
+        try (OutputStream o = new BufferedOutputStream(new FileOutputStream(tujuan), 65536)) {
+            enkodeAliran(pcmStereo, fs, kbps, o, k);
+        }
+    }
+    public static void enkodeAliran(MesinSumberPcm.Sumber pcmStereo, int fs,
+            int kbps, OutputStream hasil, MesinSumberPcm.Kemajuan kemajuan)
+            throws IOException {
         periksa(pcmStereo, fs);
         int idxFs = indeksFs(fs);
         if (kbps < 32 || kbps > 384) throw new IllegalArgumentException(
                 "Bitrate MPC 32-384 kbps, bukan " + kbps);
-        int total = jumlahFrame(pcmStereo);
-        if (total == 0) return new byte[0];
+        long total = jumlahFrame(pcmStereo);
+        if (total == 0) return;
         // Filterbank menunda suara 481 sampel di dekoder (tidak
         // dibuang): suara mulai pada sampel 481 keluaran dan
         // ekornya selesai 481 sampel sesudah akhir masukan.
@@ -86,12 +106,14 @@ public final class MesinMpc extends MesinEksporBantu {
         // 481 di depan + bantalan ekor dan durasinya persis
         // masukan. ffmpeg mengabaikan gapless MPC: keluarannya
         // tetap jumlahFrame*1152 sampel dengan lag 481.
-        int totalKode = total + 481;
-        int jumlahFrame = (totalKode + 1151) / 1152;
-        int sisaAkhir = totalKode - (jumlahFrame - 1) * 1152;
+        long totalKode = total + 481;
+        long jumlahFrame = (totalKode + 1151) / 1152;
+        long sisaAkhir = totalKode - (jumlahFrame - 1) * 1152;
         if (sisaAkhir > 1152) sisaAkhir = 1152;
 
+        hasil.write('M'); hasil.write('P'); hasil.write('+'); hasil.write(7);
         BitMsb w = new BitMsb();
+        w.tujuanAliran = hasil; w.tukarKata = true; w.lewatiByte = 4;
         // Kepala SV7 200 bit. Empat byte pertama ditulis ulang
         // harfiah "MP+" + versi sesudah penukaran kata.
         w.tulis(0, 32);
@@ -114,12 +136,12 @@ public final class MesinMpc extends MesinEksporBantu {
                 new MesinMp3Dasar.Analisis(),
                 new MesinMp3Dasar.Analisis()};
         int anggaranFrame = kbps * 1000 * 1152 / fs;
-        for (int frame = 0; frame < jumlahFrame; frame++) {
+        for (long frame = 0; frame < jumlahFrame; frame++) {
             double[][][] sub = new double[2][32][36];
             for (int t = 0; t < 36; t++) {
                 double[][] x = new double[2][32];
                 for (int i = 0; i < 32; i++) {
-                    int pos = frame * 1152 + t * 32 + i;
+                    long pos = frame * 1152 + t * 32 + i;
                     if (pos >= 0 && pos < total) {
                         x[0][i] = sampel(pcmStereo, pos * 2);
                         x[1][i] = sampel(pcmStereo, pos * 2 + 1);
@@ -131,18 +153,11 @@ public final class MesinMpc extends MesinEksporBantu {
                 }
             }
             tulisFrame(w, sub, anggaranFrame,
-                    frame == jumlahFrame - 1 ? sisaAkhir : -1);
+                    frame == jumlahFrame - 1 ? (int) sisaAkhir : -1);
+            if (kemajuan != null)
+                kemajuan.lapor((int) ((frame + 1) * 100 / jumlahFrame));
         }
-        byte[] aliran = w.selesai();
-        // Kata 32-bit disimpan little-endian: tukar tiap 4 byte.
-        int genap = (aliran.length + 3) / 4 * 4;
-        byte[] hasil = new byte[genap];
-        for (int i = 0; i < genap; i++) {
-            int sumber = i / 4 * 4 + (3 - i % 4);
-            hasil[i] = sumber < aliran.length ? aliran[sumber] : 0;
-        }
-        hasil[0] = 'M'; hasil[1] = 'P'; hasil[2] = '+'; hasil[3] = 7;
-        return hasil;
+        w.selesaiAliran();
     }
 
     private static void tulisFrame(BitMsb w, double[][][] sub,

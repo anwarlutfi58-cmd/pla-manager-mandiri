@@ -5,6 +5,7 @@ import com.pla.manajermandiri.mesin.MesinDekodeOpsi;
 import com.pla.manajermandiri.mesin.MesinDekodePcm;
 import com.pla.manajermandiri.mesin.MesinFormatAudio;
 import com.pla.manajermandiri.mesin.MesinOgg;
+import com.pla.manajermandiri.mesin.MesinSumberPcm;
 import java.io.*;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -173,9 +174,9 @@ public final class DekoderAudio {
         ByteArrayOutputStream mentah = new ByteArrayOutputStream();
         MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
         boolean selesaiMasuk = false, selesaiKeluar = false;
-        long batas = System.currentTimeMillis() + 120000;
+        // Tanpa batas waktu buatan: lagu berapa pun panjangnya
+        // didekode sampai selesai.
         while (!selesaiKeluar) {
-            if (System.currentTimeMillis() > batas) throw new IOException("Dekode terlalu lama");
             if (!selesaiMasuk) {
                 int idx = codec.dequeueInputBuffer(10000);
                 if (idx >= 0) {
@@ -234,22 +235,182 @@ public final class DekoderAudio {
         return h;
     }
 
+
+    public static final class InfoMentah {
+        public int fs; public String format = "";
+    }
+
+    /** Dekode bertahap ke berkas mentah stereo float: keluaran
+     *  codec ditulis blok demi blok, tidak ditampung utuh di RAM.
+     *  Jalur Android dipakai bila bisa; format dekoder sendiri
+     *  yang belum streaming didekode utuh lalu ditulis bertahap
+     *  (batas jujur format eksotis itu). Tanpa batas durasi. */
+    public static InfoMentah dekodeKeMentah(File berkas,
+            MesinSumberPcm.BerkasMentah tujuan) throws Exception {
+        try {
+            return dekodeAndroidKeMentah(berkas, tujuan);
+        } catch (Exception gagalAndroid) {
+            Hasil h = dekode(berkas);
+            tujuan.mulaiTulis();
+            int pos = 0;
+            while (pos < h.pcm.length / 2) {
+                int n = Math.min(8192, h.pcm.length / 2 - pos);
+                float[] buf = new float[n * 2];
+                System.arraycopy(h.pcm, pos * 2, buf, 0, n * 2);
+                tujuan.tulis(buf, n);
+                pos += n;
+            }
+            tujuan.selesaiTulis();
+            InfoMentah info = new InfoMentah();
+            info.fs = h.fs; info.format = h.format;
+            return info;
+        }
+    }
+
+    private static InfoMentah dekodeAndroidKeMentah(File berkas,
+            MesinSumberPcm.BerkasMentah tujuan) throws Exception {
+        MediaExtractor ex = new MediaExtractor();
+        ex.setDataSource(berkas.getAbsolutePath());
+        int trek = -1; MediaFormat format = null;
+        for (int i = 0; i < ex.getTrackCount(); i++) {
+            MediaFormat f = ex.getTrackFormat(i);
+            String mime = f.getString(MediaFormat.KEY_MIME);
+            if (mime != null && mime.startsWith("audio/")) {
+                trek = i; format = f; break;
+            }
+        }
+        if (trek < 0) { ex.release(); throw new IOException("Tidak ada trek audio"); }
+        ex.selectTrack(trek);
+        String mime = format.getString(MediaFormat.KEY_MIME);
+        int fs = format.getInteger(MediaFormat.KEY_SAMPLE_RATE);
+        int kanal = format.containsKey(MediaFormat.KEY_CHANNEL_COUNT)
+                ? format.getInteger(MediaFormat.KEY_CHANNEL_COUNT) : 2;
+        int pengkodeanPcm = AudioFormat.ENCODING_PCM_16BIT;
+        MediaCodec codec;
+        try {
+            codec = MediaCodec.createDecoderByType(mime);
+        } catch (Exception e) {
+            ex.release();
+            throw new IOException("Perangkat ini tidak punya dekoder " + mime, e);
+        }
+        codec.configure(format, null, null, 0);
+        codec.start();
+        tujuan.mulaiTulis();
+        MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+        boolean selesaiMasuk = false, selesaiKeluar = false;
+        long totalFrame = 0;
+        double[][] koefPosisi = {
+                {1, 0}, {0, 1}, {0.707, 0.707}, {0, 0},
+                {0.707, 0}, {0, 0.707}, {1, 0}, {0, 1},
+                {0.5, 0.5}, {0.707, 0}, {0, 0.707}};
+        try {
+            while (!selesaiKeluar) {
+                if (!selesaiMasuk) {
+                    int idx = codec.dequeueInputBuffer(10000);
+                    if (idx >= 0) {
+                        ByteBuffer buf = codec.getInputBuffer(idx);
+                        int n = ex.readSampleData(buf, 0);
+                        if (n < 0) {
+                            codec.queueInputBuffer(idx, 0, 0, 0,
+                                    MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+                            selesaiMasuk = true;
+                        } else {
+                            codec.queueInputBuffer(idx, 0, n,
+                                    ex.getSampleTime(), 0);
+                            ex.advance();
+                        }
+                    }
+                }
+                int out = codec.dequeueOutputBuffer(info, 10000);
+                if (out >= 0) {
+                    if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0)
+                        selesaiKeluar = true;
+                    ByteBuffer buf = codec.getOutputBuffer(out);
+                    if (buf != null && info.size > 0) {
+                        buf.position(info.offset);
+                        buf.limit(info.offset + info.size);
+                        byte[] tmp = new byte[info.size];
+                        buf.get(tmp);
+                        int bytePer = pengkodeanPcm
+                                == AudioFormat.ENCODING_PCM_FLOAT ? 4 : 2;
+                        int sampel = tmp.length / bytePer;
+                        int frame = Math.max(1, kanal) == 0 ? 0
+                                : sampel / Math.max(1, kanal);
+                        float[] stereo = new float[frame * 2];
+                        for (int i = 0; i < frame; i++) {
+                            double l = 0, r = 0;
+                            for (int c = 0; c < kanal; c++) {
+                                int idxSampel = i * kanal + c;
+                                double v;
+                                if (bytePer == 4) {
+                                    int bit = (tmp[idxSampel * 4] & 0xFF)
+                                            | ((tmp[idxSampel * 4 + 1] & 0xFF) << 8)
+                                            | ((tmp[idxSampel * 4 + 2] & 0xFF) << 16)
+                                            | (tmp[idxSampel * 4 + 3] << 24);
+                                    v = Float.intBitsToFloat(bit);
+                                } else {
+                                    v = (short) ((tmp[idxSampel * 2] & 0xFF)
+                                            | (tmp[idxSampel * 2 + 1] << 8))
+                                            / 32768.0;
+                                }
+                                if (kanal == 1) { l = v; r = v; }
+                                else if (kanal == 2) {
+                                    if (c == 0) l = v; else r = v;
+                                } else if (c < koefPosisi.length) {
+                                    l += v * koefPosisi[c][0];
+                                    r += v * koefPosisi[c][1];
+                                }
+                            }
+                            stereo[i * 2] = (float) l;
+                            stereo[i * 2 + 1] = (float) r;
+                        }
+                        tujuan.tulis(stereo, frame);
+                        totalFrame += frame;
+                    }
+                    codec.releaseOutputBuffer(out, false);
+                } else if (out == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    MediaFormat f = codec.getOutputFormat();
+                    if (f.containsKey(MediaFormat.KEY_SAMPLE_RATE))
+                        fs = f.getInteger(MediaFormat.KEY_SAMPLE_RATE);
+                    if (f.containsKey(MediaFormat.KEY_CHANNEL_COUNT))
+                        kanal = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT);
+                    if (f.containsKey(MediaFormat.KEY_PCM_ENCODING))
+                        pengkodeanPcm = f.getInteger(
+                                MediaFormat.KEY_PCM_ENCODING);
+                }
+            }
+        } finally {
+            try { codec.stop(); } catch (Exception ignored) {}
+            codec.release(); ex.release();
+        }
+        tujuan.selesaiTulis();
+        if (totalFrame == 0)
+            throw new IOException("Dekoder " + mime
+                    + " tidak menghasilkan suara");
+        InfoMentah hasil = new InfoMentah();
+        hasil.fs = fs; hasil.format = mime;
+        return hasil;
+    }
+
     // ===== Delegasi enkode (isi di DekoderAudioEnkode) =====
-    public static void encodeM4a(float[] pcmStereo, int fs, int bitrate,
-                                 File tujuan) throws Exception {
-        DekoderAudioEnkode.encodeM4a(pcmStereo, fs, bitrate, tujuan);
-    }
-    public static void encodeOpus(float[] pcmStereo, int fs, int bitrate,
-                                  File tujuan) throws Exception {
-        DekoderAudioEnkode.encodeOpus(pcmStereo, fs, bitrate, tujuan);
-    }
-    public static void encodeOggVorbis(float[] pcmStereo, int fs,
-                                       int bitrate, File tujuan)
+    public static void encodeM4a(MesinSumberPcm.Sumber pcmStereo, int fs,
+            int bitrate, File tujuan, MesinSumberPcm.Kemajuan k)
             throws Exception {
-        DekoderAudioEnkode.encodeOggVorbis(pcmStereo, fs, bitrate, tujuan);
+        DekoderAudioEnkode.encodeM4a(pcmStereo, fs, bitrate, tujuan, k);
     }
-    public static void encodeAmr(float[] pcmStereo, int fs, int bitrate,
-                                 boolean wb, File tujuan) throws Exception {
-        DekoderAudioEnkode.encodeAmr(pcmStereo, fs, bitrate, wb, tujuan);
+    public static void encodeOpus(MesinSumberPcm.Sumber pcmStereo, int fs,
+            int bitrate, File tujuan, MesinSumberPcm.Kemajuan k)
+            throws Exception {
+        DekoderAudioEnkode.encodeOpus(pcmStereo, fs, bitrate, tujuan, k);
+    }
+    public static void encodeOggVorbis(MesinSumberPcm.Sumber pcmStereo,
+            int fs, int bitrate, File tujuan, MesinSumberPcm.Kemajuan k)
+            throws Exception {
+        DekoderAudioEnkode.encodeOggVorbis(pcmStereo, fs, bitrate, tujuan, k);
+    }
+    public static void encodeAmr(MesinSumberPcm.Sumber pcmStereo, int fs,
+            int bitrate, boolean wb, File tujuan, MesinSumberPcm.Kemajuan k)
+            throws Exception {
+        DekoderAudioEnkode.encodeAmr(pcmStereo, fs, bitrate, wb, tujuan, k);
     }
 }

@@ -1,6 +1,8 @@
 package com.pla.manajermandiri.mesin;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -349,5 +351,97 @@ public final class MesinOgg {
 
     private static void tulisLe32(ByteArrayOutputStream b, int nilai) {
         for (int i = 0; i < 4; i++) b.write((nilai >>> (8 * i)) & 0xFF);
+    }
+
+    /** Penulis Ogg bertahap: paket audio dialirkan satu per satu,
+     *  halaman disusun dari penyangga segmen maks 255 (<=65 KB).
+     *  Lagu berapa pun panjangnya tidak ditampung utuh. */
+    public static final class PenulisAliran {
+        private final OutputStream keluar;
+        private int urut = 0;
+        private final List<byte[]> segmen = new ArrayList<>();
+        private final List<Long> granuleSegmen = new ArrayList<>();
+        private boolean halamanBerikutLanjutan = false;
+        private long kumulatifOpus = 0;
+        private boolean adaAudio = false;
+
+        public PenulisAliran(OutputStream keluar) { this.keluar = keluar; }
+
+        private void halaman(int bendera, long granule,
+                             List<byte[]> isi) throws IOException {
+            ByteArrayOutputStream o = new ByteArrayOutputStream();
+            tulisHalaman(o, bendera, granule, urut++, isi);
+            keluar.write(o.toByteArray());
+        }
+
+        public void mulaiOpus(int fsMasuk, int kanal) throws IOException {
+            halaman(0x02, 0, satuPaket(buatOpusHead(fsMasuk, kanal)));
+            halaman(0, 0, satuPaket(buatOpusTags()));
+        }
+
+        public void mulaiVorbis(List<byte[]> kepala) throws IOException {
+            halaman(0x02, 0, satuPaket(kepala.get(0)));
+            List<byte[]> seg = new ArrayList<>(satuPaket(kepala.get(1)));
+            seg.addAll(satuPaket(kepala.get(2)));
+            int i = 0;
+            while (i < seg.size()) {
+                int ambil = Math.min(255, seg.size() - i);
+                halaman(i > 0 ? 0x01 : 0, 0, seg.subList(i, i + ambil));
+                i += ambil;
+            }
+        }
+
+        /** Paket Opus: granule kumulatif dihitung dari TOC. */
+        public void paketOpus(byte[] p) throws IOException {
+            if (p == null || p.length == 0) return;
+            kumulatifOpus += durasiSampel48k(p);
+            tambahPaket(p, kumulatifOpus);
+        }
+
+        public long kumulatifOpus() { return kumulatifOpus; }
+
+        /** Paket Vorbis dengan granule akhir paket itu. */
+        public void paketVorbis(byte[] p, long granuleAkhir)
+                throws IOException {
+            if (p == null || p.length == 0) return;
+            tambahPaket(p, granuleAkhir);
+        }
+
+        private void tambahPaket(byte[] p, long granuleAkhir)
+                throws IOException {
+            adaAudio = true;
+            List<byte[]> s = satuPaket(p);
+            for (int j = 0; j < s.size(); j++) {
+                segmen.add(s.get(j));
+                granuleSegmen.add(j == s.size() - 1 ? granuleAkhir : -1L);
+                if (segmen.size() == 255) siram(false, -1);
+            }
+        }
+
+        private void siram(boolean terakhir, long granuleAkhir)
+                throws IOException {
+            if (segmen.isEmpty() && !terakhir) return;
+            int bendera = halamanBerikutLanjutan ? 0x01 : 0;
+            if (terakhir) bendera |= 0x04;
+            long g = -1;
+            for (long v : granuleSegmen) if (v >= 0) g = v;
+            if (terakhir && granuleAkhir >= 0) g = granuleAkhir;
+            halaman(bendera, g, new ArrayList<>(segmen));
+            halamanBerikutLanjutan = !granuleSegmen.isEmpty()
+                    && granuleSegmen.get(granuleSegmen.size() - 1) < 0;
+            segmen.clear(); granuleSegmen.clear();
+        }
+
+        /** Tutup aliran. granuleAkhir >= 0 dipakai halaman EOS
+         *  (Opus: PRE_SKIP + sampel asli, dipotong kumulatif). */
+        public void selesai(long granuleAkhir) throws IOException {
+            if (!adaAudio && segmen.isEmpty()) {
+                // Halaman kepala terakhir perlu EOS: tulis halaman
+                // kosong EOS supaya berkas tetap sah.
+                halaman(0x04, 0, new ArrayList<byte[]>());
+                return;
+            }
+            siram(true, granuleAkhir);
+        }
     }
 }

@@ -70,7 +70,7 @@ abstract class EditorVideoDasar extends Activity {
     abstract PenyediaBingkai buatPenyedia(int lebar, int tinggi, int fps, boolean lengkap, boolean putar90, Setelan s) throws Exception;
     abstract Bitmap olahBingkai(Bitmap mentah, int lebar, int tinggi, boolean lengkap, boolean putar90, Setelan s);
     abstract void encodeVideo(PenyediaBingkai penyedia, File tujuan, int fps) throws Exception;
-    abstract AudioHasil buatAudio(double durasiKeluarDetik, boolean lengkap, Setelan s);
+    abstract EditorVideoAudioSfx.AudioMentah buatAudioMentah(double durasiKeluarDetik, boolean lengkap, Setelan s);
     abstract void tulisGif(PenyediaBingkai penyedia, File tujuan) throws Exception;
 
     static final String[] ALAT = {"Gambar", "Video", "Durasi", "Audio", "Rasio",

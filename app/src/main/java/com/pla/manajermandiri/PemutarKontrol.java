@@ -122,7 +122,7 @@ abstract class PemutarKontrol extends PemutarAntrean {
             i.putExtra(Intent.EXTRA_STREAM, uri);
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivity(Intent.createChooser(i, "Bagikan Lagu via"));
-            Ui.nadaSelesai(this, Ui.NADA_KIRIM);
+            Ui.nadaSelesai(this, Ui.NADA_KIRIM_AUDIO);
         } catch (Exception e) {
             Ui.toast(this, "Gagal: " + e.getMessage());
         }

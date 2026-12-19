@@ -2,34 +2,36 @@ package com.pla.manajermandiri;
 
 import com.pla.manajermandiri.mesin.MesinAc3Ekspor;
 import com.pla.manajermandiri.mesin.MesinAlac;
+import com.pla.manajermandiri.mesin.MesinAliran;
 import com.pla.manajermandiri.mesin.MesinApe;
 import com.pla.manajermandiri.mesin.MesinAudio;
-import com.pla.manajermandiri.mesin.MesinBerkas;
 import com.pla.manajermandiri.mesin.MesinDts;
+import com.pla.manajermandiri.mesin.MesinEksporPcmAliran;
 import com.pla.manajermandiri.mesin.MesinFlac;
 import com.pla.manajermandiri.mesin.MesinMidi;
 import com.pla.manajermandiri.mesin.MesinMp2;
 import com.pla.manajermandiri.mesin.MesinMp3;
 import com.pla.manajermandiri.mesin.MesinMpc;
+import com.pla.manajermandiri.mesin.MesinSumberPcm;
 import com.pla.manajermandiri.mesin.MesinTta;
-import com.pla.manajermandiri.mesin.MesinTulisPcm;
 import com.pla.manajermandiri.mesin.MesinWavpack;
 import com.pla.manajermandiri.mesin.MesinWmaEkspor;
 import java.io.File;
+import java.io.IOException;
 import java.nio.file.Files;
 
-/** Penulisan hasil ekspor audio: menjalankan proses, resample,
- * penahan puncak, lalu enkoder sesuai format pilihan dialog. */
+/** Penulisan hasil ekspor audio BERTAHAP hemat memori: render
+ * blok demi blok lewat MesinAliran (mesin yang sama dengan
+ * pratinjau) ke berkas mentah sementara, lalu encode mengalir
+ * dari berkas itu. Lagu berapa pun panjangnya tidak ditampung
+ * utuh/salinannya di RAM dan TIDAK ada batas buatan ukuran/
+ * durasi; yang membatasi hanya ruang penyimpanan nyata, dan
+ * pesan gagal membedakan memori kerja aplikasi dari ruang
+ * penyimpanan. */
 abstract class EditorAudioEksporTulis extends EditorAudioEkspor {
-    /** Satu ekspor pada satu waktu: dua utas ekspor bersamaan
-     *  menggandakan salinan lagu penuh di memori dan membunuh
-     *  aplikasi (OOM) sebelum berkas sempat tertulis. */
     private final java.util.concurrent.atomic.AtomicBoolean eksporJalan =
             new java.util.concurrent.atomic.AtomicBoolean(false);
 
-    /** Kemajuan encode 0..100 untuk enkoder berpotongan (MP3 VBR,
-     *  AAC di EditorAudioEnkoder): dari posisi frame nyata yang
-     *  sudah dienkode. Dipasang utas ekspor, dilepas sesudahnya. */
     volatile java.util.function.IntConsumer kemajuanEnkode;
 
     void laporEnkode(int persen) {
@@ -37,7 +39,6 @@ abstract class EditorAudioEksporTulis extends EditorAudioEkspor {
         if (k != null) k.accept(Math.max(0, Math.min(100, persen)));
     }
 
-    /** Label kbps dialog -> bitrate AMR tepat yang dikenal encoder. */
     static int bitrateAmrTepat(int kbpsLabel, boolean wb) {
         if (!wb) {
             switch (kbpsLabel) {
@@ -61,12 +62,28 @@ abstract class EditorAudioEksporTulis extends EditorAudioEkspor {
         }
     }
 
-    /** Bitrate MP2 stereo terdekat tidak melebihi permintaan. */
     static int kbpsMp2(int kbps) {
         int[] tangga = {64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384};
         int terbaik = 64;
         for (int t : tangga) if (t <= kbps) terbaik = t;
         return terbaik;
+    }
+
+    /** Taksiran byte hasil untuk memeriksa ruang penyimpanan
+     *  SEBELUM mulai, supaya gagalnya jujur soal penyimpanan. */
+    private long taksiranByte(int fmt, long frame, int laju, int bit,
+                              int br, int mutu) {
+        double detik = laju <= 0 ? 0 : frame / (double) laju;
+        switch (fmt) {
+            case 1: case 5: case 11: case 12: case 13: case 14:
+                return frame * 2L * (Math.abs(bit) / 8) + 4096;
+            case 4: case 15: case 16: case 17: case 22:
+                return frame * 2L * (Math.abs(bit) / 8) + 4096;
+            case 19: return 1024 * 1024;
+            default:
+                return (long) (detik * Math.max(32, br * mutu / 100)
+                        * 1000 / 8) + 4096;
+        }
     }
 
     void ekspor(String nama, boolean hapusMetadata, boolean namaManual) {
@@ -78,12 +95,6 @@ abstract class EditorAudioEksporTulis extends EditorAudioEkspor {
             Ui.toast(this, "Ekspor masih berjalan, tunggu selesai dulu");
             return;
         }
-        // Potret SEMUA keadaan di utas layar sebelum utas ekspor
-        // mulai: pilihan format DAN seluruh centang/nilai alat.
-        // Render memakai potret itu saja; keadaan hidup yang
-        // berubah di tengah jalan tidak lagi bisa membuat hasil
-        // sama seperti asli. Nilai nada/kecepatan bukan normal
-        // dipaksa aktif di potret (lihat potretKeadaan).
         final Potret potret = potretKeadaan();
         final int fmt = formatIdx, bit = bitWav, br = bitrate, mutu = mutuEkspor;
         final float[] sumber = pcm;
@@ -91,9 +102,7 @@ abstract class EditorAudioEksporTulis extends EditorAudioEkspor {
         final String judulSnap = judul;
         final String rincianSnap = rincianEkspor();
         final int lajuTujuanSnap = lajuAktualEkspor(potret, fsSumber);
-        // Dialog kemajuan persen terbaca TalkBack, tidak bisa
-        // ditutup sembarangan sampai selesai/gagal. Toast saja
-        // dulu tidak terlihat tanda berjalannya sama sekali.
+        final int fsRender = fsSumberEfektif(potret, fsSumber);
         final EditorAudioKemajuan kemajuan;
         try {
             kemajuan = EditorAudioKemajuan.tampil(this, "Memproses audio");
@@ -105,38 +114,9 @@ abstract class EditorAudioEksporTulis extends EditorAudioEkspor {
         }
         new Thread(() -> {
             File sementara = null;
+            MesinSumberPcm.BerkasMentah mentah = null;
+            MesinSumberPcm.BerkasMentah mentahLaju = null;
             try {
-                // Persen keseluruhan nyata per tahap: render
-                // 0-60 (per kelompok alat), siapkan 60-65, encode
-                // dan tulis 65-88, periksa hasil 90-97, selesai
-                // 100. Persen tidak digerakkan pewaktu.
-                Hasil h = proses(sumber, fsSumber, false, potret,
-                        (persenRender, tahap) -> kemajuan.tahap(
-                                persenRender * 60 / 100, tahap));
-                // Pagar akhir: nada/kecepatan bukan normal tetapi
-                // render mengembalikan sumber yang sama persis.
-                if (potret.nadaKecepatanBukanNormal()
-                        && h.pcm == sumber)
-                    throw new IllegalStateException("pengaturan nada "
-                            + "dan kecepatan tidak masuk ke hasil "
-                            + "render (hasil sama seperti asli), "
-                            + "berkas tidak ditulis");
-                kemajuan.tahap(60, "Menyiapkan hasil render");
-                float[] cur = h.pcm;
-                int laju = h.fs;
-                int lajuTujuan = lajuTujuanSnap;
-                boolean lajuBerubah = lajuTujuan != laju;
-                if (lajuBerubah) {
-                    cur = MesinAudio.resampleBerkualitas(cur, laju, lajuTujuan);
-                    laju = lajuTujuan;
-                }
-                // Resample sinc bisa overshoot di atas puncak proses;
-                // penahan -1 dBTP sebelum enkoder agar PCM tidak jenuh.
-                // Tanpa alat dan tanpa ganti laju: tidak disentuh.
-                if (h.adaAlat || lajuBerubah)
-                    cur = MesinAudio.penahanPuncak(cur, MesinAudio.LANGIT_AMAN);
-                // Penulis format sendiri tidak menulis metadata pribadi,
-                // jadi hasil selalu bersih; centang privasi tidak mengubah isi.
                 File folder = folderHasil("Edit_Audio");
                 String dasar;
                 if (namaManual && !nama.trim().isEmpty()) {
@@ -147,199 +127,222 @@ abstract class EditorAudioEksporTulis extends EditorAudioEkspor {
                             + " Mastering " + rincianSnap;
                 }
                 String ext = FORMAT_EXT[fmt];
-                // Tulis ke berkas sementara dulu (ekstensi tetap
-                // sama supaya muxer Android tidak bingung), baru
-                // diganti nama sesudah terbukti utuh: berkas hasil
-                // tidak pernah berupa potongan setengah jadi, dan
-                // kegagalan di tengah tidak meninggalkan berkas
-                // rusak yang tampak seperti hasil.
                 File tujuanAkhir = berkasUnik(folder, dasar, "." + ext);
                 sementara = berkasUnik(folder, dasar + ".sementara",
                         "." + ext);
                 File tujuan = sementara;
+
+                // Ruang penyimpanan diperiksa jujur di muka:
+                // berkas mentah sementara + hasil. Ini BUKAN
+                // batas buatan; hanya ruang nyata yang ada.
+                long frameSumber = sumber.length / 2L;
+                long perlu = frameSumber * 8L
+                        + taksiranByte(fmt, frameSumber, lajuTujuanSnap,
+                                bit, br, mutu);
+                long bebas = folder.getUsableSpace();
+                if (bebas > 0 && bebas < perlu)
+                    throw new IOException("ruang penyimpanan tidak cukup: "
+                            + "perlu sekitar " + (perlu / 1048576)
+                            + " MB, bebas " + (bebas / 1048576)
+                            + " MB. Ini soal ruang penyimpanan, bukan "
+                            + "memori kerja aplikasi");
+
+                // ---- Render bertahap 0-55 persen ----
+                kemajuan.tahap(0, "Memproses audio");
+                MesinAliran.Parameter par = buatParameterDari(potret);
+                par.targetFs = fsRender != fsSumber ? fsRender : 0;
+                MesinAliran aliran = new MesinAliran(
+                        MesinSumberPcm.dariArray(sumber), fsSumber);
+                aliran.aturParameter(par);
+                aliran.mulaiDari(0);
+                mentah = new MesinSumberPcm.BerkasMentah(
+                        new File(getCacheDir(), "ekspor-mentah.raw"));
+                mentah.mulaiTulis();
+                float[] buf = new float[8192 * 2];
+                int persenTerakhir = -1;
+                while (true) {
+                    int n = aliran.isiBlok(buf, 8192);
+                    if (n <= 0) break;
+                    mentah.tulis(buf, n);
+                    int persen = frameSumber == 0 ? 55
+                            : (int) Math.min(55, aliran.posisiSumberFrame()
+                                    * 55 / frameSumber);
+                    if (persen != persenTerakhir) {
+                        persenTerakhir = persen;
+                        kemajuan.tahap(persen, potret
+                                .nadaKecepatanBukanNormal()
+                                ? "Mengubah nada dan kecepatan"
+                                : "Memproses audio");
+                    }
+                }
+                mentah.selesaiTulis();
+                if (mentah.totalFrame() == 0)
+                    throw new IllegalStateException(
+                            "hasil render kosong, berkas tidak ditulis");
+
+                // Jaga level nada/kecepatan + langit puncak, dari
+                // pindai bertahap (gain saja, tanpa salinan utuh).
+                kemajuan.tahap(57, "Menyiapkan hasil render");
+                double[] prHasil = MesinSumberPcm.puncakRms(mentah);
+                double gain = 1.0;
+                if (potret.nadaKecepatanBukanNormal()) {
+                    double[] prAwal = MesinSumberPcm.puncakRms(
+                            MesinSumberPcm.dariArray(sumber));
+                    if (prHasil[0] > 0)
+                        gain = Math.min(gain, prAwal[0] / prHasil[0]);
+                    if (prHasil[1] > 0 && prAwal[1] > 0)
+                        gain = Math.min(gain, prAwal[1] / prHasil[1]);
+                    periksaHasilNadaAliran(sumber, mentah, potret,
+                            prAwal[1]);
+                }
+                if (prHasil[0] * gain > MesinAudio.LANGIT_AMAN)
+                    gain = MesinAudio.LANGIT_AMAN / prHasil[0];
+                MesinSumberPcm.Sumber hasilRender =
+                        MesinSumberPcm.gain(mentah, gain);
+                int laju = fsRender;
+
+                // ---- Ganti laju bertahap bila perlu 60-65 ----
+                if (lajuTujuanSnap != laju) {
+                    kemajuan.tahap(60, "Menyiapkan hasil render");
+                    mentahLaju = new MesinSumberPcm.BerkasMentah(
+                            new File(getCacheDir(), "ekspor-laju.raw"));
+                    MesinSumberPcm.resampleKeBerkas(hasilRender, laju,
+                            lajuTujuanSnap, mentahLaju,
+                            persen -> kemajuan.tahap(
+                                    60 + persen * 5 / 100,
+                                    "Menyiapkan hasil render"));
+                    hasilRender = mentahLaju;
+                    laju = lajuTujuanSnap;
+                }
+
+                // ---- Encode mengalir 65-88 persen ----
                 int effKbps = Math.max(32, Math.min(320, br * mutu / 100));
                 kemajuan.tahap(65, "Mengenkode dan menyimpan berkas "
                         + FORMAT_EKSPOR[fmt]);
-                // Enkoder berpotongan melaporkan frame nyata;
-                // enkoder satu lintasan persennya diam di tahap
-                // ini (pengingat TalkBack tetap berbunyi berkala).
                 kemajuanEnkode = persenEnkode -> kemajuan.tahap(
                         65 + persenEnkode * 23 / 100,
                         "Mengenkode dan menyimpan berkas "
                                 + FORMAT_EKSPOR[fmt]);
+                MesinSumberPcm.Kemajuan kEnkode =
+                        persen -> laporEnkode(persen);
                 switch (fmt) {
                     case 1:
-                        Files.write(tujuan.toPath(),
-                                MesinBerkas.tulisWav(cur, laju, bit));
+                        MesinEksporPcmAliran.tulisWav(hasilRender, laju,
+                                bit, tujuan, kEnkode);
                         break;
                     case 4:
-                        Files.write(tujuan.toPath(),
-                                // Tingkat kompresi FLAC persis lama:
-                                // Mutu Keluaran persen x 12 / 100.
-                                MesinFlac.enkodeFlac(cur, laju, bit,
-                                        mutu * 12 / 100));
+                        MesinFlac.enkodeFlacAliran(hasilRender, laju, bit,
+                                mutu * 12 / 100, tujuan, kEnkode);
                         break;
                     case 5:
-                        Files.write(tujuan.toPath(),
-                                MesinFlac.enkodeAiff(cur, laju, bit));
+                        MesinEksporPcmAliran.tulisAiff(hasilRender, laju,
+                                bit, tujuan, kEnkode);
                         break;
-                    case 0: {
-                        // Enkoder MP3 sendiri MPEG-1 (32/44,1/48 kHz):
-                        // laju pilihan lain disesuaikan ke yang terdekat.
-                        if (laju != fsMp3(laju))
-                            cur = MesinAudio.penahanPuncak(
-                                    MesinAudio.resampleBerkualitas(cur, laju, fsMp3(laju)),
-                                    MesinAudio.LANGIT_AMAN);
-                        byte[] mp3 = MesinMp3.enkode(cur, fsMp3(laju),
-                                kbpsMp3(effKbps));
-                        if (mp3.length == 0) throw new Exception("Hasil MP3 kosong");
-                        Files.write(tujuan.toPath(), mp3);
+                    case 0:
+                        MesinMp3.enkodeAliran(hasilRender, laju,
+                                kbpsMp3(effKbps), tujuan, kEnkode);
                         break;
-                    }
-                    case 6: {
-                        if (laju != fsMp3(laju))
-                            cur = MesinAudio.penahanPuncak(
-                                    MesinAudio.resampleBerkualitas(cur, laju, fsMp3(laju)),
-                                    MesinAudio.LANGIT_AMAN);
-                        byte[] mp3 = enkodeMp3Vbr(cur, fsMp3(laju), mutu);
-                        if (mp3.length == 0) throw new Exception("Hasil MP3 kosong");
-                        Files.write(tujuan.toPath(), mp3);
+                    case 6:
+                        enkodeMp3VbrAliran(hasilRender, laju, mutu, tujuan);
                         break;
-                    }
                     case 2:
-                        enkodeAacAdts(cur, laju, effKbps * 1000, tujuan);
+                        enkodeAacAdts(hasilRender, laju, effKbps * 1000,
+                                tujuan);
                         break;
                     case 7:
-                        DekoderAudio.encodeOpus(cur, 48000, effKbps * 1000, tujuan);
+                        DekoderAudio.encodeOpus(hasilRender, 48000,
+                                effKbps * 1000, tujuan, kEnkode);
                         break;
                     case 8:
-                        DekoderAudio.encodeOggVorbis(cur, laju,
-                                effKbps * 1000, tujuan);
+                        DekoderAudio.encodeOggVorbis(hasilRender, laju,
+                                effKbps * 1000, tujuan, kEnkode);
                         break;
                     case 9:
-                        DekoderAudio.encodeAmr(cur, 8000,
-                                bitrateAmrTepat(br, false), false, tujuan);
+                        DekoderAudio.encodeAmr(hasilRender, 8000,
+                                bitrateAmrTepat(br, false), false, tujuan,
+                                kEnkode);
                         break;
                     case 10:
-                        DekoderAudio.encodeAmr(cur, 16000,
-                                bitrateAmrTepat(br, true), true, tujuan);
+                        DekoderAudio.encodeAmr(hasilRender, 16000,
+                                bitrateAmrTepat(br, true), true, tujuan,
+                                kEnkode);
                         break;
                     case 11:
-                        Files.write(tujuan.toPath(),
-                                MesinTulisPcm.tulisAu(cur, laju, bit));
+                        MesinEksporPcmAliran.tulisAu(hasilRender, laju,
+                                bit, tujuan, kEnkode);
                         break;
                     case 12:
-                        Files.write(tujuan.toPath(),
-                                MesinTulisPcm.tulisCaf(cur, laju, bit));
+                        MesinEksporPcmAliran.tulisCaf(hasilRender, laju,
+                                bit, tujuan, kEnkode);
                         break;
                     case 13:
-                        Files.write(tujuan.toPath(),
-                                MesinTulisPcm.tulisW64(cur, laju, bit));
+                        MesinEksporPcmAliran.tulisW64(hasilRender, laju,
+                                bit, tujuan, kEnkode);
                         break;
                     case 14:
-                        Files.write(tujuan.toPath(),
-                                MesinTulisPcm.tulisVoc(cur, laju, bit));
+                        MesinEksporPcmAliran.tulisVoc(hasilRender, laju,
+                                bit, tujuan, kEnkode);
                         break;
                     case 15:
-                        Files.write(tujuan.toPath(),
-                                MesinWavpack.enkode(cur, laju, bit));
+                        MesinWavpack.enkodeAliran(hasilRender, laju, bit,
+                                tujuan, kEnkode);
                         break;
                     case 16:
-                        Files.write(tujuan.toPath(),
-                                MesinTta.enkode(cur, laju, bit));
+                        MesinTta.enkodeAliran(hasilRender, laju, bit,
+                                tujuan, kEnkode);
                         break;
                     case 17:
-                        Files.write(tujuan.toPath(),
-                                MesinAlac.enkode(cur, laju, bit));
+                        MesinAlac.enkodeAliran(hasilRender, laju, bit,
+                                tujuan, kEnkode);
                         break;
-                    case 18: {
-                        if (laju != fsMp3(laju))
-                            cur = MesinAudio.penahanPuncak(
-                                    MesinAudio.resampleBerkualitas(cur, laju, fsMp3(laju)),
-                                    MesinAudio.LANGIT_AMAN);
-                        byte[] mp2 = MesinMp2.enkode(cur, fsMp3(laju),
-                                kbpsMp2(br * mutu / 100));
-                        if (mp2.length == 0) throw new Exception("Hasil MP2 kosong");
-                        Files.write(tujuan.toPath(), mp2);
+                    case 18:
+                        MesinMp2.enkodeAliran(hasilRender, laju,
+                                kbpsMp2(br * mutu / 100), tujuan, kEnkode);
                         break;
-                    }
                     case 19:
-                        // MIDI adalah partitur melodi satu suara,
-                        // bukan gelombang suara aslinya.
-                        Files.write(tujuan.toPath(),
-                                MesinMidi.enkode(cur, laju));
+                        MesinMidi.enkodeAliran(hasilRender, laju, tujuan,
+                                kEnkode);
                         break;
                     case 20: {
-                        if (laju != fsMp3(laju))
-                            cur = MesinAudio.penahanPuncak(
-                                    MesinAudio.resampleBerkualitas(cur, laju, fsMp3(laju)),
-                                    MesinAudio.LANGIT_AMAN);
                         int brAc3 = br <= 384 ? 384 : br <= 448 ? 448
                                 : br <= 512 ? 512 : br <= 576 ? 576 : 640;
-                        byte[] ac3 = MesinAc3Ekspor.enkode(cur, fsMp3(laju), brAc3);
-                        if (ac3.length == 0) throw new Exception("Hasil AC-3 kosong");
-                        Files.write(tujuan.toPath(), ac3);
+                        MesinAc3Ekspor.enkodeAliran(hasilRender, laju,
+                                brAc3, tujuan, kEnkode);
                         break;
                     }
                     case 21: {
-                        int lajuWma = laju == 48000 ? 48000 : 44100;
-                        if (laju != lajuWma)
-                            cur = MesinAudio.penahanPuncak(
-                                    MesinAudio.resampleBerkualitas(cur, laju, lajuWma),
-                                    MesinAudio.LANGIT_AMAN);
                         int brWma = Math.max(40, Math.min(320, br * mutu / 100));
-                        byte[] wma = MesinWmaEkspor.enkode(cur, lajuWma, brWma);
-                        if (wma.length == 0) throw new Exception("Hasil WMA kosong");
-                        Files.write(tujuan.toPath(), wma);
+                        MesinWmaEkspor.enkodeAliran(hasilRender, laju,
+                                brWma, tujuan, kEnkode);
                         break;
                     }
                     case 22:
-                        Files.write(tujuan.toPath(),
-                                MesinApe.enkode(cur, laju, bit));
+                        MesinApe.enkodeAliran(hasilRender, laju, bit,
+                                tujuan, kEnkode);
                         break;
                     case 23: {
-                        if (laju != fsMp3(laju))
-                            cur = MesinAudio.penahanPuncak(
-                                    MesinAudio.resampleBerkualitas(cur, laju, fsMp3(laju)),
-                                    MesinAudio.LANGIT_AMAN);
                         int brMpc = Math.max(32, Math.min(384, br * mutu / 100));
-                        byte[] mpc = MesinMpc.enkode(cur, fsMp3(laju), brMpc);
-                        if (mpc.length == 0) throw new Exception("Hasil MPC kosong");
-                        Files.write(tujuan.toPath(), mpc);
+                        MesinMpc.enkodeAliran(hasilRender, laju, brMpc,
+                                tujuan, kEnkode);
                         break;
                     }
                     case 24: {
-                        if (laju != fsMp3(laju))
-                            cur = MesinAudio.penahanPuncak(
-                                    MesinAudio.resampleBerkualitas(cur, laju, fsMp3(laju)),
-                                    MesinAudio.LANGIT_AMAN);
                         int brDts = Math.max(128, Math.min(1536, br * mutu / 100));
-                        byte[] dts = MesinDts.enkode(cur, fsMp3(laju), brDts);
-                        if (dts.length == 0) throw new Exception("Hasil DTS kosong");
-                        Files.write(tujuan.toPath(), dts);
+                        MesinDts.enkodeAliran(hasilRender, laju, brDts,
+                                tujuan, kEnkode);
                         break;
                     }
                     default:
-                        DekoderAudio.encodeM4a(cur, laju, effKbps * 1000, tujuan);
+                        DekoderAudio.encodeM4a(hasilRender, laju,
+                                effKbps * 1000, tujuan, kEnkode);
                         break;
                 }
                 kemajuanEnkode = null;
                 if (!tujuan.exists() || tujuan.length() == 0)
                     throw new Exception("Berkas hasil kosong");
-                kemajuan.tahap(88, "Menyimpan berkas");
-                // Verifikasi dekode balik format utama: berkas
-                // yang tidak bisa dibuka lagi bukan hasil.
-                // Salinan proses dilepas dulu supaya memori cukup.
-                if (fmt == 0 || fmt == 1 || fmt == 4 || fmt == 5
-                        || fmt == 6) {
-                    kemajuan.tahap(90, "Memeriksa hasil");
-                    cur = null;
-                    h.pcm = null;
-                    DekoderAudio.Hasil balik = DekoderAudio.dekode(tujuan);
-                    if (balik.pcm == null || balik.pcm.length == 0)
-                        throw new Exception(
-                                "Berkas hasil tidak bisa didekode balik");
-                }
+                kemajuan.tahap(90, "Memeriksa hasil");
+                periksaBerkasHasil(tujuan, fmt, hasilRender.totalFrame(),
+                        laju, bit);
                 kemajuan.tahap(97, "Menyelesaikan berkas");
                 if (!tujuan.renameTo(tujuanAkhir)) {
                     Files.copy(tujuan.toPath(), tujuanAkhir.toPath());
@@ -355,23 +358,171 @@ abstract class EditorAudioEksporTulis extends EditorAudioEkspor {
                 kemajuan.berhasil(pesan, () -> Ui.nadaSelesai(
                         this, Ui.NADA_EDITOR_AUDIO));
             } catch (Throwable e) {
-                // Throwable, bukan hanya Exception: Error seperti
-                // OutOfMemoryError dari salinan lagu penuh dulu
-                // membunuh aplikasi begitu saja (keluar sendiri,
-                // berkas tidak ada, tanpa kabar). Sekarang gagal
-                // dilaporkan jujur dan aplikasi tetap hidup.
                 if (sementara != null && sementara.exists()
                         && !sementara.delete())
                     sementara.deleteOnExit();
-                String sebab = e instanceof OutOfMemoryError
-                        ? "memori tidak cukup untuk berkas sebesar ini"
-                        : e.getMessage() != null ? e.getMessage()
-                        : e.getClass().getSimpleName();
+                String sebab;
+                if (e instanceof OutOfMemoryError) {
+                    sebab = "memori kerja aplikasi tidak cukup untuk "
+                            + "proses ini (ini memori kerja/RAM aplikasi, "
+                            + "bukan ruang penyimpanan telepon)";
+                } else if (e instanceof IOException
+                        && e.getMessage() != null
+                        && (e.getMessage().contains("No space")
+                                || e.getMessage().contains("ruang penyimpanan"))) {
+                    sebab = e.getMessage().contains("ruang penyimpanan")
+                            ? e.getMessage()
+                            : "ruang penyimpanan tidak cukup untuk "
+                                    + "menyimpan hasil (ini ruang "
+                                    + "penyimpanan, bukan memori kerja "
+                                    + "aplikasi)";
+                } else {
+                    sebab = e.getMessage() != null ? e.getMessage()
+                            : e.getClass().getSimpleName();
+                }
                 kemajuan.gagal(sebab);
             } finally {
                 kemajuanEnkode = null;
+                if (mentah != null) {
+                    mentah.tutup();
+                    if (mentah.berkas().exists()
+                            && !mentah.berkas().delete())
+                        mentah.berkas().deleteOnExit();
+                }
+                if (mentahLaju != null) {
+                    mentahLaju.tutup();
+                    if (mentahLaju.berkas().exists()
+                            && !mentahLaju.berkas().delete())
+                        mentahLaju.berkas().deleteOnExit();
+                }
                 eksporJalan.set(false);
             }
         }).start();
+    }
+
+    /** Hasil nada/kecepatan bukan normal harus terbukti berbeda
+     *  terukur dari sumbernya (durasi mengikuti tempo dan/atau
+     *  beda PCM nyata pada contoh tersebar), tanpa menampung
+     *  salinan utuh. */
+    private static void periksaHasilNadaAliran(float[] sumber,
+            MesinSumberPcm.Sumber hasil, Potret potret, double rmsAwal) {
+        double kecepatan = (potret.poinKecepatan() + 50) / 100.0;
+        long frameSumber = sumber.length / 2L;
+        long frameHasil = hasil.totalFrame();
+        if (frameHasil == 0)
+            throw new IllegalStateException("hasil mengubah nada dan "
+                    + "kecepatan kosong, berkas tidak ditulis");
+        long tumpang = Math.min(frameSumber, frameHasil);
+        long langkah = Math.max(1, tumpang / 100000);
+        double bedaKuadrat = 0, bedaTerbesar = 0;
+        long contoh = 0;
+        for (long i = 0; i < tumpang; i += langkah) {
+            for (int c = 0; c < 2; c++) {
+                double beda = hasil.sampel(i * 2 + c) - sumber[(int) i * 2 + c];
+                bedaKuadrat += beda * beda;
+                bedaTerbesar = Math.max(bedaTerbesar, Math.abs(beda));
+                contoh++;
+            }
+        }
+        double rmsBeda = contoh == 0 ? 0 : Math.sqrt(bedaKuadrat / contoh);
+        boolean senyap = rmsAwal < 1e-6;
+        boolean pcmBedaNyata = !senyap
+                && rmsBeda > Math.max(1e-5, rmsAwal * 0.01);
+        double rasioDurasi = frameSumber == 0 ? 1
+                : (double) frameHasil / frameSumber;
+        double toleransi = Math.max(0.03, 8192.0 / Math.max(1, frameSumber));
+        boolean durasiSesuai = Math.abs(rasioDurasi - 1.0 / kecepatan)
+                <= toleransi;
+        boolean identik = frameHasil == frameSumber
+                && bedaTerbesar <= 1e-6 && !senyap;
+        boolean tempoTidakMasuk = Math.abs(kecepatan - 1.0) >= 0.02
+                && !durasiSesuai && !pcmBedaNyata && !senyap;
+        if (identik || tempoTidakMasuk)
+            throw new IllegalStateException("pengaturan nada dan "
+                    + "kecepatan tidak masuk ke hasil render (hasil "
+                    + "sama seperti asli), berkas tidak ditulis");
+    }
+
+    /** Periksa hasil tanpa mendekode utuh ke RAM: kepala format
+     *  dan ukuran/durasi dari kepala/frame dibaca bertahap. */
+    private static void periksaBerkasHasil(File f, int fmt, long frame,
+                                           int laju, int bit)
+            throws Exception {
+        long ukuran = f.length();
+        if (ukuran == 0) throw new Exception("Berkas hasil kosong");
+        byte[] kepala = new byte[64];
+        int terbaca;
+        try (java.io.InputStream in = new java.io.FileInputStream(f)) {
+            terbaca = in.read(kepala);
+        }
+        if (terbaca < 4) throw new Exception("Berkas hasil terlalu kecil");
+        String sihir = new String(kepala, 0, 4,
+                java.nio.charset.StandardCharsets.US_ASCII);
+        switch (fmt) {
+            case 1: { // WAV: RIFF + ukuran data sesuai frame
+                if (!sihir.equals("RIFF"))
+                    throw new Exception("Hasil WAV tidak terbaca kepalanya");
+                long dataLen = (kepala[40] & 0xFFL)
+                        | ((kepala[41] & 0xFFL) << 8)
+                        | ((kepala[42] & 0xFFL) << 16)
+                        | ((kepala[43] & 0xFFL) << 24);
+                long harap = frame * 2L * (Math.abs(bit) / 8);
+                if (dataLen != (harap & 0xFFFFFFFFL) || ukuran < 44 + harap)
+                    throw new Exception("Hasil WAV tidak utuh: data "
+                            + dataLen + " dari " + harap + " byte");
+                break;
+            }
+            case 4:
+                if (!sihir.equals("fLaC"))
+                    throw new Exception("Hasil FLAC tidak terbaca kepalanya");
+                break;
+            case 0: case 6: { // MP3: pindai frame bertahap
+                long frameMp3 = 0;
+                try (java.io.InputStream in =
+                        new java.io.BufferedInputStream(
+                                new java.io.FileInputStream(f), 65536)) {
+                    byte[] h = new byte[4];
+                    while (true) {
+                        int n = 0;
+                        while (n < 4) {
+                            int r = in.read(h, n, 4 - n);
+                            if (r < 0) break;
+                            n += r;
+                        }
+                        if (n < 4) break;
+                        int hdr = ((h[0] & 0xFF) << 24)
+                                | ((h[1] & 0xFF) << 16)
+                                | ((h[2] & 0xFF) << 8) | (h[3] & 0xFF);
+                        if ((hdr >>> 21) != 0x7FF) break;
+                        int idxBr = (hdr >> 12) & 15;
+                        int idxFs = (hdr >> 10) & 3;
+                        int pad = (hdr >> 9) & 1;
+                        int[] tabel = {0, 32, 40, 48, 56, 64, 80, 96, 112,
+                                128, 160, 192, 224, 256, 320};
+                        int[] fss = {44100, 48000, 32000};
+                        if (idxBr == 0 || idxBr == 15 || idxFs == 3) break;
+                        int byteFrame = 144 * tabel[idxBr] * 1000
+                                / fss[idxFs] + pad;
+                        long sisa = byteFrame - 4;
+                        while (sisa > 0) {
+                            long lewati = in.skip(sisa);
+                            if (lewati <= 0) {
+                                if (in.read() < 0) break;
+                                lewati = 1;
+                            }
+                            sisa -= lewati;
+                        }
+                        frameMp3++;
+                    }
+                }
+                long harapFrame = (frame + 1151) / 1152;
+                if (frameMp3 < harapFrame - 1)
+                    throw new Exception("Hasil MP3 tidak utuh: "
+                            + frameMp3 + " dari " + harapFrame + " frame");
+                break;
+            }
+            default:
+                break;
+        }
     }
 }

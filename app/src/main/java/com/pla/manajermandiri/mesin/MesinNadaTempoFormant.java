@@ -14,6 +14,26 @@ abstract class MesinNadaTempoFormant extends MesinAudioDasar {
         }
     }
 
+    /** Fase gabungan tengah (L+R) satu bin: acuan putaran fase
+     *  bersama kedua kanal. Fase puncak TIDAK dimajukan per kanal
+     *  sendiri-sendiri: beda fase antar kanal yang melayang
+     *  membuat posisi stereo terbolak-balik kiri-tengah-kanan
+     *  sekilas seperti 3D. Satu putaran bersama + beda fase asli
+     *  tiap kanal dipertahankan = kiri tetap kiri, kanan tetap
+     *  kanan, tengah tetap tengah. */
+    static double faseTengah(BingkaiAnalisis b, int bin) {
+        double re = b.mag[0][bin] * Math.cos(b.fase[0][bin])
+                + b.mag[1][bin] * Math.cos(b.fase[1][bin]);
+        double im = b.mag[0][bin] * Math.sin(b.fase[0][bin])
+                + b.mag[1][bin] * Math.sin(b.fase[1][bin]);
+        if (re == 0 && im == 0) return b.fase[0][bin];
+        return Math.atan2(im, re);
+    }
+
+    static double bungkusFase(double d) {
+        return d - 2 * Math.PI * Math.round(d / (2 * Math.PI));
+    }
+
     /** Gain warp amplop formant dari magnitudo tengah satu bingkai.
      *  Amplop = cepstrum ter-lifter (log magnitudo disampel tiap 2 bin,
      *  FFT separuh ukuran). Gain bin b = amplop(f*b)/amplop(b) supaya

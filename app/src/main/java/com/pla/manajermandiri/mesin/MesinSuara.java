@@ -41,18 +41,30 @@ public final class MesinSuara {
     public static final String SAMPAH = "sampah";
     public static final String REPO_UNDUH = "repo_unduh";
     public static final String REPO_UNGGAH = "repo_unggah";
+    // Kirim/bagikan dibedakan per jenis berkas supaya Bos tahu
+    // dari bunyinya apa yang terkirim (audio vs APK dst).
+    public static final String KIRIM_AUDIO = "kirim_audio";
+    public static final String KIRIM_APK = "kirim_apk";
+    public static final String KIRIM_FOTO = "kirim_foto";
+    public static final String KIRIM_VIDEO = "kirim_video";
+    public static final String KIRIM_DOKUMEN = "kirim_dokumen";
+    public static final String KIRIM_ARSIP = "kirim_arsip";
+    public static final String KIRIM_LAINNYA = "kirim_lainnya";
 
     /** Semua jenis nada yang dikenal, UMUM pertama. */
     public static final String[] DAFTAR_JENIS = {
         UMUM, SALIN, PINDAH, GANTI_NAMA, HAPUS, KIRIM, BUAT, EKSTRAK,
         ZIP, EDITOR_AUDIO, EDITOR_FOTO, EDITOR_VIDEO, PDF, SEGARKAN,
         PEMISAH, APLIKASI, SAMPAH, REPO_UNDUH, REPO_UNGGAH,
+        KIRIM_AUDIO, KIRIM_APK, KIRIM_FOTO, KIRIM_VIDEO, KIRIM_DOKUMEN,
+        KIRIM_ARSIP, KIRIM_LAINNYA,
     };
 
     // Total tiap jenis (ms), sejajar DAFTAR_JENIS.
     private static final int[] TOTAL_JENIS = {
         1050, 680, 900, 720, 920, 620, 560, 960,
         660, 960, 620, 1080, 1060, 820, 950, 920, 960, 920, 960,
+        780, 860, 700, 980, 900, 920, 740,
     };
 
     // Peristiwa nada tiap jenis, sejajar DAFTAR_JENIS.
@@ -199,7 +211,97 @@ public final class MesinSuara {
             {320, 987.77,  0.50, 230, 0},
             {480, 1318.51, 0.45, 300, 1},
         },
+        // KIRIM AUDIO — melodi bernyanyi naik-turun lembut:
+        // mi-sol-la-sol, seperti lagu terkirim.
+        {
+            {0,   739.99, 0.48, 150, 1},
+            {120, 880.00, 0.48, 150, 1},
+            {240, 739.99, 0.48, 150, 1},
+            {360, 880.00, 0.50, 170, 1},
+            {490, 1108.73, 0.55, 260, 1},
+        },
+        // KIRIM APK — mantap rendah dua ketukan lalu naik tegas:
+        // do-do-sol, seperti paket aplikasi terkirim.
+        {
+            {0,   196.00, 0.55, 240, 0},
+            {200, 196.00, 0.55, 240, 0},
+            {400, 146.83, 0.55, 340, 0},
+        },
+        // KIRIM FOTO — kilat tinggi sekali lalu turun ceria:
+        // si-sol-mi.
+        {
+            {0,   1567.98, 0.50, 140, 1},
+            {130, 1318.51, 0.50, 180, 1},
+            {300, 1567.98, 0.55, 240, 1},
+        },
+        // KIRIM VIDEO — bolak-balik rendah-tinggi dua kali:
+        // do-sol-do-sol.
+        {
+            {0,   329.63, 0.50, 210, 0},
+            {190, 659.25, 0.50, 210, 0},
+            {380, 329.63, 0.50, 210, 0},
+            {570, 659.25, 0.55, 320, 0},
+        },
+        // KIRIM DOKUMEN — turun resmi bertahap lalu mantap:
+        // re-la-fa-fa.
+        {
+            {0,   587.33, 0.50, 220, 1},
+            {180, 440.00, 0.50, 220, 1},
+            {360, 349.23, 0.50, 240, 1},
+            {560, 349.23, 0.55, 300, 1},
+        },
+        // KIRIM ARSIP — memampat turun rapat lalu mantap:
+        // la-fa-re-re, seperti isi arsip terkemas terkirim.
+        {
+            {0,   440.00, 0.52, 160, 0},
+            {150, 440.00, 0.52, 160, 0},
+            {300, 440.00, 0.52, 180, 0},
+            {470, 659.25, 0.55, 300, 0},
+        },
+        // KIRIM LAINNYA — dua nada netral berjarak lebar:
+        // sol-do, tidak menyerupai jenis lain.
+        {
+            {0,   554.37, 0.50, 240, 1},
+            {260, 415.30, 0.55, 320, 1},
+        },
     };
+
+    /** Jenis nada kirim dari nama berkas: audio, APK, foto,
+     *  video, dokumen, selain itu kirim umum. */
+    public static String jenisKirim(String namaBerkas) {
+        if (namaBerkas == null) return KIRIM_LAINNYA;
+        String n = namaBerkas.toLowerCase(java.util.Locale.ROOT);
+        int titik = n.lastIndexOf('.');
+        String ext = titik >= 0 ? n.substring(titik + 1) : "";
+        switch (ext) {
+            case "mp3": case "wav": case "flac": case "ogg":
+            case "opus": case "m4a": case "aac": case "amr":
+            case "wma": case "aiff": case "aif": case "mid":
+            case "midi": case "ape": case "tta": case "wv":
+            case "mpc": case "ac3": case "dts": case "mka":
+                return KIRIM_AUDIO;
+            case "apk": case "apks": case "xapk": case "aab":
+                return KIRIM_APK;
+            case "jpg": case "jpeg": case "png": case "gif":
+            case "webp": case "bmp": case "heic": case "heif":
+            case "tif": case "tiff": case "svg":
+                return KIRIM_FOTO;
+            case "mp4": case "mkv": case "avi": case "mov":
+            case "webm": case "3gp": case "ts": case "flv":
+            case "wmv": case "mpg": case "mpeg": case "m4v":
+                return KIRIM_VIDEO;
+            case "pdf": case "doc": case "docx": case "xls":
+            case "xlsx": case "ppt": case "pptx": case "txt":
+            case "rtf": case "odt": case "epub": case "chm":
+                return KIRIM_DOKUMEN;
+            case "zip": case "rar": case "7z": case "tar":
+            case "gz": case "tgz": case "bz2": case "xz":
+            case "zst": case "lz4": case "iso": case "cab":
+                return KIRIM_ARSIP;
+            default:
+                return KIRIM_LAINNYA;
+        }
+    }
 
     /** Nama jenis baku; null/kosong/asing menjadi UMUM. */
     public static String jenisNada(String jenis) {

@@ -50,90 +50,96 @@ abstract class EditorAudioPratinjau extends EditorAudioBerkas {
     /** Potret nilai semua alat, konversi poin kolom ke fisik
      * persis rantai ekspor EditorAudioProses.proses(). */
     MesinAliran.Parameter buatParameter() {
+        return buatParameterDari(potretKeadaan());
+    }
+
+    /** Parameter aliran dari potret keadaan (ekspor memakai
+     *  potret saat Simpan ditekan, bukan keadaan hidup). */
+    MesinAliran.Parameter buatParameterDari(Potret potret) {
         MesinAliran.Parameter p = new MesinAliran.Parameter();
-        p.potongAktif = c("tab_potong") && n("potong_selesai") > 0;
-        p.potongMulaiDetik = Math.max(0, n("potong_mulai"));
-        p.potongSelesaiDetik = n("potong_selesai");
-        p.declick = aktif("tab_fade", "declick_on");
-        p.dengung = aktif("tab_fade", "dengung_on");
-        p.desis = aktif("tab_fade", "desis_on");
-        p.highpass = aktif("tab_fade", "highpass_on");
-        p.watermark = c("watermark_on");
-        p.hening = aktif("tab_fade", "hening_on");
-        p.kompresorAktif = aktif("tab_dinamika", "kompresor_on");
-        p.ambangDb = jepit(n("threshold"), 0, 100) * 0.6 - 60;
-        p.rasio = 1 + jepit(n("ratio"), 0, 100) * 0.09;
-        p.attackMs = jepit(jepit(n("attack"), 0, 100) * 2, 1, 200);
-        p.releaseMs = jepit(jepit(n("release"), 0, 100) * 10, 50, 1000);
-        p.multibandAktif = aktif("tab_dinamika", "multiband_on");
-        p.intensitasMb = n("intensitas_mb");
-        p.gateAktif = aktif("tab_dinamika", "gate_on");
+        p.potongAktif = potret.c("tab_potong") && potret.n("potong_selesai") > 0;
+        p.potongMulaiDetik = Math.max(0, potret.n("potong_mulai"));
+        p.potongSelesaiDetik = potret.n("potong_selesai");
+        p.declick = potret.aktif("tab_fade", "declick_on");
+        p.dengung = potret.aktif("tab_fade", "dengung_on");
+        p.desis = potret.aktif("tab_fade", "desis_on");
+        p.highpass = potret.aktif("tab_fade", "highpass_on");
+        p.watermark = potret.c("watermark_on");
+        p.hening = potret.aktif("tab_fade", "hening_on");
+        p.kompresorAktif = potret.aktif("tab_dinamika", "kompresor_on");
+        p.ambangDb = jepit(potret.n("threshold"), 0, 100) * 0.6 - 60;
+        p.rasio = 1 + jepit(potret.n("ratio"), 0, 100) * 0.09;
+        p.attackMs = jepit(jepit(potret.n("attack"), 0, 100) * 2, 1, 200);
+        p.releaseMs = jepit(jepit(potret.n("release"), 0, 100) * 10, 50, 1000);
+        p.multibandAktif = potret.aktif("tab_dinamika", "multiband_on");
+        p.intensitasMb = potret.n("intensitas_mb");
+        p.gateAktif = potret.aktif("tab_dinamika", "gate_on");
         // Sama persis ekspor: nilai bukan normal berarti alat
         // aktif walau centang tab tertinggal mati, supaya yang
         // terdengar di pratinjau sama dengan hasil simpan.
-        if (c("tab_nada") || nadaKecepatanBukanNormal()) {
-            p.tempo = (poinKecepatan() + 50) / 100.0;
-            p.nadaSemitone = (poinNada() - 50) / 10.0;
-            p.penstabil = c("penstabil");
+        if (potret.c("tab_nada") || potret.nadaKecepatanBukanNormal()) {
+            p.tempo = (potret.poinKecepatan() + 50) / 100.0;
+            p.nadaSemitone = (potret.poinNada() - 50) / 10.0;
+            p.penstabil = potret.c("penstabil");
         }
-        p.doubler = aktif("tab_vokal", "doubler_on");
-        p.whisper = aktif("tab_vokal", "whisper_on");
-        p.breath = aktif("tab_vokal", "breath_on");
-        p.deesser = aktif("tab_vokal", "deesser_on");
-        p.chorus = aktif("tab_vokal", "chorus_on");
-        p.karaoke = aktif("tab_vokal", "karaoke_on");
-        p.autotunePersen = aktif("tab_vokal", "autotune_on")
-                ? jepit(n("autotune"), 0, 100) : 0;
-        p.robot = aktif("tab_spesial", "robot_on");
-        p.chipmunk = aktif("tab_spesial", "chipmunk_on");
-        p.deep = aktif("tab_spesial", "deep_on");
-        p.telepon = aktif("tab_spesial", "telepon_on");
-        p.radio = aktif("tab_spesial", "radio_on");
-        p.delapanD = aktif("tab_spesial", "delapan_d_on");
-        p.tape = aktif("tab_spesial", "tape_on");
-        p.vinyl = aktif("tab_spesial", "vinyl_on");
-        p.volumeAktif = aktif("tab_eq", "volume_on");
-        p.volumePersen = jepit(n("volume"), 0, 200);
-        p.masteringPersen = aktif("tab_eq", "mastering_on")
-                ? jepit(n("mastering"), 0, 100) : 0;
-        p.eqAktif = aktif("tab_eq", "eq_on");
+        p.doubler = potret.aktif("tab_vokal", "doubler_on");
+        p.whisper = potret.aktif("tab_vokal", "whisper_on");
+        p.breath = potret.aktif("tab_vokal", "breath_on");
+        p.deesser = potret.aktif("tab_vokal", "deesser_on");
+        p.chorus = potret.aktif("tab_vokal", "chorus_on");
+        p.karaoke = potret.aktif("tab_vokal", "karaoke_on");
+        p.autotunePersen = potret.aktif("tab_vokal", "autotune_on")
+                ? jepit(potret.n("autotune"), 0, 100) : 0;
+        p.robot = potret.aktif("tab_spesial", "robot_on");
+        p.chipmunk = potret.aktif("tab_spesial", "chipmunk_on");
+        p.deep = potret.aktif("tab_spesial", "deep_on");
+        p.telepon = potret.aktif("tab_spesial", "telepon_on");
+        p.radio = potret.aktif("tab_spesial", "radio_on");
+        p.delapanD = potret.aktif("tab_spesial", "delapan_d_on");
+        p.tape = potret.aktif("tab_spesial", "tape_on");
+        p.vinyl = potret.aktif("tab_spesial", "vinyl_on");
+        p.volumeAktif = potret.aktif("tab_eq", "volume_on");
+        p.volumePersen = jepit(potret.n("volume"), 0, 200);
+        p.masteringPersen = potret.aktif("tab_eq", "mastering_on")
+                ? jepit(potret.n("mastering"), 0, 100) : 0;
+        p.eqAktif = potret.aktif("tab_eq", "eq_on");
         for (int i = 0; i < 16; i++)
-            p.eqDb[i] = jepit(n("eq" + i), 0, 30) - 15;
-        p.limiterPersen = aktif("tab_eq", "limiter_on")
-                ? jepit(n("limiter"), 0, 100) : 0;
-        p.limiterPengaman = aktif("tab_eq", "limiter_pengaman");
-        p.ruanganIdx = ruanganIdx;
-        p.panningAktif = aktif("tab_stereo", "panning_on");
-        p.panningPoin = jepit(n("panning"), 0, 200);
-        p.lebarAktif = aktif("tab_stereo", "lebar_on");
-        p.lebarPersen = jepit(n("lebar"), 0, 200);
-        p.tukarKanal = aktif("tab_stereo", "tukar_kanal");
-        p.enhancerAktif = aktif("tab_stereopro", "enhancer_on");
-        p.enhancerPersen = jepit(n("enhancer"), 0, 100);
-        p.widenerAktif = aktif("tab_stereopro", "widener_on");
-        p.midPersen = jepit(n("mid"), 0, 100) * 2;
-        p.sidePersen = jepit(n("side"), 0, 100) * 2;
-        p.loudNorm = aktif("tab_loudness", "loud_norm");
-        p.loudPeak = !p.loudNorm && aktif("tab_loudness", "loud_peak");
-        p.loudAgc = aktif("tab_loudness", "loud_agc");
-        p.ekoAktif = aktif("tab_eko", "eko_on");
-        p.delayMs = n("delay");
-        p.feedbackPersen = n("feedback");
-        p.gemaAktif = aktif("tab_eko", "gema_on");
-        p.ukuranRuangan = jepit(n("ukuran_ruangan"), 0, 100);
-        p.kelembutanGema = jepit(n("kelembutan_gema"), 0, 100);
-        p.tigaDAktif = c("tab_3d");
-        p.rotasiHz = jepit(n("rotasi"), 0.10, 2.0);
-        p.intensitas3d = jepit(n("intensitas_3d"), 0, 100);
-        p.arahUpDown = arahUpDown;
-        p.xoAktif = xoAktif;
-        System.arraycopy(xoF, 0, p.xoF, 0, 4);
-        System.arraycopy(xoV, 0, p.xoV, 0, 4);
-        p.fadeAktif = aktif("tab_fade", "fade_on");
-        p.fadeInDetik = jepit(n("fade_in"), 0, 10);
-        p.fadeOutDetik = jepit(n("fade_out"), 0, 10);
-        p.targetFs = c("tab_resample") ? TARGET_FS[targetFsIdx] : 0;
-        p.sox = c("sox_on");
+            p.eqDb[i] = jepit(potret.n("eq" + i), 0, 30) - 15;
+        p.limiterPersen = potret.aktif("tab_eq", "limiter_on")
+                ? jepit(potret.n("limiter"), 0, 100) : 0;
+        p.limiterPengaman = potret.aktif("tab_eq", "limiter_pengaman");
+        p.ruanganIdx = potret.ruanganIdx;
+        p.panningAktif = potret.aktif("tab_stereo", "panning_on");
+        p.panningPoin = jepit(potret.n("panning"), 0, 200);
+        p.lebarAktif = potret.aktif("tab_stereo", "lebar_on");
+        p.lebarPersen = jepit(potret.n("lebar"), 0, 200);
+        p.tukarKanal = potret.aktif("tab_stereo", "tukar_kanal");
+        p.enhancerAktif = potret.aktif("tab_stereopro", "enhancer_on");
+        p.enhancerPersen = jepit(potret.n("enhancer"), 0, 100);
+        p.widenerAktif = potret.aktif("tab_stereopro", "widener_on");
+        p.midPersen = jepit(potret.n("mid"), 0, 100) * 2;
+        p.sidePersen = jepit(potret.n("side"), 0, 100) * 2;
+        p.loudNorm = potret.aktif("tab_loudness", "loud_norm");
+        p.loudPeak = !p.loudNorm && potret.aktif("tab_loudness", "loud_peak");
+        p.loudAgc = potret.aktif("tab_loudness", "loud_agc");
+        p.ekoAktif = potret.aktif("tab_eko", "eko_on");
+        p.delayMs = potret.n("delay");
+        p.feedbackPersen = potret.n("feedback");
+        p.gemaAktif = potret.aktif("tab_eko", "gema_on");
+        p.ukuranRuangan = jepit(potret.n("ukuran_ruangan"), 0, 100);
+        p.kelembutanGema = jepit(potret.n("kelembutan_gema"), 0, 100);
+        p.tigaDAktif = potret.c("tab_3d");
+        p.rotasiHz = jepit(potret.n("rotasi"), 0.10, 2.0);
+        p.intensitas3d = jepit(potret.n("intensitas_3d"), 0, 100);
+        p.arahUpDown = potret.arahUpDown;
+        p.xoAktif = potret.xoAktif;
+        System.arraycopy(potret.xoF, 0, p.xoF, 0, 4);
+        System.arraycopy(potret.xoV, 0, p.xoV, 0, 4);
+        p.fadeAktif = potret.aktif("tab_fade", "fade_on");
+        p.fadeInDetik = jepit(potret.n("fade_in"), 0, 10);
+        p.fadeOutDetik = jepit(potret.n("fade_out"), 0, 10);
+        p.targetFs = potret.c("tab_resample") ? TARGET_FS[potret.targetFsIdx] : 0;
+        p.sox = potret.c("sox_on");
         return p;
     }
 

@@ -1,6 +1,11 @@
 package com.pla.manajermandiri.mesin;
 
 import java.io.ByteArrayOutputStream;
+import java.io.BufferedOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
 
 /**
  * Enkoder WavPack lossless tulisan sendiri dari nol. Per blok
@@ -23,28 +28,42 @@ public final class MesinWavpack extends MesinEksporBantu {
 
     /** Enkode PCM stereo menjadi WavPack utuh (16/24-bit). */
     public static byte[] enkode(float[] pcmStereo, int fs, int bit) {
+        ByteArrayOutputStream o = new ByteArrayOutputStream();
+        try { enkodeAliran(MesinSumberPcm.dariArray(pcmStereo), fs, bit, o, null); }
+        catch (IOException e) { throw new RuntimeException(e); }
+        return o.toByteArray();
+    }
+    public static void enkodeAliran(MesinSumberPcm.Sumber pcmStereo, int fs,
+            int bit, File tujuan, MesinSumberPcm.Kemajuan k) throws IOException {
+        try (OutputStream o = new BufferedOutputStream(new FileOutputStream(tujuan), 65536)) {
+            enkodeAliran(pcmStereo, fs, bit, o, k);
+        }
+    }
+    public static void enkodeAliran(MesinSumberPcm.Sumber pcmStereo, int fs,
+            int bit, OutputStream hasil, MesinSumberPcm.Kemajuan kemajuan)
+            throws IOException {
         periksa(pcmStereo, fs);
         if (bit != 16 && bit != 24) throw new IllegalArgumentException(
                 "WavPack hanya 16/24-bit, bukan " + bit);
-        int total = jumlahFrame(pcmStereo);
-        ByteArrayOutputStream hasil = new ByteArrayOutputStream();
+        long total = jumlahFrame(pcmStereo);
         int perBlok = 16384;
-        int awal = 0;
+        long awal = 0;
         do {
-            int n = Math.min(perBlok, Math.max(0, total - awal));
+            int n = (int) Math.min(perBlok, Math.max(0, total - awal));
             byte[] blok = blok(pcmStereo, fs, bit, total, awal, n);
             hasil.write(blok, 0, blok.length);
             awal += n;
+            if (kemajuan != null && total > 0)
+                kemajuan.lapor((int) (awal * 100 / total));
         } while (awal < total);
-        return hasil.toByteArray();
     }
 
     /** Konfigurasi dekorelasi yang dicoba per blok. */
     private static final int[][] KONFIG = {{18}, {1}, {17},
             {18, 1}, {1, 18}, {17, 1}};
 
-    private static byte[] blok(float[] pcm, int fs, int bit,
-                               int total, int awal, int n) {
+    private static byte[] blok(MesinSumberPcm.Sumber pcm, int fs, int bit,
+                               long total, long awal, int n) {
         long[][] lr = new long[2][n];
         int crc = 0xFFFFFFFF;
         for (int i = 0; i < n; i++) {

@@ -1,6 +1,12 @@
 package com.pla.manajermandiri.mesin;
 
+import java.io.BufferedOutputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -50,34 +56,51 @@ import java.util.List;
     };
 
     public static byte[] enkode(float[] pcmStereo, int fs, int kbps) {
+        ByteArrayOutputStream o = new ByteArrayOutputStream();
+        try { enkodeAliran(MesinSumberPcm.dariArray(pcmStereo), fs, kbps, o, null); }
+        catch (IOException e) { throw new RuntimeException(e); }
+        return o.toByteArray();
+    }
+    public static void enkodeAliran(MesinSumberPcm.Sumber pcmStereo, int fs,
+            int kbps, File tujuan, MesinSumberPcm.Kemajuan k) throws IOException {
+        try (OutputStream o = new BufferedOutputStream(new FileOutputStream(tujuan), 65536)) {
+            enkodeAliran(pcmStereo, fs, kbps, o, k);
+        }
+    }
+    public static void enkodeAliran(MesinSumberPcm.Sumber pcmStereo, int fs,
+            int kbps, OutputStream hasil, MesinSumberPcm.Kemajuan kemajuan)
+            throws IOException {
         periksa(pcmStereo, fs);
         if (fs != 44100 && fs != 48000) throw new IllegalArgumentException(
                 "Laju WMA harus 44100 atau 48000: " + fs);
         kbps = Math.max(40, Math.min(320, kbps));
-        int jumlah = Math.max(1, jumlahFrame(pcmStereo));
-        int nBingkai = (jumlah + FRAME - 1) / FRAME + 1;
+        long jumlah = Math.max(1, jumlahFrame(pcmStereo));
+        long nBingkai = (jumlah + FRAME - 1) / FRAME + 1;
         int blockAlign = (int) (kbps * 1000L * FRAME / fs / 8);
-        List<byte[]> bingkai = new ArrayList<>();
+        MesinWmaAsf.tulisKepala(hasil, nBingkai, kbps, fs, blockAlign, jumlah);
         double[] jendela = new double[2 * FRAME];
         for (int i = 0; i < 2 * FRAME; i++)
             jendela[i] = Math.sin(Math.PI * (i + 0.5) / (2 * FRAME));
         // Satu bingkai bantalan ekstra di depan: dekoder
         // membuang bingkai pertama, jadi sampel pertama
         // sejajar di keluaran.
-        for (int f = -1; f < nBingkai - 1; f++) {
+        for (long f = -1; f < nBingkai - 1; f++) {
             double[][] spektrum = new double[2][];
             for (int ch = 0; ch < 2; ch++) {
                 double[] seg = new double[2 * FRAME];
                 for (int i = 0; i < 2 * FRAME; i++) {
-                    int pos = f * FRAME + i - FRAME; // bantalan depan
+                    long pos = f * FRAME + i - FRAME; // bantalan depan
                     seg[i] = (pos >= 0 && pos < jumlah)
                             ? sampel(pcmStereo, 2 * pos + ch) : 0;
                 }
                 spektrum[ch] = mdct(seg, jendela);
             }
-            bingkai.add(enkodeBingkaiPilih(spektrum, kbps, fs, blockAlign));
+            MesinWmaAsf.tulisPaket(hasil, f + 1,
+                    enkodeBingkaiPilih(spektrum, kbps, fs, blockAlign),
+                    fs, blockAlign);
+            if (kemajuan != null)
+                kemajuan.lapor((int) ((f + 2) * 100 / nBingkai));
         }
-        return MesinWmaAsf.wadahAsf(bingkai, kbps, fs, blockAlign, jumlah);
     }
 
     /** MDCT 2048 koefisien lewat FFT 8192 titik (bin ganjil). */

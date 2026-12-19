@@ -1,6 +1,12 @@
 package com.pla.manajermandiri.mesin;
 
+import java.io.BufferedOutputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.zip.CRC32;
@@ -150,5 +156,86 @@ public final class MesinTta extends MesinEksporBantu {
         le32(o, crcSeek.getValue());
         for (byte[] f : frameFrame) o.write(f, 0, f.length);
         return o.toByteArray();
+    }
+
+    /** Enkode TTA bertahap: frame ditulis ke berkas sementara,
+     *  kepala+tabel seek sesudah ukuran frame diketahui. */
+    public static void enkodeAliran(MesinSumberPcm.Sumber sumber, int fs,
+            int bit, File tujuan, MesinSumberPcm.Kemajuan kemajuan)
+            throws IOException {
+        periksa(sumber, fs);
+        if (bit != 16 && bit != 24)
+            throw new IllegalArgumentException("TTA hanya 16/24-bit, bukan " + bit);
+        long total = sumber.totalFrame();
+        if (total == 0) {
+            enkodeAliran(MesinSumberPcm.dariArray(new float[2]), fs, bit,
+                    tujuan, kemajuan);
+            return;
+        }
+        int panjangFrame = Math.max(1, 256 * fs / 245);
+        File sementara = new File(tujuan.getParentFile(),
+                tujuan.getName() + ".bingkai");
+        java.util.List<Long> ukuran = new java.util.ArrayList<>();
+        try {
+            try (OutputStream o = new BufferedOutputStream(
+                    new FileOutputStream(sementara), 65536)) {
+                float[] buf = new float[panjangFrame * 2];
+                long pos = 0;
+                while (pos < total) {
+                    int n = (int) Math.min(panjangFrame, total - pos);
+                    sumber.baca(pos, buf, n);
+                    Kanal[] kanal = {new Kanal(bit), new Kanal(bit)};
+                    BitLsb w = new BitLsb();
+                    for (int i = 0; i < n; i++) {
+                        int l = (int) kuantisasi(buf[i * 2], bit);
+                        int r = (int) kuantisasi(buf[i * 2 + 1], bit);
+                        int d0 = r - l;
+                        int d1 = r - d0 / 2;
+                        kanal[0].tulisRice(w, kanal[0].enkodeNilai(d0));
+                        kanal[1].tulisRice(w, kanal[1].enkodeNilai(d1));
+                    }
+                    byte[] isi = w.selesai();
+                    java.util.zip.CRC32 crc = new java.util.zip.CRC32();
+                    crc.update(isi);
+                    o.write(isi);
+                    ByteArrayOutputStream ekor = new ByteArrayOutputStream();
+                    le32(ekor, crc.getValue());
+                    o.write(ekor.toByteArray());
+                    ukuran.add((long) isi.length + 4);
+                    pos += n;
+                    if (kemajuan != null)
+                        kemajuan.lapor((int) (pos * 100 / total));
+                }
+            }
+            try (OutputStream o = new BufferedOutputStream(
+                    new FileOutputStream(tujuan), 65536)) {
+                ByteArrayOutputStream kepala = new ByteArrayOutputStream();
+                ascii(kepala, "TTA1");
+                le16(kepala, 1); le16(kepala, 2); le16(kepala, bit);
+                le32(kepala, fs); le32(kepala, total);
+                byte[] kb = kepala.toByteArray();
+                o.write(kb);
+                java.util.zip.CRC32 crcKepala = new java.util.zip.CRC32();
+                crcKepala.update(kb);
+                ByteArrayOutputStream tmp = new ByteArrayOutputStream();
+                le32(tmp, crcKepala.getValue());
+                ByteArrayOutputStream seek = new ByteArrayOutputStream();
+                for (long u : ukuran) le32(seek, u);
+                byte[] sb = seek.toByteArray();
+                tmp.write(sb, 0, sb.length);
+                java.util.zip.CRC32 crcSeek = new java.util.zip.CRC32();
+                crcSeek.update(sb);
+                le32(tmp, crcSeek.getValue());
+                o.write(tmp.toByteArray());
+                try (java.io.InputStream in = new java.io.BufferedInputStream(
+                        new FileInputStream(sementara), 65536)) {
+                    byte[] salin = new byte[65536]; int n;
+                    while ((n = in.read(salin)) > 0) o.write(salin, 0, n);
+                }
+            }
+        } finally {
+            if (sementara.exists() && !sementara.delete())
+                sementara.deleteOnExit();
+        }
     }
 }

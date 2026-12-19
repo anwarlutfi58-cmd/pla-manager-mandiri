@@ -79,6 +79,7 @@ public class UjiMesin {
         UjiMesinDaftar.jalankan();
         UjiMesinEditorAudio.jalankan();
         UjiMesinAliran.jalankan();
+        UjiMesinEksporAliran.jalankan();
         UjiMesinNadaTempo.jalankan();
         UjiMesinKolomSaklar.jalankan();
         UjiMesinTransfer.jalankan();

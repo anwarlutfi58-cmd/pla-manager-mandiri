@@ -1,6 +1,11 @@
 package com.pla.manajermandiri.mesin;
 
 import java.io.ByteArrayOutputStream;
+import java.io.BufferedOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
 
 /**
  * Enkoder AC-3 (Dolby Digital) stereo tulisan sendiri dari nol.
@@ -53,25 +58,38 @@ public final class MesinAc3Ekspor extends MesinEksporBantu {
 
     /** Enkode PCM stereo menjadi AC-3 utuh. */
     public static byte[] enkode(float[] pcmStereo, int fs, int kbps) {
+        ByteArrayOutputStream o = new ByteArrayOutputStream();
+        try { enkodeAliran(MesinSumberPcm.dariArray(pcmStereo), fs, kbps, o, null); }
+        catch (IOException e) { throw new RuntimeException(e); }
+        return o.toByteArray();
+    }
+    public static void enkodeAliran(MesinSumberPcm.Sumber pcmStereo, int fs,
+            int kbps, File tujuan, MesinSumberPcm.Kemajuan k) throws IOException {
+        try (OutputStream o = new BufferedOutputStream(new FileOutputStream(tujuan), 65536)) {
+            enkodeAliran(pcmStereo, fs, kbps, o, k);
+        }
+    }
+    public static void enkodeAliran(MesinSumberPcm.Sumber pcmStereo, int fs,
+            int kbps, OutputStream hasil, MesinSumberPcm.Kemajuan kemajuan)
+            throws IOException {
         periksa(pcmStereo, fs);
         int idxFs = indeksFs(fs);
         int idxBr = indeksBitrate(kbps);
-        int total = jumlahFrame(pcmStereo);
-        if (total == 0) return new byte[0];
+        long total = jumlahFrame(pcmStereo);
+        if (total == 0) return;
         int kata = idxFs == 0 ? kbps * 2
                 : idxFs == 1 ? KATA_441[idxBr] : kbps * 3;
         int byteFrame = kata * 2;
-        ByteArrayOutputStream hasil = new ByteArrayOutputStream();
-        int jumlahFrame = (total + 1535) / 1536;
+        long jumlahFrame = (total + 1535) / 1536;
         double[][] riwayat = new double[2][256];
-        for (int frame = 0; frame < jumlahFrame; frame++) {
+        for (long frame = 0; frame < jumlahFrame; frame++) {
             double[][][] koef = new double[6][2][253];
             for (int blok = 0; blok < 6; blok++)
                 for (int ch = 0; ch < 2; ch++) {
                     double[] x = new double[512];
                     System.arraycopy(riwayat[ch], 0, x, 0, 256);
                     for (int i = 0; i < 256; i++) {
-                        int pos = frame * 1536 + blok * 256 + i;
+                        long pos = frame * 1536 + blok * 256 + i;
                         x[256 + i] = pos < total
                                 ? sampel(pcmStereo, pos * 2 + ch) : 0;
                     }
@@ -80,8 +98,9 @@ public final class MesinAc3Ekspor extends MesinEksporBantu {
                 }
             byte[] b = frameAc3(koef, idxFs, idxBr, byteFrame);
             hasil.write(b, 0, b.length);
+            if (kemajuan != null)
+                kemajuan.lapor((int) ((frame + 1) * 100 / jumlahFrame));
         }
-        return hasil.toByteArray();
     }
 
     /** Eksponen target satu nilai dari magnitudo terbesar. */

@@ -2,6 +2,7 @@ package com.pla.manajermandiri;
 
 import com.pla.manajermandiri.mesin.MesinAudio;
 import com.pla.manajermandiri.mesin.MesinMp3;
+import com.pla.manajermandiri.mesin.MesinSumberPcm;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
@@ -26,29 +27,40 @@ abstract class EditorAudioEnkoder extends EditorAudioEksporTulis {
 
     /** MP3 VBR mandiri: bitrate tiap potongan mengikuti energi + mutu
      *  (mutu 100 = -q:a 0 lama, mutu rendah = bitrate lebih hemat). */
-    byte[] enkodeMp3Vbr(float[] pcm, int fs, int mutu) throws Exception {
+    void enkodeMp3VbrAliran(MesinSumberPcm.Sumber sumber, int fs,
+                            int mutu, File tujuan) throws Exception {
         int potongFrame = 1152 * 20;
-        int frames = pcm.length / 2;
-        java.io.ByteArrayOutputStream hasil = new java.io.ByteArrayOutputStream();
+        long frames = sumber.totalFrame();
         int maksKbps = 96 + (int) (224 * Math.max(0, Math.min(100, mutu)) / 100.0);
-        for (int mulai = 0; mulai < frames; mulai += potongFrame) {
-            int ambil = Math.min(potongFrame, frames - mulai);
-            float[] bagian = new float[ambil * 2];
-            System.arraycopy(pcm, mulai * 2, bagian, 0, ambil * 2);
-            double rms = MesinAudio.rms(bagian);
-            double db = rms > 0 ? 20 * Math.log10(rms) : -60;
-            double bagianMutu = Math.max(0, Math.min(1, (db + 50) / 45.0));
-            int kbps = kbpsMp3((int) (96 + (maksKbps - 96) * bagianMutu));
-            byte[] mp3 = MesinMp3.enkode(bagian, fs, kbps);
-            hasil.write(mp3, 0, mp3.length);
-            laporEnkode(frames == 0 ? 100
-                    : (int) ((mulai + ambil) * 100L / frames));
+        float[] bagian = new float[potongFrame * 2];
+        try (OutputStream hasil = new java.io.BufferedOutputStream(
+                new FileOutputStream(tujuan), 65536)) {
+            for (long mulai = 0; mulai < frames; mulai += potongFrame) {
+                int ambil = (int) Math.min(potongFrame, frames - mulai);
+                sumber.baca(mulai, bagian, ambil);
+                double kuadrat = 0;
+                for (int i = 0; i < ambil * 2; i++)
+                    kuadrat += (double) bagian[i] * bagian[i];
+                double rms = ambil == 0 ? 0
+                        : Math.sqrt(kuadrat / (ambil * 2.0));
+                double db = rms > 0 ? 20 * Math.log10(rms) : -60;
+                double bagianMutu = Math.max(0, Math.min(1, (db + 50) / 45.0));
+                int kbps = kbpsMp3((int) (96 + (maksKbps - 96) * bagianMutu));
+                final long mulaiTetap = mulai;
+                MesinMp3.enkodeAliran(
+                        MesinSumberPcm.dariArray(
+                                java.util.Arrays.copyOf(bagian, ambil * 2)),
+                        fs, kbps, hasil,
+                        persen -> laporEnkode(frames == 0 ? 100
+                                : (int) ((mulaiTetap
+                                        + ambil * persen / 100) * 100
+                                        / frames)));
+            }
         }
-        return hasil.toByteArray();
     }
 
     /** AAC mentah (.aac) dengan kepala ADTS, encoder bawaan Android. */
-    void enkodeAacAdts(float[] pcm, int fs, int bitrate, File tujuan)
+    void enkodeAacAdts(MesinSumberPcm.Sumber pcm, int fs, int bitrate, File tujuan)
             throws Exception {
         android.media.MediaFormat format = android.media.MediaFormat
                 .createAudioFormat(android.media.MediaFormat.MIMETYPE_AUDIO_AAC, fs, 2);
@@ -67,9 +79,9 @@ abstract class EditorAudioEnkoder extends EditorAudioEksporTulis {
             if (lajuTabel[i] == fs) idxLaju = i;
         android.media.MediaCodec.BufferInfo info =
                 new android.media.MediaCodec.BufferInfo();
-        int posisi = 0, totalFrame = pcm.length / 2;
+        long posisi = 0, totalFrame = pcm.totalFrame();
         boolean selesaiMasuk = false, selesaiKeluar = false;
-        try (OutputStream o = new FileOutputStream(tujuan)) {
+        try (OutputStream o = new java.io.BufferedOutputStream(new FileOutputStream(tujuan), 65536)) {
             while (!selesaiKeluar) {
                 if (!selesaiMasuk) {
                     int idx = codec.dequeueInputBuffer(10000);
@@ -77,16 +89,18 @@ abstract class EditorAudioEnkoder extends EditorAudioEksporTulis {
                         java.nio.ByteBuffer buf = codec.getInputBuffer(idx);
                         buf.clear();
                         int maksFrame = buf.capacity() / 4;
-                        int ambil = Math.min(maksFrame, totalFrame - posisi);
+                        int ambil = (int) Math.min(maksFrame, totalFrame - posisi);
                         if (ambil <= 0) {
                             codec.queueInputBuffer(idx, 0, 0,
                                     (long) totalFrame * 1000000 / fs,
                                     android.media.MediaCodec.BUFFER_FLAG_END_OF_STREAM);
                             selesaiMasuk = true;
                         } else {
+                            float[] bufSampel = new float[ambil * 2];
+                            pcm.baca(posisi, bufSampel, ambil);
                             for (int i = 0; i < ambil * 2; i++) {
                                 short smp = (short) (Math.max(-1, Math.min(1,
-                                        pcm[posisi * 2 + i])) * 32767);
+                                        bufSampel[i])) * 32767);
                                 buf.put((byte) (smp & 0xFF));
                                 buf.put((byte) ((smp >> 8) & 0xFF));
                             }

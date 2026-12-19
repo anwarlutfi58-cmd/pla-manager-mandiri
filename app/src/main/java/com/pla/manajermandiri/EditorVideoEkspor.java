@@ -177,16 +177,27 @@ abstract class EditorVideoEkspor extends EditorVideoDialogEkspor {
                 } else {
                     File videoTemp = new File(getCacheDir(), "ekspor-video.mp4");
                     encodeVideo(penyedia, videoTemp, fps);
-                    AudioHasil audio = buatAudio(penyedia.durasiKeluarDetik,
-                            lengkap, setelan);
+                    AudioMentah audio = buatAudioMentah(
+                            penyedia.durasiKeluarDetik, lengkap, setelan);
                     catatan = audio.catatan;
-                    if (audio.pcm != null && audio.pcm.length > 0) {
-                        File audioTemp = new File(getCacheDir(), "ekspor-audio.m4a");
-                        DekoderAudio.encodeM4a(audio.pcm, audio.fs, 128000,
-                                audioTemp);
-                        EditorVideoEnkode.gabungTrek(videoTemp, audioTemp, tujuan);
-                    } else {
-                        salinBerkas(videoTemp, tujuan);
+                    try {
+                        if (audio.ada && audio.berkas != null) {
+                            File audioTemp = new File(getCacheDir(),
+                                    "ekspor-audio.m4a");
+                            DekoderAudio.encodeM4a(audio.berkas, audio.fs,
+                                    128000, audioTemp, null);
+                            EditorVideoEnkode.gabungTrek(videoTemp,
+                                    audioTemp, tujuan);
+                        } else {
+                            salinBerkas(videoTemp, tujuan);
+                        }
+                    } finally {
+                        if (audio.berkas != null) {
+                            audio.berkas.tutup();
+                            if (audio.berkas.berkas().exists()
+                                    && !audio.berkas.berkas().delete())
+                                audio.berkas.berkas().deleteOnExit();
+                        }
                     }
                 }
                 if (tujuan.length() <= 0) throw new Exception("hasil kosong");
@@ -216,7 +227,8 @@ abstract class EditorVideoEkspor extends EditorVideoDialogEkspor {
                 });
             } catch (OutOfMemoryError e) {
                 runOnUiThread(() -> Ui.toast(this,
-                        "Memori tidak cukup, turunkan resolusi ekspor"));
+                        "Memori kerja aplikasi tidak cukup (bukan ruang "
+                                + "penyimpanan); turunkan resolusi ekspor"));
             } catch (Exception e) {
                 runOnUiThread(() -> Ui.toast(this,
                         "Ekspor gagal: " + e.getMessage()));

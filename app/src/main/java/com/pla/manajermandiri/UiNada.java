@@ -75,6 +75,27 @@ abstract class UiNada extends UiPindai {
             com.pla.manajermandiri.mesin.MesinSuara.REPO_UNDUH;
     public static final String NADA_REPO_UNGGAH =
             com.pla.manajermandiri.mesin.MesinSuara.REPO_UNGGAH;
+    public static final String NADA_KIRIM_AUDIO =
+            com.pla.manajermandiri.mesin.MesinSuara.KIRIM_AUDIO;
+    public static final String NADA_KIRIM_APK =
+            com.pla.manajermandiri.mesin.MesinSuara.KIRIM_APK;
+    public static final String NADA_KIRIM_FOTO =
+            com.pla.manajermandiri.mesin.MesinSuara.KIRIM_FOTO;
+    public static final String NADA_KIRIM_VIDEO =
+            com.pla.manajermandiri.mesin.MesinSuara.KIRIM_VIDEO;
+    public static final String NADA_KIRIM_DOKUMEN =
+            com.pla.manajermandiri.mesin.MesinSuara.KIRIM_DOKUMEN;
+    public static final String NADA_KIRIM_ARSIP =
+            com.pla.manajermandiri.mesin.MesinSuara.KIRIM_ARSIP;
+    public static final String NADA_KIRIM_LAINNYA =
+            com.pla.manajermandiri.mesin.MesinSuara.KIRIM_LAINNYA;
+
+    /** Nada kirim sesuai jenis berkas (audio/APK/foto/video/
+     *  dokumen berbeda bunyinya). */
+    public static void nadaKirim(Context c, String namaBerkas) {
+        nadaSelesai(c, com.pla.manajermandiri.mesin.MesinSuara
+                .jenisKirim(namaBerkas));
+    }
 
     private static volatile MediaPlayer pemutarNada;
 

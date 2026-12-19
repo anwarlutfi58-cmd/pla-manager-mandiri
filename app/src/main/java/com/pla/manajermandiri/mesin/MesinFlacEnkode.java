@@ -1,6 +1,12 @@
 package com.pla.manajermandiri.mesin;
 
+import java.io.BufferedOutputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
@@ -95,5 +101,94 @@ abstract class MesinFlacEnkode extends MesinFlacBingkai {
         o.write(ringkasanMd5, 0, 16);
         for (byte[] f : frameFrame) o.write(f, 0, f.length);
         return o.toByteArray();
+    }
+
+    /** Enkode FLAC bertahap: MD5 dipindai blok demi blok, frame
+     *  dienkode per blok ke berkas sementara, lalu kepala
+     *  STREAMINFO + frame disalin mengalir ke tujuan. Memori
+     *  tetap kecil berapa pun panjang lagu. */
+    public static void enkodeFlacAliran(MesinSumberPcm.Sumber s, int fs,
+            int bit, int tingkat, File tujuan,
+            MesinSumberPcm.Kemajuan kemajuan) throws IOException {
+        int tingkatJepit = Math.max(0, Math.min(12, tingkat));
+        if (bit != 16 && bit != 24)
+            throw new IllegalArgumentException("FLAC hanya bit 16 atau 24, bukan " + bit);
+        if (fs <= 0 || fs > 655350)
+            throw new IllegalArgumentException("Sample rate FLAC tidak sah: " + fs);
+        long totalFrame = s.totalFrame();
+        int blokTarget = fs > 48000 ? 8192 : 4096;
+        MessageDigest md5;
+        try { md5 = MessageDigest.getInstance("MD5"); }
+        catch (Exception e) { throw new RuntimeException(e); }
+        int bytePer = bit / 8;
+        float[] buf = new float[blokTarget * 2];
+        byte[] bahan = new byte[blokTarget * 2 * bytePer];
+        long pos = 0;
+        while (pos < totalFrame) {
+            int n = s.baca(pos, buf, blokTarget);
+            if (n <= 0) break;
+            int p = 0;
+            for (int i = 0; i < n * 2; i++) {
+                long v = kuantisasi(buf[i], bit);
+                for (int b = 0; b < bytePer; b++)
+                    bahan[p++] = (byte) (v >> (8 * b));
+            }
+            md5.update(bahan, 0, p);
+            pos += n;
+        }
+        byte[] ringkasanMd5 = md5.digest();
+        File sementara = new File(tujuan.getParentFile(),
+                tujuan.getName() + ".bingkai");
+        int minBlok = Integer.MAX_VALUE, maxBlok = 0;
+        int minFrame = Integer.MAX_VALUE, maxFrame = 0;
+        try {
+            try (OutputStream o = new BufferedOutputStream(
+                    new FileOutputStream(sementara), 65536)) {
+                int[] kiri = new int[blokTarget];
+                int[] kanan = new int[blokTarget];
+                pos = 0;
+                while (pos < totalFrame) {
+                    int n = s.baca(pos, buf, blokTarget);
+                    if (n <= 0) break;
+                    for (int i = 0; i < n; i++) {
+                        kiri[i] = (int) kuantisasi(buf[i * 2], bit);
+                        kanan[i] = (int) kuantisasi(buf[i * 2 + 1], bit);
+                    }
+                    byte[] f = enkodeFrameFlac(kiri, kanan, 0, pos, n, fs, bit,
+                            tingkatJepit);
+                    o.write(f, 0, f.length);
+                    minBlok = Math.min(minBlok, n);
+                    maxBlok = Math.max(maxBlok, n);
+                    minFrame = Math.min(minFrame, f.length);
+                    maxFrame = Math.max(maxFrame, f.length);
+                    pos += n;
+                    if (kemajuan != null && totalFrame > 0)
+                        kemajuan.lapor((int) (pos * 100 / totalFrame));
+                }
+            }
+            if (totalFrame == 0) { minBlok = blokTarget; maxBlok = blokTarget; minFrame = 0; maxFrame = 0; }
+            try (OutputStream o = new BufferedOutputStream(
+                    new FileOutputStream(tujuan), 65536)) {
+                o.write('f'); o.write('L'); o.write('a'); o.write('C');
+                o.write(0x80); o.write(0); o.write(0); o.write(34);
+                PenulisBit pb = new PenulisBit();
+                pb.tulis(minBlok, 16); pb.tulis(maxBlok, 16);
+                pb.tulis(minFrame, 24); pb.tulis(maxFrame, 24);
+                pb.tulis(fs, 20); pb.tulis(1, 3); pb.tulis(bit - 1, 5);
+                pb.tulis(totalFrame, 36);
+                byte[] kepala = pb.selesai();
+                o.write(kepala, 0, kepala.length);
+                o.write(ringkasanMd5, 0, 16);
+                try (java.io.InputStream in = new java.io.BufferedInputStream(
+                        new FileInputStream(sementara), 65536)) {
+                    byte[] salin = new byte[65536];
+                    int n;
+                    while ((n = in.read(salin)) > 0) o.write(salin, 0, n);
+                }
+            }
+        } finally {
+            if (sementara.exists() && !sementara.delete())
+                sementara.deleteOnExit();
+        }
     }
 }

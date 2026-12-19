@@ -1,6 +1,12 @@
 package com.pla.manajermandiri.mesin;
 
+import java.io.BufferedOutputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -53,7 +59,7 @@ public final class MesinAlac extends MesinEksporBantu {
     }
 
     /** Satu paket ALAC terkompresi, atau escape bila lebih kecil. */
-    private static byte[] paket(float[] pcm, int awal, int n, int bit) {
+    private static byte[] paket(MesinSumberPcm.Sumber pcm, long awal, int n, int bit) {
         long[][] lr = new long[2][n];
         for (int i = 0; i < n; i++) {
             lr[0][i] = kuantisasi(sampel(pcm, (awal + i) * 2), bit);
@@ -174,23 +180,47 @@ public final class MesinAlac extends MesinEksporBantu {
 
     /** Enkode PCM stereo menjadi berkas ALAC (MPEG-4) utuh. */
     public static byte[] enkode(float[] pcmStereo, int fs, int bit) {
+        ByteArrayOutputStream o = new ByteArrayOutputStream();
+        try { enkodeAliran(MesinSumberPcm.dariArray(pcmStereo), fs, bit, o, null); }
+        catch (IOException e) { throw new RuntimeException(e); }
+        return o.toByteArray();
+    }
+    public static void enkodeAliran(MesinSumberPcm.Sumber pcmStereo, int fs,
+            int bit, File tujuan, MesinSumberPcm.Kemajuan k) throws IOException {
+        try (OutputStream o = new BufferedOutputStream(new FileOutputStream(tujuan), 65536)) {
+            enkodeAliran(pcmStereo, fs, bit, o, k);
+        }
+    }
+    public static void enkodeAliran(MesinSumberPcm.Sumber pcmStereo, int fs,
+            int bit, OutputStream hasil, MesinSumberPcm.Kemajuan kemajuan)
+            throws IOException {
         periksa(pcmStereo, fs);
         if (bit != 16 && bit != 24 && bit != 32)
             throw new IllegalArgumentException(
                     "ALAC hanya 16/24/32-bit, bukan " + bit);
-        int total = Math.max(1, jumlahFrame(pcmStereo));
-        List<byte[]> paketPaket = new ArrayList<>();
+        long total = Math.max(1, jumlahFrame(pcmStereo));
+        // Paket ditulis ke berkas sementara; yang tinggal di RAM
+        // hanya daftar ukuran paket (kecil).
+        File sementara = File.createTempFile("alac-paket", ".tmp");
+        List<Integer> ukuranPaket = new ArrayList<>();
         int maksPaket = 0;
         long totalByte = 0;
-        for (int awal = 0; awal < total; awal += FRAME) {
-            int n = Math.min(FRAME, total - awal);
-            byte[] p = paket(pcmStereo, awal, n, bit);
-            paketPaket.add(p);
-            maksPaket = Math.max(maksPaket, p.length);
-            totalByte += p.length;
+        try {
+        try (OutputStream po = new BufferedOutputStream(
+                new FileOutputStream(sementara), 65536)) {
+            for (long awal = 0; awal < total; awal += FRAME) {
+                int n = (int) Math.min(FRAME, total - awal);
+                byte[] p = paket(pcmStereo, awal, n, bit);
+                po.write(p, 0, p.length);
+                ukuranPaket.add(p.length);
+                maksPaket = Math.max(maksPaket, p.length);
+                totalByte += p.length;
+                if (kemajuan != null)
+                    kemajuan.lapor((int) ((awal + n) * 100 / total));
+            }
         }
-        int jumlahPaket = paketPaket.size();
-        int durasi = total; // skala waktu media = laju sampel
+        int jumlahPaket = ukuranPaket.size();
+        long durasi = total; // skala waktu media = laju sampel
 
         // ftyp
         ByteArrayOutputStream ftypIsi = new ByteArrayOutputStream();
@@ -203,9 +233,6 @@ public final class MesinAlac extends MesinEksporBantu {
 
         // mdat sesudah ftyp: offset datanya diketahui sebelum moov.
         long offsetData = ftyp.length + 8L;
-        ByteArrayOutputStream mdatIsi = new ByteArrayOutputStream();
-        for (byte[] p : paketPaket) mdatIsi.write(p, 0, p.length);
-        byte[] mdat = kotak("mdat", mdatIsi.toByteArray());
 
         // Cookie ALAC (ALACSpecificConfig 24 byte).
         ByteArrayOutputStream cookie = new ByteArrayOutputStream();
@@ -245,7 +272,7 @@ public final class MesinAlac extends MesinEksporBantu {
 
         // stts: paket penuh FRAME, paket terakhir sisanya.
         ByteArrayOutputStream sttsIsi = new ByteArrayOutputStream();
-        int sisa = total - (jumlahPaket - 1) * FRAME;
+        long sisa = total - (long) (jumlahPaket - 1) * FRAME;
         if (sisa == FRAME) {
             be32(sttsIsi, 1);
             be32(sttsIsi, jumlahPaket);
@@ -271,7 +298,7 @@ public final class MesinAlac extends MesinEksporBantu {
         ByteArrayOutputStream stszIsi = new ByteArrayOutputStream();
         be32(stszIsi, 0);           // ukuran tidak tetap
         be32(stszIsi, jumlahPaket);
-        for (byte[] p : paketPaket) be32(stszIsi, p.length);
+        for (int u : ukuranPaket) be32(stszIsi, u);
         byte[] stsz = kotakPenuh("stsz", 0, 0, stszIsi.toByteArray());
 
         ByteArrayOutputStream stcoIsi = new ByteArrayOutputStream();
@@ -342,6 +369,20 @@ public final class MesinAlac extends MesinEksporBantu {
         byte[] mvhd = kotakPenuh("mvhd", 0, 0, mvhdIsi.toByteArray());
         byte[] moov = kotak("moov", gabung(mvhd, trak));
 
-        return gabung(ftyp, mdat, moov);
+        hasil.write(ftyp, 0, ftyp.length);
+        ByteArrayOutputStream kepalaMdat = new ByteArrayOutputStream();
+        be32(kepalaMdat, totalByte + 8);
+        ascii(kepalaMdat, "mdat");
+        hasil.write(kepalaMdat.toByteArray());
+        try (java.io.InputStream in = new java.io.BufferedInputStream(
+                new FileInputStream(sementara), 65536)) {
+            byte[] salin = new byte[65536]; int n;
+            while ((n = in.read(salin)) > 0) hasil.write(salin, 0, n);
+        }
+        hasil.write(moov, 0, moov.length);
+        } finally {
+            if (sementara.exists() && !sementara.delete())
+                sementara.deleteOnExit();
+        }
     }
 }

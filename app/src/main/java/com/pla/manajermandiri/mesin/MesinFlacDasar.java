@@ -29,6 +29,20 @@ abstract class MesinFlacDasar {
         return indeks < pcmStereo.length ? pcmStereo[indeks] : 0f;
     }
 
+    static void periksa(MesinSumberPcm.Sumber s, int fs) {
+        if (s == null) throw new IllegalArgumentException("PCM kosong");
+        if (fs <= 0) throw new IllegalArgumentException(
+                "Laju sampel tidak sah: " + fs);
+    }
+
+    static long jumlahFrame(MesinSumberPcm.Sumber s) {
+        return s.totalFrame();
+    }
+
+    static float sampel(MesinSumberPcm.Sumber s, long indeks) {
+        return s.sampel(indeks);
+    }
+
     // ---------- penulis bit (MSB dulu) ----------
 
     static final class PenulisBit {

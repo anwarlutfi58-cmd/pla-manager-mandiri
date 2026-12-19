@@ -17,7 +17,7 @@ package com.pla.manajermandiri.mesin;
 public final class MesinAliran extends MesinAliranDasar {
     static final int BLOK = 1024;
 
-    private final float[] pcm;
+    private final MesinSumberPcm.Sumber pcm;
     private final int fs;
     private final MesinAliranEfek efek;
     private final MesinAliranNada nada = new MesinAliranNada();
@@ -38,7 +38,13 @@ public final class MesinAliran extends MesinAliranDasar {
     private long autotuneTerakhir = -8192;
 
     public MesinAliran(float[] pcm, int fs) {
-        this.pcm = pcm == null ? new float[0] : pcm;
+        this(MesinSumberPcm.dariArray(pcm), fs);
+    }
+
+    /** Sumber bertahap (berkas mentah): lagu berapa pun panjang
+     *  dirender blok demi blok tanpa salinan utuh di RAM. */
+    public MesinAliran(MesinSumberPcm.Sumber pcm, int fs) {
+        this.pcm = pcm == null ? MesinSumberPcm.dariArray(null) : pcm;
         this.fs = Math.max(8000, fs);
         this.efek = new MesinAliranEfek(this.fs);
     }
@@ -65,7 +71,7 @@ public final class MesinAliran extends MesinAliranDasar {
 
     /** Mulai/ulang dari frame sumber tertentu, keadaan alat bersih. */
     public void mulaiDari(long frameSumber) {
-        posSumber = Math.max(0, Math.min(frameSumber, pcm.length / 2));
+        posSumber = Math.max(0, Math.min(frameSumber, pcm.totalFrame()));
         modeNada = false;
         mulaiSudah = false;
         keluarSegmen = 0;
@@ -105,7 +111,7 @@ public final class MesinAliran extends MesinAliranDasar {
     }
 
     private long batasAkhir(Parameter p) {
-        long total = pcm.length / 2;
+        long total = pcm.totalFrame();
         if (p.potongAktif && p.potongSelesaiDetik > 0)
             return Math.min(total, Math.round(
                     jepit(p.potongSelesaiDetik, 0, 86400, 0) * fs));
@@ -188,8 +194,8 @@ public final class MesinAliran extends MesinAliranDasar {
         double ambang = Math.pow(10, -50 / 20.0);
         long pos = Math.max(posSumber, mulai);
         while (pos < akhir
-                && Math.max(Math.abs(pcm[(int) pos * 2]),
-                        Math.abs(pcm[(int) pos * 2 + 1])) < ambang)
+                && Math.max(Math.abs(pcm.sampel(pos * 2)),
+                        Math.abs(pcm.sampel(pos * 2 + 1))) < ambang)
             pos++;
         long tujuan = Math.max(mulai, pos - fs / 2);
         if (tujuan > posSumber) lompat(tujuan);
@@ -198,7 +204,7 @@ public final class MesinAliran extends MesinAliranDasar {
     private int isiTengahLangsung(Parameter p, long akhir) {
         if (posSumber >= akhir) { tandaiHabis(p); return 0; }
         int frame = (int) Math.min(BLOK, akhir - posSumber);
-        System.arraycopy(pcm, (int) posSumber * 2, tengah, 0, frame * 2);
+        pcm.baca(posSumber, tengah, frame);
         posSumber += frame;
         perbaruiAutotune(p);
         efek.pra(tengah, frame, p);
@@ -219,7 +225,7 @@ public final class MesinAliran extends MesinAliranDasar {
                 continue;
             }
             int frame = (int) Math.min(BLOK, akhir - tulis);
-            System.arraycopy(pcm, (int) tulis * 2, blokPra, 0, frame * 2);
+            pcm.baca(tulis, blokPra, frame);
             posSumber = tulis + frame;
             perbaruiAutotune(p);
             efek.pra(blokPra, frame, p);
@@ -303,7 +309,7 @@ public final class MesinAliran extends MesinAliranDasar {
         long pos = posisiSumberFrame();
         if (pos - autotuneTerakhir < 4096 || pos < 8192) return;
         autotuneTerakhir = pos;
-        int awal = (int) Math.min(pos - 8192, pcm.length / 2 - 8192);
+        int awal = (int) Math.min(pos - 8192, pcm.totalFrame() - 8192);
         if (awal < 0) return;
         double f0 = deteksiNada(awal, 8192);
         if (f0 <= 0) return;
@@ -321,8 +327,8 @@ public final class MesinAliran extends MesinAliranDasar {
         for (int i = 0; i < n; i++) {
             double s = 0;
             for (int k = 0; k < turun; k++) {
-                int idx = (awalFrame + i * turun + k) * 2;
-                s += (pcm[idx] + pcm[idx + 1]) / 2.0;
+                long idx = (awalFrame + i * turun + k) * 2L;
+                s += (pcm.sampel(idx) + pcm.sampel(idx + 1)) / 2.0;
             }
             mono[i] = s / turun;
             energi += mono[i] * mono[i];

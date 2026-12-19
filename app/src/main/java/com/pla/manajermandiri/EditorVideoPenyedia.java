@@ -79,7 +79,10 @@ abstract class EditorVideoPenyedia extends EditorVideoEkspor {
         boolean slideshow = lengkap && pakaiSlideshow && !gambarSlideshow.isEmpty();
         if (slideshow) {
             final List<File> daftar = new ArrayList<>(gambarSlideshow);
-            final Bitmap[] cache = new Bitmap[daftar.size()];
+            // Cache satu gambar saja: slideshow berapa pun
+            // banyaknya tidak menampung semua bitmap di RAM.
+            final Bitmap[] cache = new Bitmap[1];
+            final int[] cacheGi = {-1};
             PenyediaBingkai p = new PenyediaBingkai() {
                 Bitmap bingkai(long indeks) throws Exception {
                     double perGambar = s.durasiPerGambar;
@@ -100,14 +103,18 @@ abstract class EditorVideoPenyedia extends EditorVideoEkspor {
                                 tKeluar / perGambar);
                     }
                     if (balikAktif) gi = daftar.size() - 1 - gi; // Reverse
-                    if (cache[gi] == null) {
+                    if (cacheGi[0] != gi) {
                         Bitmap mentah = dekodeGambarBerkas(daftar.get(gi), 1600);
                         if (mentah == null) throw new Exception(
                                 "gambar slideshow tidak terbaca");
-                        cache[gi] = olahBingkai(mentah, lebar, tinggi, true,
+                        Bitmap baru = olahBingkai(mentah, lebar, tinggi, true,
                                 false, s);
+                        if (cache[0] != null && cache[0] != baru)
+                            cache[0].recycle();
+                        cache[0] = baru;
+                        cacheGi[0] = gi;
                     }
-                    return cache[gi];
+                    return cache[0];
                 }
             };
             p.lebar = lebar; p.tinggi = tinggi; p.fps = fps;
@@ -181,6 +188,8 @@ abstract class EditorVideoPenyedia extends EditorVideoEkspor {
                 }
                 Bitmap hasil = olahBingkai(mentah, lebar, tinggi, lengkap,
                         putar90, s);
+                if (terakhir[0] != null && terakhir[0] != hasil)
+                    terakhir[0].recycle();
                 terakhir[0] = hasil;
                 return hasil;
             }
@@ -241,6 +250,8 @@ abstract class EditorVideoPenyedia extends EditorVideoEkspor {
                 }
                 Bitmap hasil = olahBingkai(mentah, lebar, tinggi, lengkap,
                         putar90, s);
+                if (terakhir[0] != null && terakhir[0] != hasil)
+                    terakhir[0].recycle();
                 terakhir[0] = hasil;
                 return hasil;
             }
