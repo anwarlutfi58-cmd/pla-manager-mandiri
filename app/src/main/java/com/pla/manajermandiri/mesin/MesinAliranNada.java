@@ -1,39 +1,34 @@
 package com.pla.manajermandiri.mesin;
 
-/** Tahap nada/tempo REAL TIME: phase vocoder streaming yang SAMA
- * dengan ekspor (MesinNadaTempo): jendela Hann 2048, hop 256 (n/8;
- * relock fase puncak menjaga koherensi harmonik seperti asli,
- * vokal satu jernih tidak bergema gua),
- * identity phase locking, transient crisp, formant dipertahankan,
- * lalu resample sinc. Pratinjau dan hasil simpan satu karakter:
- * hanya nada/kecepatan berubah, envelope/RMS/spektrum/stereo
- * asli dipertahankan. Mengganti WSOLA granular lama yang
- * butirnya saling meniadakan (RMS turun 0,90-0,97, HF kusam
- * 0,85-0,90, bass melemah, envelope berdenyut hilang-timbul).
- * Faktor dibaca ulang tiap bingkai sintesis (~12 ms) dan tiap
- * sampel resample, jadi mengubah kolom saat berbunyi langsung
- * terdengar tanpa mengulang lagu. Latensi masukan ~5.120 frame
- * (3 hop lihat-depan transient + setengah jendela). */
+/** Satu pita tahap nada/tempo REAL TIME: phase vocoder streaming
+ * yang SAMA dengan ekspor (MesinNadaTempo): identity phase
+ * locking, transient crisp, formant dipertahankan (pita tengah
+ * saja), lalu resample sinc. Tiga pita dijalankan bersama oleh
+ * MesinAliranNadaMulti (multi-resolusi seperti ekspor).
+ * Faktor dibaca ulang tiap bingkai sintesis dan tiap sampel
+ * resample, jadi mengubah kolom saat berbunyi langsung
+ * terdengar tanpa mengulang lagu. */
 final class MesinAliranNada extends MesinNadaTempoVocoder {
-    private static final int N = 2048, HOP = 256, BINS = N / 2 + 1;
+    private final int N, HOP, BINS, fs;
+    private final boolean formantAktif;
     private static final int CINCIN = 1 << 16;   // frame masukan
     private static final int OLA = 1 << 15;      // frame regang
-    private static final int FASE_SINC = 128;
+    private static final int FASE_SINC = 1024;
 
     private final float[] cincin = new float[CINCIN * 2];
     private final float[] ola = new float[OLA * 2];
     private final float[] olaBobot = new float[OLA];
-    private final double[] win = new double[N];
+    private final double[] win;
     private final BingkaiAnalisis[] cincinBing = new BingkaiAnalisis[16];
-    private final double[][] faseSintesis = new double[2][BINS];
-    private final double[] faseMidSintesis = new double[BINS];
-    private final double[][] magI = new double[2][BINS];
-    private final double[] mid = new double[BINS];
-    private final double[] harap = new double[BINS];
-    private final int[] puncakBin = new int[BINS];
-    private final double[] re = new double[N], im = new double[N];
+    private final double[][] faseSintesis;
+    private final double[] faseMidSintesis;
+    private final double[][] magI;
+    private final double[] mid;
+    private final double[] harap;
+    private final int[] puncakBin;
+    private final double[] re, im;
     private final PenyanggaFormant bufFormant = new PenyanggaFormant();
-    private double[] gainFormant, magMidLalu, magMidBuf = new double[BINS];
+    private double[] gainFormant, magMidLalu, magMidBuf;
     private boolean gainSiap = false;
     private double energiLalu = 0, energiTinggiLalu = 0;
     private int transientTerakhir = -1000000;
@@ -50,14 +45,24 @@ final class MesinAliranNada extends MesinNadaTempoVocoder {
     private int dimuatSampai = Integer.MIN_VALUE / 2;
     private boolean siram = false, sintesisSelesai = false;
     private double regangAkhir = Double.MAX_VALUE;
-    private long bersihSampai = -N;
-    private double puncakMasuk = 0; // langit jagaPuncak seperti ekspor
+    private long bersihSampai;
 
-    MesinAliranNada() {
+    MesinAliranNada(int fs, int n, int hop, boolean formantAktif) {
+        this.fs = fs; this.N = n; this.HOP = hop; this.BINS = n / 2 + 1;
+        this.formantAktif = formantAktif;
+        win = new double[N];
+        faseSintesis = new double[2][BINS];
+        faseMidSintesis = new double[BINS];
+        magI = new double[2][BINS];
+        mid = new double[BINS];
+        harap = new double[BINS];
+        puncakBin = new int[BINS];
+        re = new double[N]; im = new double[N];
+        bersihSampai = -N;
         for (int i = 0; i < N; i++)
             win[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / N);
         for (int b = 0; b < BINS; b++) harap[b] = 2 * Math.PI * HOP * b / N;
-        gainFormant = new double[BINS];
+        gainFormant = new double[BINS]; magMidBuf = new double[BINS];
         java.util.Arrays.fill(gainFormant, 1.0);
     }
 
@@ -79,7 +84,6 @@ final class MesinAliranNada extends MesinNadaTempoVocoder {
         magMidLalu = null;
         gainSiap = false;
         transientTerakhir = -1000000;
-        puncakMasuk = 0;
     }
 
     long posisiBaca() { return Math.round(sumberPos); }
@@ -90,8 +94,6 @@ final class MesinAliranNada extends MesinNadaTempoVocoder {
             int idx = (int) (tulisAbs % CINCIN) * 2;
             cincin[idx] = buf[i * 2];
             cincin[idx + 1] = buf[i * 2 + 1];
-            puncakMasuk = Math.max(puncakMasuk,
-                    Math.max(Math.abs(buf[i * 2]), Math.abs(buf[i * 2 + 1])));
             tulisAbs++;
         }
     }
@@ -133,18 +135,18 @@ final class MesinAliranNada extends MesinNadaTempoVocoder {
             double lRe = (re[b] + zcRe) / 2, lIm = (im[b] + zcIm) / 2;
             double dRe = re[b] - zcRe, dIm = im[b] - zcIm;
             double rRe = dIm / 2, rIm = -dRe / 2;
-            bing.mag[0][b] = Math.hypot(lRe, lIm);
-            bing.fase[0][b] = Math.atan2(lIm, lRe);
-            bing.mag[1][b] = Math.hypot(rRe, rIm);
-            bing.fase[1][b] = Math.atan2(rIm, rRe);
+            bing.mag[0][b] = Math.sqrt(lRe * lRe + lIm * lIm);
+            bing.fase[0][b] = atan2Cepat(lIm, lRe);
+            bing.mag[1][b] = Math.sqrt(rRe * rRe + rIm * rIm);
+            bing.fase[1][b] = atan2Cepat(rIm, rRe);
             bing.midRe[b] = lRe + rRe;
             bing.midIm[b] = lIm + rIm;
             bing.faseMid[b] = (bing.midRe[b] == 0 && bing.midIm[b] == 0)
                     ? bing.fase[0][b]
-                    : Math.atan2(bing.midIm[b], bing.midRe[b]);
+                    : atan2Cepat(bing.midIm[b], bing.midRe[b]);
             magMid[b] = (bing.mag[0][b] + bing.mag[1][b]) / 2;
         }
-        int binTinggi = (int) (3000.0 * BINS / 22050.0);
+        int binTinggi = (int) (3000.0 * BINS / (fs / 2.0));
         double energi = 0, energiT = 0;
         for (int b = 0; b < BINS; b++) {
             energi += magMid[b] * magMid[b];
@@ -264,8 +266,8 @@ final class MesinAliranNada extends MesinNadaTempoVocoder {
             for (int ch = 0; ch < 2; ch++)
                 for (int b = 0; b < BINS; b++)
                     energiKanal[ch] += magI[ch][b] * magI[ch][b];
-            if (nada != 1.0) {
-                double[] gainBaru = gainAmplopFormant(mid, 44100, N, nada, bufFormant);
+            if (formantAktif && nada != 1.0) {
+                double[] gainBaru = gainAmplopFormant(mid, fs, N, nada, bufFormant);
                 if (!gainSiap) { System.arraycopy(gainBaru, 0, gainFormant, 0, BINS); gainSiap = true; }
                 else for (int b = 0; b < BINS; b++)
                     gainFormant[b] += (1 - Math.exp(-HOP / 3072.0))
@@ -302,15 +304,8 @@ final class MesinAliranNada extends MesinNadaTempoVocoder {
                 for (int b = 0; b < BINS; b++)
                     mid[b] = (magI[0][b] + magI[1][b]) / 2;
             }
-            // Kompensasi level bersama (sama persis ekspor):
-            // fase terkopel stereo menurunkan RMS OLA ~4 persen.
-            if (R != 1.0) {
-                double kompensasi = 1.10 * (R < 1 ? Math.pow(R, -0.15)
-                        : nada != 1.0 ? Math.pow(R, 0.25) : Math.pow(R, 0.12));
-                for (int ch = 0; ch < 2; ch++)
-                    for (int b = 0; b < BINS; b++) magI[ch][b] *= kompensasi;
-                for (int b = 0; b < BINS; b++) mid[b] *= kompensasi;
-            }
+            // Tanpa kompensasi tetap: level disamakan adaptif
+            // RMS-nya di MesinAliranNadaMulti.
             double maksMid = 0;
             for (int b = 0; b < BINS; b++) maksMid = Math.max(maksMid, mid[b]);
             int jumlahPuncak = 0;
@@ -324,11 +319,7 @@ final class MesinAliranNada extends MesinNadaTempoVocoder {
                 // tengah) + beda fase asli tiap kanal: posisi
                 // stereo tetap, tidak terbolak-balik sekilas.
                 // Deviasi fase diinterpolasi antar pasangan bingkai
-                // dan fase puncak ditarik (0,45) ke fase
-                // analisis aslinya yang diputar sejauh jarak waktu
-                // sintesis-analisis, sama persis ekspor: hubungan
-                // fase antar harmonik tetap seperti suara asli,
-                // vokal satu jernih tidak bergema gua/berganda.
+                // hubungan fase antar harmonik tetap seperti asli.
                 BingkaiAnalisis bFaseAwal = fracMag < 0.5 ? bA : bB;
                 BingkaiAnalisis bC = bingkai(k + 2);
                 for (int i = 0; i < jumlahPuncak; i++) {
@@ -341,13 +332,8 @@ final class MesinAliranNada extends MesinNadaTempoVocoder {
                                     - harap[pk]);
                     double dev = d * (1 - frac) + d2 * frac;
                     faseMidSintesis[pk] += harap[pk] + dev;
-                    // Target frekuensi sejati (harap+d) untuk jarak
-                    // sintesis-analisis, sama persis ekspor: rumus
-                    // lama harap saja menumpuk galat fase = gua.
-                    double target = faseA + (harap[pk] + d)
-                            * (frac + (mBerikut - p));
-                    faseMidSintesis[pk] += 0.45 * bungkusFase(
-                            target - faseMidSintesis[pk]);
+                    // Tanpa relock fase (melawan kemajuan fase
+                    // sejati = level turun, sama seperti ekspor).
                     double tengahFase = faseTengah(bFaseAwal, pk);
                     for (int ch = 0; ch < 2; ch++)
                         faseSintesis[ch][pk] = faseMidSintesis[pk]
@@ -376,10 +362,10 @@ final class MesinAliranNada extends MesinNadaTempoVocoder {
                 }
             }
             for (int b = 0; b < BINS; b++) {
-                double lRe = magI[0][b] * Math.cos(faseSintesis[0][b]);
-                double lIm = magI[0][b] * Math.sin(faseSintesis[0][b]);
-                double rRe = magI[1][b] * Math.cos(faseSintesis[1][b]);
-                double rIm = magI[1][b] * Math.sin(faseSintesis[1][b]);
+                double lRe = magI[0][b] * cosCepat(faseSintesis[0][b]);
+                double lIm = magI[0][b] * sinCepat(faseSintesis[0][b]);
+                double rRe = magI[1][b] * cosCepat(faseSintesis[1][b]);
+                double rIm = magI[1][b] * sinCepat(faseSintesis[1][b]);
                 re[b] = lRe - rIm;
                 im[b] = lIm + rRe;
                 if (b > 0 && b < BINS - 1) {
@@ -434,13 +420,6 @@ final class MesinAliranNada extends MesinNadaTempoVocoder {
         }
     }
 
-    private double jaga(double x) {
-        if (puncakMasuk <= 0) return x;
-        double lutut = 0.9 * puncakMasuk, lebar = 0.1 * puncakMasuk;
-        double ax = Math.abs(x);
-        return ax > lutut ? Math.signum(x)
-                * (lutut + lebar * Math.tanh((ax - lutut) / lebar)) : x;
-    }
 
     int ambil(float[] keluar, int frameMaks, double faktorNada, double tempoF) {
         double nada = MesinKolomSaklar.jepitAman(faktorNada, 0.25, 4.0, 1.0);
@@ -462,12 +441,8 @@ final class MesinAliranNada extends MesinNadaTempoVocoder {
                 jumlahL += bobotK * sampelRegang(utuh + t, 0);
                 jumlahR += bobotK * sampelRegang(utuh + t, 1);
             }
-            // Jaga puncak sama dengan ekspor: jenuh halus di atas
-            // 0,9x puncak masukan, tanpa menurunkan seluruh sinyal
-            // (rekonstruksi PV bisa melesat 1,2-1,4x di tepi/serangan
-            // = clipping saat diputar; RMS tetap utuh).
-            keluar[n * 2] = (float) jaga(jumlahL);
-            keluar[n * 2 + 1] = (float) jaga(jumlahR);
+            keluar[n * 2] = (float) jumlahL;
+            keluar[n * 2 + 1] = (float) jumlahR;
             n++;
             posRegang += nada;
             sumberPos += tempo;

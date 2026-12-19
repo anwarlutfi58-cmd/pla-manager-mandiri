@@ -20,7 +20,7 @@ public final class MesinAliran extends MesinAliranDasar {
     private final MesinSumberPcm.Sumber pcm;
     private final int fs;
     private final MesinAliranEfek efek;
-    private final MesinAliranNada nada = new MesinAliranNada();
+    private final MesinAliranNadaMulti nada;
     private volatile Parameter parameter = new Parameter();
 
     private long posSumber = 0;        // frame sumber berikutnya dibaca
@@ -47,6 +47,7 @@ public final class MesinAliran extends MesinAliranDasar {
         this.pcm = pcm == null ? MesinSumberPcm.dariArray(null) : pcm;
         this.fs = Math.max(8000, fs);
         this.efek = new MesinAliranEfek(this.fs);
+        this.nada = new MesinAliranNadaMulti(this.fs);
     }
 
     /** Pasang potret parameter terbaru (utas layar); berlaku pada

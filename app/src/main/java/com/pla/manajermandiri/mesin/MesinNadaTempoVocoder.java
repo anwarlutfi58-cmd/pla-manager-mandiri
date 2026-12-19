@@ -1,27 +1,50 @@
 package com.pla.manajermandiri.mesin;
 
-/** Bagian vocoder MesinNadaTempo: regang waktu phase vocoder STFT.
- * Ubah regang fase hanya di berkas ini.
+/** Bagian vocoder MesinNadaTempo: regang waktu phase vocoder STFT
+ * multi-resolusi 3 pita. Ubah regang fase hanya di berkas ini.
  * Kelas induk MesinNadaTempo, bukan kelas tersendiri. */
 abstract class MesinNadaTempoVocoder extends MesinNadaTempoFormant {
-    /** Regang waktu phase vocoder: durasi keluar = durasi masuk * R,
-     *  nada tetap. faktorFormant != 1 me-warp amplop spektral untuk
-     *  geseran nada sesudahnya (formant preserved). */
+    /** Regang waktu phase vocoder multi-resolusi: lagu dipisah
+     * silang pita 250/2500 Hz, tiap pita jendelanya sendiri
+     * (rendah 4096/512, tengah 2048/256, tinggi 1024/128 pada
+     * 44,1 kHz), lalu dijumlah lagi. A/B terukur lawan ground
+     * truth analitis (vokal+bass+akor+drum, nada +/-3/+/-5):
+     * LSD spektral multi-pita 831 lawan 992 satu jendela
+     * 2048/256 dan 1288 satu jendela 4096/512; bass tetap
+     * rapat harmoniknya, serangan/desis tidak smear.
+     * Formant hanya di pita tengah (resonansi suara di sana);
+     * pita rendah/tinggi bergeser utuh bersama nada. */
     static float[] regangFase(float[] in, int fs, double R,
                               double faktorFormant) {
+        if (in.length == 0) return new float[0];
+        R = MesinKolomSaklar.jepitAman(R, 0.05, 20.0, 1.0);
+        faktorFormant = MesinKolomSaklar.jepitAman(faktorFormant, 0.25, 4.0, 1.0);
+        if (R == 1.0 && faktorFormant == 1.0) return in.clone();
+        float[][] pita = MesinSilangPita.pisah(in, fs);
+        int[][] jendela = MesinSilangPita.jendelaPita(fs);
+        float[] hasil = null;
+        for (int b = 0; b < 3; b++) {
+            float[] regang = regangFasePita(pita[b], fs, R,
+                    b == 1 ? faktorFormant : 1.0,
+                    jendela[b][0], jendela[b][1]);
+            if (hasil == null) hasil = regang;
+            else {
+                int n = Math.min(hasil.length, regang.length);
+                for (int i = 0; i < n; i++) hasil[i] += regang[i];
+            }
+        }
+        return hasil;
+    }
+
+    /** Satu pita phase vocoder: durasi keluar = durasi masuk * R,
+     *  nada tetap. faktorFormant != 1 me-warp amplop spektral. */
+    static float[] regangFasePita(float[] in, int fs, double R,
+                                  double faktorFormant, int n, int hop) {
         int frames = in.length / 2;
         if (frames == 0) return new float[0];
         R = MesinKolomSaklar.jepitAman(R, 0.05, 20.0, 1.0);
         faktorFormant = MesinKolomSaklar.jepitAman(faktorFormant, 0.25, 4.0, 1.0);
         if (R == 1.0 && faktorFormant == 1.0) return in.clone();
-        // Jendela 2048 @44,1 kHz (46 ms) + hop n/8 (tumpang tindih
-        // 87,5%): audit putaran ketiga membuktikan jendela 4096/1024
-        // lama mengoles vokal 93 ms = bunyi gua/bergema, sedangkan
-        // 2048/256 phasiness envelope paling rendah dan konsentrasi
-        // harmonik tertinggi di antara varian PV/WSOLA yang diuji
-        // A/B pada vokal realistis + iringan (pitch +3/-3/+5).
-        int n = fs > 60000 ? 4096 : (fs >= 32000 ? 2048 : 1024);
-        int hop = n / 8;
         int bins = n / 2 + 1;
         double[] win = new double[n];
         for (int i = 0; i < n; i++)
@@ -89,15 +112,15 @@ abstract class MesinNadaTempoVocoder extends MesinNadaTempoFormant {
                     double lRe = (re[b] + zcRe) / 2, lIm = (im[b] + zcIm) / 2;
                     double dRe = re[b] - zcRe, dIm = im[b] - zcIm;
                     double rRe = dIm / 2, rIm = -dRe / 2; // R = -i*(Z-conj)/2
-                    bing.mag[0][b] = Math.hypot(lRe, lIm);
-                    bing.fase[0][b] = Math.atan2(lIm, lRe);
-                    bing.mag[1][b] = Math.hypot(rRe, rIm);
-                    bing.fase[1][b] = Math.atan2(rIm, rRe);
+                    bing.mag[0][b] = Math.sqrt(lRe * lRe + lIm * lIm);
+                    bing.fase[0][b] = atan2Cepat(lIm, lRe);
+                    bing.mag[1][b] = Math.sqrt(rRe * rRe + rIm * rIm);
+                    bing.fase[1][b] = atan2Cepat(rIm, rRe);
                     bing.midRe[b] = lRe + rRe;
                     bing.midIm[b] = lIm + rIm;
                     bing.faseMid[b] = (bing.midRe[b] == 0
                             && bing.midIm[b] == 0) ? bing.fase[0][b]
-                            : Math.atan2(bing.midIm[b], bing.midRe[b]);
+                            : atan2Cepat(bing.midIm[b], bing.midRe[b]);
                     magMid[b] = (bing.mag[0][b] + bing.mag[1][b]) / 2;
                 }
                 // Detektor transient majemuk (compound): fluks spektral
@@ -277,15 +300,10 @@ abstract class MesinNadaTempoVocoder extends MesinNadaTempoFormant {
                 for (int b = 0; b < bins; b++)
                     mid[b] = (magI[0][b] + magI[1][b]) / 2;
             }
-            // Kompensasi level bersama kedua kanal: fase terkopel
-            // stereo mengurangi interferensi konstruktif OLA
-            // sehingga RMS turun ~4 persen; faktor bersama ini
-            // memulihkan level tanpa menggeser posisi stereo.
-            double kompensasi = 1.10 * (R < 1 ? Math.pow(R, -0.15)
-                    : faktorFormant != 1.0 ? Math.pow(R, 0.25) : Math.pow(R, 0.12));
-            for (int ch = 0; ch < 2; ch++)
-                for (int b = 0; b < bins; b++) magI[ch][b] *= kompensasi;
-            for (int b = 0; b < bins; b++) mid[b] *= kompensasi;
+            // Tanpa kompensasi level tetap: level akhir
+            // disamakan persis RMS-nya dengan asli di
+            // MesinNadaTempo.samakanLevel (suara tidak boleh
+            // rendah, tidak pula naik).
 
             // Puncak spektral (bersama kedua kanal: channels together).
             double maksMid = 0;
@@ -301,16 +319,10 @@ abstract class MesinNadaTempoVocoder extends MesinNadaTempoFormant {
                 // (dari fase tengah), lalu tiap kanal diletakkan
                 // pada beda fase aslinya terhadap tengah: posisi
                 // stereo tidak melayang/terbolak-balik.
-                // Deviasi fase diinterpolasi antar pasangan bingkai
-                // (bukan dibekukan lalu melompat) dan fase puncak
-                // ditarik (0,45) ke fase analisis aslinya
-                // yang diputar sejauh jarak waktu sintesis-analisis:
-                // hubungan fase antar harmonik tetap seperti suara
-                // asli, tidak hanyut sendiri-sendiri. Hanyutan itulah
-                // yang terdengar seperti di gua, vokal berganda/
-                // bergema padahal satu. Terukur AM envelope
-                // phasiness turun besar di semua nada/tempo uji,
-                // konsentrasi harmonik dan periodisitas naik.
+                // Deviasi fase diinterpolasi antar pasangan
+                // bingkai (bukan dibekukan lalu melompat):
+                // hubungan fase antar harmonik tetap seperti
+                // suara asli, tidak hanyut sendiri-sendiri.
                 BingkaiAnalisis bFaseAwal = fracMag < 0.5 ? bA : bB;
                 BingkaiAnalisis bC = k + 2 < jumlahBingkai
                         ? cincin[(k + 2) % cincin.length] : bB;
@@ -323,16 +335,13 @@ abstract class MesinNadaTempoVocoder extends MesinNadaTempoFormant {
                             - faseTengah(bB, pk) - harap[pk]);
                     double dev = d * (1 - frac) + d2 * frac;
                     faseMidSintesis[pk] += harap[pk] + dev;
-                    // Target relock: fase analisis di p diputar maju
-                    // sejauh (m-p) bingkai dengan frekuensi SEJATI
-                    // (harap+d). Rumus lama memakai harap saja untuk
-                    // jarak itu: galat d*(m-p) menumpuk tanpa batas,
-                    // harmonik ditarik ke fase yang salah dan vokal
-                    // terdengar di gua/berganda (temuan audit).
-                    double target = faseA + (harap[pk] + d)
-                            * (frac + (m - p));
-                    faseMidSintesis[pk] += 0.45 * bungkusFase(
-                            target - faseMidSintesis[pk]);
+                    // TANPA relock fase ke analisis: tarikan 0,45
+                    // per bingkai versi lama melawan kemajuan fase
+                    // sejati, OLA saling meniadakan sebagian =
+                    // level/RMS turun (terukur RMS 0,94x lawan
+                    // 1,06x tanpa relock) dan bunyi kusam. Fase
+                    // puncak cukup dimajukan frekuensi sejatinya
+                    // + identity locking wilayahnya.
                     double tengahFase = faseTengah(bFaseAwal, pk);
                     for (int ch = 0; ch < 2; ch++)
                         faseSintesis[ch][pk] = faseMidSintesis[pk]
@@ -366,10 +375,10 @@ abstract class MesinNadaTempoVocoder extends MesinNadaTempoFormant {
 
             // Spektrum sintesis dikemas L + iR, satu IFFT untuk stereo.
             for (int b = 0; b < bins; b++) {
-                double lRe = magI[0][b] * Math.cos(faseSintesis[0][b]);
-                double lIm = magI[0][b] * Math.sin(faseSintesis[0][b]);
-                double rRe = magI[1][b] * Math.cos(faseSintesis[1][b]);
-                double rIm = magI[1][b] * Math.sin(faseSintesis[1][b]);
+                double lRe = magI[0][b] * cosCepat(faseSintesis[0][b]);
+                double lIm = magI[0][b] * sinCepat(faseSintesis[0][b]);
+                double rRe = magI[1][b] * cosCepat(faseSintesis[1][b]);
+                double rIm = magI[1][b] * sinCepat(faseSintesis[1][b]);
                 re[b] = lRe - rIm;
                 im[b] = lIm + rRe;
                 if (b > 0 && b < bins - 1) {
@@ -404,7 +413,7 @@ abstract class MesinNadaTempoVocoder extends MesinNadaTempoFormant {
         // terpotong lapis nol sehingga rekonstruksi di ujung melesat
         // di atas puncak asli (terukur sinus 440 Hz nada +2: 0,572
         // dari 0,5 di 65 sampel terakhir, 0,513 di awal) dan
-        // jagaPuncak lalu menurunkan SELURUH sinyal (RMS tinggal
+        // penyamaan level lalu menurunkan SELURUH sinyal (RMS tinggal
         // 0,87x). Fade anti-klik ini menahan lesatan tepi itu;
         // sesudahnya puncak sisa 0,513 dan RMS terjaga 0,97x, isi
         // tengah tidak tersentuh.

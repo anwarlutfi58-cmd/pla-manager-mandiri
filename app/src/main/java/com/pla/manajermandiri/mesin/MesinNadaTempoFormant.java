@@ -37,6 +37,40 @@ abstract class MesinNadaTempoFormant extends MesinAudioDasar {
         return d - 2 * Math.PI * Math.round(d / (2 * Math.PI));
     }
 
+    // Trigonometri cepat buatan sendiri untuk jalur panas vocoder
+    // (ratusan ribu bin-bingkai per detik; Math.cos/sin/atan2
+    // membuat pratinjau multi-pita tidak real time di HP kecil).
+    // Tabel sinus 16384 + interpolasi lurus: galat < 1e-7.
+    private static final int TABEL = 16384;
+    private static final double[] TABEL_SIN = new double[TABEL + 1];
+    static {
+        for (int i = 0; i <= TABEL; i++)
+            TABEL_SIN[i] = Math.sin(2 * Math.PI * i / TABEL);
+    }
+    static double sinCepat(double x) {
+        double p = x / (2 * Math.PI);
+        p -= Math.floor(p);
+        double idx = p * TABEL;
+        int i = Math.min(TABEL - 1, (int) idx);
+        double t = idx - i;
+        return TABEL_SIN[i] * (1 - t) + TABEL_SIN[i + 1] * t;
+    }
+    static double cosCepat(double x) {
+        return sinCepat(x + Math.PI / 2);
+    }
+    /** atan2 aproksimasi polinom (galat < 1e-4 rad, cukup fase). */
+    static double atan2Cepat(double y, double x) {
+        if (x == 0) return y > 0 ? Math.PI / 2 : y < 0 ? -Math.PI / 2 : 0;
+        double a = Math.abs(y), b = Math.abs(x);
+        double t = Math.min(a, b) / Math.max(a, b);
+        double t2 = t * t;
+        double r = t * (0.9998660 + t2 * (-0.3302995 + t2
+                * (0.1801410 + t2 * (-0.0851330 + t2 * 0.0208351))));
+        if (a > b) r = Math.PI / 2 - r;
+        if (x < 0) r = Math.PI - r;
+        return y < 0 ? -r : r;
+    }
+
     /** Gain warp amplop formant dari magnitudo tengah satu bingkai.
      *  Amplop = cepstrum ter-lifter (log magnitudo disampel tiap 2 bin,
      *  FFT separuh ukuran). Gain bin b = amplop(f*b)/amplop(b) supaya
@@ -48,6 +82,8 @@ abstract class MesinNadaTempoFormant extends MesinAudioDasar {
      *  milik penyangga; pemanggil menyalinnya saat reset. */
     static final class PenyanggaFormant {
         double[] re, im, gain;
+        int hitung;
+        double faktorTerakhir = -1;
     }
 
     static double[] gainAmplopFormant(double[] mid, int fs, int n,
@@ -56,6 +92,13 @@ abstract class MesinNadaTempoFormant extends MesinAudioDasar {
         int bins = mid.length;
         if (buf.gain == null || buf.gain.length != bins)
             buf.gain = new double[bins];
+        // Amplop formant berubah lambat: hitung ulang tiap 4
+        // bingkai saja, pemanggil tetap menghaluskan gain tiap
+        // bingkai menuju target ini (hemat CPU pratinjau).
+        if (buf.faktorTerakhir == faktorFormant
+                && (buf.hitung++ % 4) != 0)
+            return buf.gain;
+        buf.faktorTerakhir = faktorFormant;
         double[] gain = buf.gain;
         java.util.Arrays.fill(gain, 1.0);
         double maks = 0;

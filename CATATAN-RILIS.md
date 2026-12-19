@@ -1,1 +1,1 @@
-PLA Manajer Mandiri update kali ini: nada diubah suara tetap natural seperti asli, vokal satu tidak bergema gua dan tidak berganda; pelebar stereo melebar seimbang kanan-kiri, kiri tetap kiri, kanan tetap kanan, tengah tetap tengah, tidak timpang ke kiri.
+PLA Manajer Mandiri update kali ini: kualitas nada dan kecepatan diperbaiki, suara tetap natural seperti asli hanya nada atau kecepatannya yang berubah, dan level suara tetap sama seperti asli tidak menurun.

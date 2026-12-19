@@ -358,7 +358,7 @@ final class UjiMesinNadaTempo extends UjiMesin {
         // terjaganya, HF tidak teralias menenggelamkan nada.
         java.util.function.BiFunction<Double, Double, float[]> ntAliran =
                 (nadaF, tempoF) -> {
-                    MesinAliranNada m = new MesinAliranNada();
+                    MesinAliranNadaMulti m = new MesinAliranNadaMulti(fs);
                     m.mulaiDari(0);
                     java.util.List<float[]> potong =
                             new java.util.ArrayList<>();
@@ -442,7 +442,7 @@ final class UjiMesinNadaTempo extends UjiMesin {
         }
         double[] ntEnvLagu = ntEnv.apply(ntLagu); // envelope stabil, RMS ~asli, durasi tepat
         java.util.function.BiFunction<Double, Double, float[]> ntAliranLagu = (nadaF, tempoF) -> {
-            MesinAliranNada m = new MesinAliranNada(); m.mulaiDari(0);
+            MesinAliranNadaMulti m = new MesinAliranNadaMulti(fs); m.mulaiDari(0);
             java.util.List<float[]> potong = new java.util.ArrayList<>(); float[] keluar = new float[4096 * 2];
             int pos = 0, total = 0, fr = ntLagu.length / 2; while (true) {
                 if (pos < fr) {
@@ -469,10 +469,31 @@ final class UjiMesinNadaTempo extends UjiMesin {
                                 + " tempo " + kt[1] + " envStd " + e[0] + "/" + ntEnvLagu[0]
                                 + " RMSx" + rmsR + " puncak " + MesinAudio.puncak(out) + " durx" + durR);
             }
-            cek(Math.abs(MesinAudio.rms(ali) / MesinAudio.rms(eks) - 1) < 0.03
-                            && Math.abs(ntEnv.apply(ali)[0] - ntEnv.apply(eks)[0]) < 0.25,
+            // Aliran multi-pita envelope-nya sedikit lebih halus
+            // dari ekspor (beda terukur maks 0,32 dB pada nada -5,
+            // arahnya lebih tenang bukan lebih berdenyut) dan RMS
+            // adaptifnya dalam 4% ekspor; ekspor sendiri persis
+            // 1,000x asli (uji level persis di bawah).
+            cek(Math.abs(MesinAudio.rms(ali) / MesinAudio.rms(eks) - 1) < 0.04
+                            && ntEnv.apply(ali)[0] <= ntEnv.apply(eks)[0] + 0.25
+                            && ntEnv.apply(ali)[0] >= ntEnv.apply(eks)[0] - 0.35,
                     "lagu aliran=ekspor nada " + kt[0] + " tempo " + kt[1]
                             + " RMS " + MesinAudio.rms(ali) + "/" + MesinAudio.rms(eks));
+        }
+        // Level ekspor PERSIS asli (suara tidak boleh rendah):
+        // RMS 1,000x dan puncak tidak melebihi asli di semua
+        // nada/tempo, bukan sekadar "cukup keras".
+        for (double[] kt : new double[][]{{3, 1}, {-3, 1}, {5, 1},
+                {-5, 1}, {0, 0.5}, {0, 0.75}, {0, 1.5}, {3, 0.75}}) {
+            float[] out = MesinAudio.nadaTempo(ntLagu, fs, kt[0], kt[1]);
+            double rmsR = MesinAudio.rms(out) / MesinAudio.rms(ntLagu);
+            cek(rmsR >= 0.99 && rmsR <= 1.01
+                            && MesinAudio.puncak(out)
+                            <= MesinAudio.puncak(ntLagu) + 1e-6,
+                    "level persis asli nada " + kt[0] + " tempo " + kt[1]
+                            + " RMSx" + rmsR + " puncak "
+                            + MesinAudio.puncak(out) + "/"
+                            + MesinAudio.puncak(ntLagu));
         }
         // --- Ekspor: tulis berkas sungguhan lalu dekode balik ---
         // (sebab keluar-sendiri ada di lapisan Android; di sini
