@@ -177,7 +177,8 @@ abstract class EditorVideoEkspor extends EditorVideoDialogEkspor {
                 } else {
                     File videoTemp = new File(getCacheDir(), "ekspor-video.mp4");
                     encodeVideo(penyedia, videoTemp, fps);
-                    AudioMentah audio = buatAudioMentah(
+                    EditorVideoAudioSfx.AudioMentah audio =
+                            buatAudioMentah(
                             penyedia.durasiKeluarDetik, lengkap, setelan);
                     catatan = audio.catatan;
                     try {
