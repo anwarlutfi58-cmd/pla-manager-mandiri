@@ -20,6 +20,41 @@ final class UjiMesinFormatAudio extends UjiMesin {
         byte[] mp3kecil = MesinMp3.enkode(a440, fs, 128);
         cek(mp3kecil.length < mp3.length, "MP3 128kbps lebih kecil dari 192kbps");
         cek(infoMp3.layer == 3, "MP3 Layer III bukan Layer I");
+        // MP3 MS joint stereo: materi stereo berkorelasi memakai
+        // mode joint, dua frame pertama semode (pembaca MP3
+        // membuang frame pertama bila mode frame kedua berbeda),
+        // dan hasil dekode dekoder sendiri mirip aslinya.
+        float[] stereoKorelasi = new float[fs * 2 * 2];
+        for (int i = 0; i < fs * 2; i++) {
+            double t = i / (double) fs;
+            double v = 0.35 * Math.sin(2 * Math.PI * 220 * t)
+                    + 0.18 * Math.sin(2 * Math.PI * 440 * t)
+                    + 0.08 * Math.sin(2 * Math.PI * 880 * t);
+            stereoKorelasi[i * 2] = (float) v;
+            stereoKorelasi[i * 2 + 1] = (float) (v * 0.9);
+        }
+        byte[] mp3Ms = MesinMp3.enkode(stereoKorelasi, fs, 192);
+        int modeFrame0 = (mp3Ms[3] >> 6) & 3;
+        int byteFrame0 = 144 * 192 * 1000 / fs
+                + ((mp3Ms[2] >> 1) & 1);
+        int modeFrame1 = (mp3Ms[byteFrame0 + 3] >> 6) & 3;
+        cek(modeFrame0 == 1 && ((mp3Ms[3] >> 4) & 3) == 2
+                && modeFrame1 == modeFrame0,
+                "MP3 MS joint stereo frame awal semode: mode "
+                        + modeFrame0 + "/" + modeFrame1);
+        MesinDekodePcm.Hasil dekMs = MesinDekodeMp3.dekode(mp3Ms, "mp3");
+        double korTerbaik = -1;
+        for (int geser = 0; geser < 2000; geser += 7) {
+            double xy = 0, xx = 0, yy = 0;
+            for (int i = fs / 2; i < fs / 2 + 4000; i++) {
+                double a = stereoKorelasi[i * 2];
+                double b = dekMs.pcm[(i + geser) * 2];
+                xy += a * b; xx += a * a; yy += b * b;
+            }
+            korTerbaik = Math.max(korTerbaik, xy / Math.sqrt(xx * yy));
+        }
+        cek(dekMs.fs == fs && korTerbaik > 0.98,
+                "MP3 MS dekode sendiri korelasi " + korTerbaik);
         // FLAC mandiri 16/24-bit: marker, STREAMINFO, ukuran berisi
         for (int bit : new int[]{16, 24}) {
             byte[] fl = MesinFlac.enkodeFlac(a440, fs, bit);

@@ -193,6 +193,130 @@ final class UjiMesinAliran extends UjiMesin {
             cek(side.applyAsDouble(tarik(mesin(miring, p), fs / 2)) > sideAsli * 1.8,
                     "aliran widener side 200% naik");
         }
+        // Pelebar stereo sungguhan: sumber hampir mono/mono persis
+        // jadi lebih lebar terukur (side/mid naik, korelasi L/R
+        // turun) hanya bila pengguna mengaktifkan lebar/enhancer/
+        // widener yang melebar; tanpa edit stereo suara asli
+        // persis tidak berubah, RMS terjaga, mono tidak runtuh,
+        // bass tetap tengah, widener menyempit tidak dilawan.
+        {
+            int n = fs * 4;
+            float[] hampirMono = new float[n * 2];
+            float[] monoPersis = new float[n * 2];
+            float[] bassMono = new float[n * 2];
+            for (int i = 0; i < n; i++) {
+                double t = i / (double) fs;
+                double v = 0.35 * Math.sin(2 * Math.PI * 220 * t)
+                        + 0.18 * Math.sin(2 * Math.PI * 440 * t)
+                        + 0.08 * Math.sin(2 * Math.PI * 1320 * t);
+                hampirMono[i * 2] = (float) v;
+                hampirMono[i * 2 + 1] = (float) (v * 0.97
+                        + 0.01 * Math.sin(2 * Math.PI * 660 * t));
+                monoPersis[i * 2] = (float) v;
+                monoPersis[i * 2 + 1] = (float) v;
+                double bass = 0.4 * Math.sin(2 * Math.PI * 60 * t);
+                bassMono[i * 2] = (float) bass;
+                bassMono[i * 2 + 1] = (float) bass;
+            }
+            java.util.function.ToDoubleFunction<float[]> rasioSideMid = x -> {
+                double mid = 0, sd = 0;
+                for (int i = 0; i < x.length / 2; i++) {
+                    double m = (x[i * 2] + x[i * 2 + 1]) / 2;
+                    double s = (x[i * 2] - x[i * 2 + 1]) / 2;
+                    mid += m * m; sd += s * s;
+                }
+                return sd / Math.max(1e-12, mid);
+            };
+            java.util.function.ToDoubleFunction<float[]> korelasi = x -> {
+                double ll = 0, rr = 0, lr = 0;
+                for (int i = 0; i < x.length / 2; i++) {
+                    ll += (double) x[i * 2] * x[i * 2];
+                    rr += (double) x[i * 2 + 1] * x[i * 2 + 1];
+                    lr += (double) x[i * 2] * x[i * 2 + 1];
+                }
+                return lr / Math.sqrt(Math.max(1e-12, ll * rr));
+            };
+            java.util.function.ToDoubleFunction<float[]> rmsMono = x -> {
+                double s = 0;
+                for (int i = 0; i < x.length / 2; i++) {
+                    double m = (x[i * 2] + x[i * 2 + 1]) / 2;
+                    s += m * m;
+                }
+                return Math.sqrt(s / Math.max(1, x.length / 2));
+            };
+            // Tanpa edit stereo: identik persis sampel demi sampel.
+            float[] netral = tarik(mesin(hampirMono,
+                    new MesinAliran.Parameter()), n);
+            boolean identik = netral.length == hampirMono.length;
+            for (int i = 0; identik && i < netral.length; i++)
+                identik = Float.floatToIntBits(netral[i])
+                        == Float.floatToIntBits(hampirMono[i]);
+            cek(identik, "stereo tanpa edit identik persis");
+            MesinAliran.Parameter p = new MesinAliran.Parameter();
+            p.widenerAktif = true; p.midPersen = 100; p.sidePersen = 100;
+            float[] widenerNetral = tarik(mesin(hampirMono, p), n);
+            identik = widenerNetral.length == hampirMono.length;
+            for (int i = 0; identik && i < widenerNetral.length; i++)
+                identik = Float.floatToIntBits(widenerNetral[i])
+                        == Float.floatToIntBits(hampirMono[i]);
+            cek(identik, "widener 100/100 identik persis");
+            double rmsAsli = MesinAudio.rms(hampirMono);
+            double monoAsli = rmsMono.applyAsDouble(hampirMono);
+            for (int mode = 0; mode < 4; mode++) {
+                p = new MesinAliran.Parameter();
+                String label;
+                if (mode == 0) {
+                    p.lebarAktif = true; p.lebarPersen = 100;
+                    label = "lebar100";
+                } else if (mode == 1) {
+                    p.lebarAktif = true; p.lebarPersen = 200;
+                    label = "lebar200";
+                } else if (mode == 2) {
+                    p.enhancerAktif = true; p.enhancerPersen = 100;
+                    label = "enhancer100";
+                } else {
+                    p.widenerAktif = true;
+                    p.midPersen = 100; p.sidePersen = 200;
+                    label = "widenerSide200";
+                }
+                float[] y = tarik(mesin(hampirMono, p), n);
+                cek(rasioSideMid.applyAsDouble(y) > 0.08
+                                && korelasi.applyAsDouble(y) < 0.90,
+                        "hampir mono " + label + " lebih lebar side/mid="
+                                + rasioSideMid.applyAsDouble(y)
+                                + " korelasi=" + korelasi.applyAsDouble(y));
+                cek(Math.abs(MesinAudio.rms(y) / rmsAsli - 1) < 0.05,
+                        "hampir mono " + label + " RMS terjaga "
+                                + rmsAsli + "->" + MesinAudio.rms(y));
+                cek(rmsMono.applyAsDouble(y) > monoAsli * 0.80,
+                        "hampir mono " + label + " mono-compat rmsMono "
+                                + monoAsli + "->"
+                                + rmsMono.applyAsDouble(y));
+                cek(sehat(y), "hampir mono " + label + " sehat");
+            }
+            p = new MesinAliran.Parameter();
+            p.lebarAktif = true; p.lebarPersen = 200;
+            float[] yMono = tarik(mesin(monoPersis, p), n);
+            cek(rasioSideMid.applyAsDouble(yMono) > 0.12
+                            && korelasi.applyAsDouble(yMono) < 0.85,
+                    "mono persis lebar200 jadi stereo side/mid="
+                            + rasioSideMid.applyAsDouble(yMono)
+                            + " korelasi=" + korelasi.applyAsDouble(yMono));
+            // Bass mono tidak ikut melebar (highpass side bangkitan).
+            float[] yBass = tarik(mesin(bassMono, p), n);
+            cek(rasioSideMid.applyAsDouble(yBass) < 0.02
+                            && korelasi.applyAsDouble(yBass) > 0.95,
+                    "bass mono lebar200 tetap tengah side/mid="
+                            + rasioSideMid.applyAsDouble(yBass)
+                            + " korelasi=" + korelasi.applyAsDouble(yBass));
+            // Widener menyempit: tidak ada side bangkitan melawan.
+            p = new MesinAliran.Parameter();
+            p.widenerAktif = true; p.midPersen = 100; p.sidePersen = 0;
+            float[] ySempit = tarik(mesin(hampirMono, p), n);
+            cek(rasioSideMid.applyAsDouble(ySempit) < 0.001,
+                    "widener side0 tetap sempit side/mid="
+                            + rasioSideMid.applyAsDouble(ySempit));
+        }
         // Loudness: normalisasi/peak/AGC mengangkat lagu pelan.
         for (int mode = 0; mode < 3; mode++) {
             float[] pelan = nada(fs, 440, 6, 0.04);

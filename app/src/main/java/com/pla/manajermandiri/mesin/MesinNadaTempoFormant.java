@@ -7,10 +7,17 @@ abstract class MesinNadaTempoFormant extends MesinAudioDasar {
     /** Satu bingkai analisis STFT stereo. */
     static final class BingkaiAnalisis {
         final double[][] mag, fase; // [kanal][bin]
+        // Spektrum kompleks tengah (L+R) disimpan saat analisis:
+        // fase tengah tinggal atan2, tanpa cos/sin ulang per bin
+        // tiap bingkai sintesis (dulu 4 trigonometri per bin per
+        // panggilan faseTengah, dipanggil berkali-kali).
+        final double[] midRe, midIm;
         boolean transien;
         BingkaiAnalisis(int bins) {
             mag = new double[2][bins];
             fase = new double[2][bins];
+            midRe = new double[bins];
+            midIm = new double[bins];
         }
     }
 
@@ -22,10 +29,7 @@ abstract class MesinNadaTempoFormant extends MesinAudioDasar {
      *  tiap kanal dipertahankan = kiri tetap kiri, kanan tetap
      *  kanan, tengah tetap tengah. */
     static double faseTengah(BingkaiAnalisis b, int bin) {
-        double re = b.mag[0][bin] * Math.cos(b.fase[0][bin])
-                + b.mag[1][bin] * Math.cos(b.fase[1][bin]);
-        double im = b.mag[0][bin] * Math.sin(b.fase[0][bin])
-                + b.mag[1][bin] * Math.sin(b.fase[1][bin]);
+        double re = b.midRe[bin], im = b.midIm[bin];
         if (re == 0 && im == 0) return b.fase[0][bin];
         return Math.atan2(im, re);
     }
@@ -39,17 +43,34 @@ abstract class MesinNadaTempoFormant extends MesinAudioDasar {
      *  FFT separuh ukuran). Gain bin b = amplop(f*b)/amplop(b) supaya
      *  sesudah resample nada amplop kembali ke tempat aslinya; gain
      *  dinormalkan energinya agar level bingkai tidak berubah. */
+    /** Penyangga gain formant dipakai ulang antar bingkai: dulu
+     *  tiap bingkai mengalokasi gain+re+im baru (sampah GC di HP
+     *  kecil, ekspor lagu panjang melambat). Gain yang dikembalikan
+     *  milik penyangga; pemanggil menyalinnya saat reset. */
+    static final class PenyanggaFormant {
+        double[] re, im, gain;
+    }
+
     static double[] gainAmplopFormant(double[] mid, int fs, int n,
-                                      double faktorFormant) {
+                                      double faktorFormant,
+                                      PenyanggaFormant buf) {
         int bins = mid.length;
-        double[] gain = new double[bins];
+        if (buf.gain == null || buf.gain.length != bins)
+            buf.gain = new double[bins];
+        double[] gain = buf.gain;
         java.util.Arrays.fill(gain, 1.0);
         double maks = 0;
         for (double v : mid) maks = Math.max(maks, v);
         if (maks <= 1e-12) return gain;
         int nc = n / 2;                 // ukuran FFT cepstrum
         int setengah = nc / 2;          // bin log terakhir (Nyquist)
-        double[] re = new double[nc], im = new double[nc];
+        if (buf.re == null || buf.re.length != nc) {
+            buf.re = new double[nc];
+            buf.im = new double[nc];
+        }
+        double[] re = buf.re, im = buf.im;
+        java.util.Arrays.fill(re, 0);
+        java.util.Arrays.fill(im, 0);
         double eps = maks * 1e-6;
         for (int i = 0; i <= setengah; i++) {
             double lm = Math.log(mid[Math.min(bins - 1, 2 * i)] + eps);

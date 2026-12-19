@@ -23,11 +23,22 @@ import java.nio.file.Files;
 /** Penulisan hasil ekspor audio BERTAHAP hemat memori: render
  * blok demi blok lewat MesinAliran (mesin yang sama dengan
  * pratinjau) ke berkas mentah sementara, lalu encode mengalir
- * dari berkas itu. Lagu berapa pun panjangnya tidak ditampung
- * utuh/salinannya di RAM dan TIDAK ada batas buatan ukuran/
- * durasi; yang membatasi hanya ruang penyimpanan nyata, dan
- * pesan gagal membedakan memori kerja aplikasi dari ruang
- * penyimpanan. */
+ * dari berkas itu. Parameter yang benar-benar netral (tidak ada
+ * alat aktif) mengambil jalur cepat: encode langsung dari
+ * sumber di memori satu lintasan seperti Mastering Audio,
+ * tanpa render, berkas mentah, dan pindai ulang, dengan hasil
+ * sampel sama persis pipa render (langit lunak + gain langit
+ * ditiru MesinSumberPcm.langsungNetral). Puncak/RMS hasil
+ * render dihitung SAAT render, bukan dipindai ulang dari
+ * berkas mentah. Gain langit/jaga level nada tetap dari
+ * statistik hasil akhir, jadi render dan encode tidak
+ * ditumpang-tindihkan: gain baru diketahui sesudah frame
+ * terakhir dirender. Lagu berapa pun panjangnya tidak
+ * ditampung utuh/salinannya di RAM dan TIDAK ada batas buatan
+ * ukuran/durasi; yang membatasi hanya ruang penyimpanan
+ * nyata, dan pesan gagal membedakan memori kerja aplikasi
+ * dari ruang penyimpanan. Persen TalkBack monoton sampai 100
+ * di kedua jalur. */
 abstract class EditorAudioEksporTulis extends EditorAudioEkspor {
     private final java.util.concurrent.atomic.AtomicBoolean eksporJalan =
             new java.util.concurrent.atomic.AtomicBoolean(false);
@@ -132,11 +143,26 @@ abstract class EditorAudioEksporTulis extends EditorAudioEkspor {
                         "." + ext);
                 File tujuan = sementara;
 
+                MesinAliran.Parameter par = buatParameterDari(potret);
+                par.targetFs = fsRender != fsSumber ? fsRender : 0;
+                // Jalur cepat hanya bila parameter terbukti
+                // netral; ragu sedikit saja jalur render lama.
+                final boolean jalurCepat =
+                        MesinSumberPcm.parameterNetral(par);
+                final int lajuAwal = jalurCepat ? fsSumber : fsRender;
+                final boolean perluResample = lajuTujuanSnap != lajuAwal;
+
                 // Ruang penyimpanan diperiksa jujur di muka:
-                // berkas mentah sementara + hasil. Ini BUKAN
+                // berkas mentah sementara yang sungguh dipakai +
+                // hasil. Jalur cepat tanpa ganti laju tidak
+                // memakai berkas mentah sama sekali. Ini BUKAN
                 // batas buatan; hanya ruang nyata yang ada.
                 long frameSumber = sumber.length / 2L;
-                long perlu = frameSumber * 8L
+                long perluMentah = jalurCepat ? 0 : frameSumber * 8L;
+                if (perluResample && lajuAwal > 0)
+                    perluMentah += frameSumber * 8L * lajuTujuanSnap
+                            / lajuAwal;
+                long perlu = perluMentah
                         + taksiranByte(fmt, frameSumber, lajuTujuanSnap,
                                 bit, br, mutu);
                 long bebas = folder.getUsableSpace();
@@ -147,80 +173,120 @@ abstract class EditorAudioEksporTulis extends EditorAudioEkspor {
                             + " MB. Ini soal ruang penyimpanan, bukan "
                             + "memori kerja aplikasi");
 
-                // ---- Render bertahap 0-55 persen ----
                 kemajuan.tahap(0, "Memproses audio");
-                MesinAliran.Parameter par = buatParameterDari(potret);
-                par.targetFs = fsRender != fsSumber ? fsRender : 0;
-                MesinAliran aliran = new MesinAliran(
-                        MesinSumberPcm.dariArray(sumber), fsSumber);
-                aliran.aturParameter(par);
-                aliran.mulaiDari(0);
-                mentah = new MesinSumberPcm.BerkasMentah(
-                        new File(getCacheDir(), "ekspor-mentah.raw"));
-                mentah.mulaiTulis();
-                float[] buf = new float[8192 * 2];
-                int persenTerakhir = -1;
-                while (true) {
-                    int n = aliran.isiBlok(buf, 8192);
-                    if (n <= 0) break;
-                    mentah.tulis(buf, n);
-                    int persen = frameSumber == 0 ? 55
-                            : (int) Math.min(55, aliran.posisiSumberFrame()
-                                    * 55 / frameSumber);
-                    if (persen != persenTerakhir) {
-                        persenTerakhir = persen;
-                        kemajuan.tahap(persen, potret
-                                .nadaKecepatanBukanNormal()
-                                ? "Mengubah nada dan kecepatan"
-                                : "Memproses audio");
+                MesinSumberPcm.Sumber hasilRender;
+                int laju = lajuAwal;
+                if (jalurCepat) {
+                    // Netral terbukti: langsung dari sumber, hasil
+                    // sama persis render netral + gain langit,
+                    // tanpa berkas mentah/pindai ulang.
+                    hasilRender = MesinSumberPcm.langsungNetral(sumber);
+                    if (hasilRender.totalFrame() == 0)
+                        throw new IllegalStateException(
+                                "hasil render kosong, berkas tidak ditulis");
+                } else {
+                    // ---- Render bertahap 0-55 persen ----
+                    // Puncak/RMS hasil dihitung saat render dengan
+                    // urutan penjumlahan sama seperti pindai
+                    // puncakRms(mentah) lama, jadi gain langit/
+                    // jaga level nada identik tanpa pindai ulang
+                    // berkas mentah sesudahnya.
+                    MesinAliran aliran = new MesinAliran(
+                            MesinSumberPcm.dariArray(sumber), fsSumber);
+                    aliran.aturParameter(par);
+                    aliran.mulaiDari(0);
+                    mentah = new MesinSumberPcm.BerkasMentah(
+                            new File(getCacheDir(), "ekspor-mentah.raw"));
+                    mentah.mulaiTulis();
+                    float[] buf = new float[8192 * 2];
+                    int persenTerakhir = -1;
+                    double puncakHasil = 0, kuadratHasil = 0;
+                    long frameHasil = 0;
+                    while (true) {
+                        int n = aliran.isiBlok(buf, 8192);
+                        if (n <= 0) break;
+                        mentah.tulis(buf, n);
+                        for (int i = 0; i < n * 2; i++) {
+                            double v = buf[i];
+                            if (Math.abs(v) > puncakHasil)
+                                puncakHasil = Math.abs(v);
+                            kuadratHasil += v * v;
+                        }
+                        frameHasil += n;
+                        int persen = frameSumber == 0 ? 55
+                                : (int) Math.min(55,
+                                        aliran.posisiSumberFrame()
+                                                * 55 / frameSumber);
+                        if (persen != persenTerakhir) {
+                            persenTerakhir = persen;
+                            kemajuan.tahap(persen, potret
+                                    .nadaKecepatanBukanNormal()
+                                    ? "Mengubah nada dan kecepatan"
+                                    : "Memproses audio");
+                        }
                     }
-                }
-                mentah.selesaiTulis();
-                if (mentah.totalFrame() == 0)
-                    throw new IllegalStateException(
-                            "hasil render kosong, berkas tidak ditulis");
+                    mentah.selesaiTulis();
+                    if (mentah.totalFrame() == 0)
+                        throw new IllegalStateException(
+                                "hasil render kosong, berkas tidak ditulis");
 
-                // Jaga level nada/kecepatan + langit puncak, dari
-                // pindai bertahap (gain saja, tanpa salinan utuh).
-                kemajuan.tahap(57, "Menyiapkan hasil render");
-                double[] prHasil = MesinSumberPcm.puncakRms(mentah);
-                double gain = 1.0;
-                if (potret.nadaKecepatanBukanNormal()) {
-                    double[] prAwal = MesinSumberPcm.puncakRms(
-                            MesinSumberPcm.dariArray(sumber));
-                    if (prHasil[0] > 0)
-                        gain = Math.min(gain, prAwal[0] / prHasil[0]);
-                    if (prHasil[1] > 0 && prAwal[1] > 0)
-                        gain = Math.min(gain, prAwal[1] / prHasil[1]);
-                    periksaHasilNadaAliran(sumber, mentah, potret,
-                            prAwal[1]);
+                    // Jaga level nada/kecepatan + langit puncak
+                    // (gain saja, tanpa salinan utuh). Gain ini
+                    // butuh statistik hasil akhir, karena itu
+                    // encode tidak ditumpang-tindihkan dengan
+                    // render.
+                    kemajuan.tahap(57, "Menyiapkan hasil render");
+                    double[] prHasil = {puncakHasil, frameHasil == 0 ? 0
+                            : Math.sqrt(kuadratHasil
+                                    / (frameHasil * 2.0))};
+                    double gain = 1.0;
+                    if (potret.nadaKecepatanBukanNormal()) {
+                        double[] prAwal =
+                                MesinSumberPcm.puncakRmsArray(sumber);
+                        if (prHasil[0] > 0)
+                            gain = Math.min(gain, prAwal[0] / prHasil[0]);
+                        if (prHasil[1] > 0 && prAwal[1] > 0)
+                            gain = Math.min(gain, prAwal[1] / prHasil[1]);
+                        periksaHasilNadaAliran(sumber, mentah, potret,
+                                prAwal[1]);
+                    }
+                    if (prHasil[0] * gain > MesinAudio.LANGIT_AMAN)
+                        gain = MesinAudio.LANGIT_AMAN / prHasil[0];
+                    hasilRender = MesinSumberPcm.gain(mentah, gain);
                 }
-                if (prHasil[0] * gain > MesinAudio.LANGIT_AMAN)
-                    gain = MesinAudio.LANGIT_AMAN / prHasil[0];
-                MesinSumberPcm.Sumber hasilRender =
-                        MesinSumberPcm.gain(mentah, gain);
-                int laju = fsRender;
 
-                // ---- Ganti laju bertahap bila perlu 60-65 ----
-                if (lajuTujuanSnap != laju) {
-                    kemajuan.tahap(60, "Menyiapkan hasil render");
+                // ---- Ganti laju bertahap bila perlu ----
+                // Jalur lama 60-65 persen; jalur cepat 5-40 persen
+                // (tidak ada tahap render), persen tetap monoton.
+                if (perluResample) {
+                    final int awalLaju = jalurCepat ? 5 : 60;
+                    final int rentangLaju = jalurCepat ? 35 : 5;
+                    kemajuan.tahap(awalLaju, "Menyiapkan hasil render");
                     mentahLaju = new MesinSumberPcm.BerkasMentah(
                             new File(getCacheDir(), "ekspor-laju.raw"));
                     MesinSumberPcm.resampleKeBerkas(hasilRender, laju,
                             lajuTujuanSnap, mentahLaju,
                             persen -> kemajuan.tahap(
-                                    60 + persen * 5 / 100,
+                                    awalLaju + persen * rentangLaju / 100,
                                     "Menyiapkan hasil render"));
                     hasilRender = mentahLaju;
                     laju = lajuTujuanSnap;
                 }
 
-                // ---- Encode mengalir 65-88 persen ----
+                // ---- Encode mengalir sampai 88 persen ----
+                // Jalur lama 65-88; jalur cepat mulai 5 (atau 40
+                // sesudah ganti laju) supaya persen TalkBack tetap
+                // bergerak mengikuti encode sampai 88, lalu
+                // periksa 90, selesaikan 97, berhasil 100.
+                final int awalEnkode = jalurCepat
+                        ? (perluResample ? 40 : 5) : 65;
+                final int rentangEnkode = 88 - awalEnkode;
                 int effKbps = Math.max(32, Math.min(320, br * mutu / 100));
-                kemajuan.tahap(65, "Mengenkode dan menyimpan berkas "
-                        + FORMAT_EKSPOR[fmt]);
+                kemajuan.tahap(awalEnkode,
+                        "Mengenkode dan menyimpan berkas "
+                                + FORMAT_EKSPOR[fmt]);
                 kemajuanEnkode = persenEnkode -> kemajuan.tahap(
-                        65 + persenEnkode * 23 / 100,
+                        awalEnkode + persenEnkode * rentangEnkode / 100,
                         "Mengenkode dan menyimpan berkas "
                                 + FORMAT_EKSPOR[fmt]);
                 MesinSumberPcm.Kemajuan kEnkode =

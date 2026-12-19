@@ -33,49 +33,109 @@ abstract class MesinMp3Dasar {
         }
     }
 
-    /** Analisis polyphase: 32 sampel masuk, 32 sampel subband keluar. */
+    // Versi float untuk enkoder (dekoder tetap double di atas):
+    // galat float ~1e-7 relatif, jauh di bawah derau kuantisasi.
+    static final float[] H_F = new float[512];
+    static final float[][] MATRIKS_F = new float[32][64];
+    // Jendela*kernel MDCT long block dibagi gain sintesis IMDCT (9).
+    static final float[][] WK = new float[36][18];
+
+    static {
+        for (int i = 0; i < 512; i++) H_F[i] = (float) H[i];
+        for (int k = 0; k < 32; k++)
+            for (int i = 0; i < 64; i++) MATRIKS_F[k][i] = (float) MATRIKS[k][i];
+        for (int n = 0; n < 36; n++)
+            for (int k = 0; k < 18; k++)
+                WK[n][k] = (float) (JENDELA[n] * KERNEL[n][k] / 9.0);
+    }
+
+    /** Analisis polyphase: 32 sampel masuk, 32 sampel subband keluar.
+     *  Penyangga dipakai ulang, tanpa alokasi per blok. */
     static final class Analisis {
-        final double[] buf = new double[512]; // buf[0] terbaru
-        double[] blok(double[] x32) {
+        final float[] buf = new float[512]; // buf[0] terbaru
+        final float[] y = new float[64];
+        /** Baca 32 sampel sisip (stride 2, mulai off) dari pcm,
+         *  tulis subband k ke keluar[k*18+t]. */
+        void blok(float[] pcm, int off, float[] keluar, int t) {
             System.arraycopy(buf, 0, buf, 32, 480);
-            for (int i = 0; i < 32; i++) buf[i] = x32[31 - i];
-            double[] y = new double[64];
+            for (int i = 0; i < 32; i++) buf[i] = pcm[off + (31 - i) * 2];
             for (int i = 0; i < 64; i++) {
-                double tot = 0;
+                float tot = 0;
                 for (int j = 0; j < 8; j++)
-                    tot += ((j % 2 == 0) ? 1 : -1) * H[64 * j + i] * buf[64 * j + i];
+                    tot += ((j % 2 == 0) ? 1 : -1) * H_F[64 * j + i] * buf[64 * j + i];
                 y[i] = tot;
             }
-            double[] s = new double[32];
-            for (int k = 0; k < 32; k++) {
-                double tot = 0;
-                for (int i = 0; i < 64; i++) tot += MATRIKS[k][i] * y[i];
-                s[k] = tot;
+            // Simetri matriks: baris 31-k adalah baris k dengan
+            // tanda bergantian, jadi 16 baris cukup untuk 32 subband.
+            for (int k = 0; k < 16; k++) {
+                float[] m = MATRIKS_F[k];
+                float tot = 0, totAlt = 0;
+                for (int i = 0; i < 64; i++) {
+                    float my = m[i] * y[i];
+                    tot += my;
+                    totAlt += (i % 2 == 0) ? my : -my;
+                }
+                keluar[k * 18 + t] = tot;
+                keluar[(31 - k) * 18 + t] = totAlt;
             }
+        }
+        /** Bentuk lama untuk MesinMp2: 32 sampel masuk, 32 subband keluar. */
+        double[] blok(double[] x32) {
+            float[] pcm = new float[64];
+            for (int i = 0; i < 32; i++) pcm[i * 2] = (float) x32[i];
+            float[] keluar = new float[32 * 18];
+            blok(pcm, 0, keluar, 0);
+            double[] s = new double[32];
+            for (int k = 0; k < 32; k++) s[k] = keluar[k * 18];
             return s;
         }
     }
 
+    /** Penulis bit ke penyangga byte tetap, dipakai ulang per frame. */
     static final class PenulisBit {
-        final ByteArrayOutputStream out = new ByteArrayOutputStream();
-        int acc = 0, n = 0;
+        byte[] buf = new byte[2048];
+        int pos = 0;
+        long acc = 0;
+        int n = 0;
         long totalBit = 0;
+        void reset() { pos = 0; acc = 0; n = 0; totalBit = 0; }
         void tulis(int nilai, int bit) {
-            for (int i = bit - 1; i >= 0; i--) {
-                acc = (acc << 1) | ((nilai >> i) & 1);
-                totalBit++;
-                if (++n == 8) { out.write(acc); acc = 0; n = 0; }
+            if (bit == 0) return;
+            acc = (acc << bit) | (nilai & ((1L << bit) - 1));
+            n += bit;
+            totalBit += bit;
+            while (n >= 8) {
+                n -= 8;
+                if (pos == buf.length) {
+                    byte[] baru = new byte[buf.length * 2];
+                    System.arraycopy(buf, 0, baru, 0, pos);
+                    buf = baru;
+                }
+                buf[pos++] = (byte) (acc >> n);
             }
+            acc &= (1L << n) - 1;
         }
+        /** Isi nol sampai totalByte; kembalikan penyangga (tulis
+         *  totalByte byte pertama). */
         byte[] selesai(int totalByte) {
-            while (out.size() < totalByte) {
-                if (n > 0) { out.write(acc << (8 - n)); acc = 0; n = 0; }
-                else out.write(0);
+            if (n > 0) {
+                if (pos == buf.length) {
+                    byte[] baru = new byte[buf.length * 2];
+                    System.arraycopy(buf, 0, baru, 0, pos);
+                    buf = baru;
+                }
+                buf[pos++] = (byte) (acc << (8 - n));
+                acc = 0; n = 0;
             }
-            byte[] b = out.toByteArray();
-            byte[] hasil = new byte[totalByte];
-            System.arraycopy(b, 0, hasil, 0, totalByte);
-            return hasil;
+            while (pos < totalByte) {
+                if (pos == buf.length) {
+                    byte[] baru = new byte[buf.length * 2];
+                    System.arraycopy(buf, 0, baru, 0, pos);
+                    buf = baru;
+                }
+                buf[pos++] = 0;
+            }
+            return buf;
         }
     }
 
@@ -97,11 +157,80 @@ abstract class MesinMp3Dasar {
 
     static final int BIT_SF = 63;
 
+    // Panjang scalefactor per scalefac_compress (baku MPEG-1):
+    // band 0..10 memakai slen1, band 11..20 slen2.
+    static final int[][] SLEN = {{0, 0}, {0, 1}, {0, 2}, {0, 3},
+            {3, 0}, {1, 1}, {1, 2}, {1, 3}, {2, 1}, {2, 2}, {2, 3},
+            {3, 1}, {3, 2}, {3, 3}, {4, 2}, {4, 3}};
+
+    // Tambahan preflag per band (baku MPEG-1).
+    static final int[] PRETAB = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            1, 1, 1, 1, 2, 2, 3, 3, 3, 2, 0};
+
+    // Nilai is terbesar tiap tabel Huffman (16..31: 15+linbits).
+    static final int[] MAKS_TABEL = new int[32];
+
+    // Band asli (0..21) tiap garis, per indeks fs.
+    static final int[][] BAND_GARIS = new int[3][576];
+
+    // Ambang mutlak dengar per band (energi garis X, acuan sinus
+    // skala penuh 106 dB SPL supaya nada pelan tetap terjaga),
+    // per indeks fs. Rumus ATH Terhardt di frekuensi tengah band.
+    static final double[][] ATH_BAND = new double[3][22];
+
+    // 2^(i/16) untuk faktor kuantisasi tanpa Math.pow berulang.
+    static final float[] POW2_16 = new float[16];
+
+    static {
+        int[] maksDasar = {0, 1, 2, 2, 0, 3, 3, 5, 5, 5, 7, 7, 7, 15, 0, 15};
+        System.arraycopy(maksDasar, 0, MAKS_TABEL, 0, 16);
+        int[] lin16 = {1, 2, 3, 4, 6, 8, 10, 13};
+        int[] lin24 = {4, 5, 6, 7, 8, 9, 11, 13};
+        for (int i = 0; i < 8; i++) {
+            MAKS_TABEL[16 + i] = 15 + (1 << lin16[i]) - 1;
+            MAKS_TABEL[24 + i] = 15 + (1 << lin24[i]) - 1;
+        }
+        int[] fss = {44100, 48000, 32000};
+        for (int idx = 0; idx < 3; idx++) {
+            for (int band = 0; band < 22; band++) {
+                for (int i = BATAS_BAND[idx][band];
+                     i < BATAS_BAND[idx][band + 1]; i++)
+                    BAND_GARIS[idx][i] = band;
+                double f = (BATAS_BAND[idx][band]
+                        + BATAS_BAND[idx][band + 1]) / 2.0
+                        * fss[idx] / 1152.0;
+                double fk = Math.max(0.02, f / 1000.0);
+                double ath = 3.64 * Math.pow(fk, -0.8)
+                        - 6.5 * Math.exp(-0.6 * (fk - 3.3) * (fk - 3.3))
+                        + 0.001 * fk * fk * fk * fk;
+                ATH_BAND[idx][band] = Math.pow(10, (ath - 106) / 10.0);
+            }
+        }
+        for (int i = 0; i < 16; i++)
+            POW2_16[i] = (float) Math.pow(2, i / 16.0);
+    }
+
+    /** 2^(e16/16) cepat dari tabel. */
+    static float pow2per16(int e16) {
+        return Math.scalb(POW2_16[e16 & 15], e16 >> 4);
+    }
+
     // is^(4/3) untuk semua is yang bisa ditulis linbits.
     static final double[] PANGKAT43 = new double[8208];
 
     static {
         for (int i = 0; i < PANGKAT43.length; i++) PANGKAT43[i] = Math.pow(i, 4.0 / 3);
+    }
+
+    // Ambang pembulatan is dalam ranah q=is^(3/4): q di atas
+    // AMBANG_Q[v] lebih dekat ke v+1 daripada v sesudah dekode.
+    static final float[] AMBANG_Q = new float[8208];
+
+    static {
+        for (int v = 0; v < AMBANG_Q.length - 1; v++)
+            AMBANG_Q[v] = (float) Math.pow(
+                    (PANGKAT43[v] + PANGKAT43[v + 1]) / 2, 0.75);
+        AMBANG_Q[AMBANG_Q.length - 1] = Float.MAX_VALUE;
     }
 
     // Tabel Huffman 1 (konstanta baku MPEG Table B.7), indeks x*16+y, nilai (kode<<5)|panjang
@@ -277,15 +406,19 @@ abstract class MesinMp3Dasar {
     // Kuantisasi satu granule satu kanal.
     // ------------------------------------------------------------------
     static final class HasilGranul {
-        int[] is;                 // 576 nilai terkuantisasi bertanda
+        int[] is = new int[576];  // 576 nilai terkuantisasi bertanda
         int[] sf = new int[21];   // scalefactor band 0..20
         int globalGain;
+        int kompresSf = KOMPRES_SF;
+        int skalaSf;              // scalefac_scale 0/1
+        int preflag;
+        int bitSf = BIT_SF;       // bit scalefactor menurut kompresSf
         int bigValues;
         int count1Quad;
         int[] tabel = {1, 1, 1};  // table_select tiga region
         int count1Select;
         int bitHuffman;
-        int part23() { return BIT_SF + bitHuffman; }
+        int part23() { return bitSf + bitHuffman; }
     }
 
     /** Info MP3 hasil enkode, untuk uji dan laporan. */

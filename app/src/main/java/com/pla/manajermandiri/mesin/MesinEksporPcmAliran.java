@@ -42,51 +42,127 @@ public final class MesinEksporPcmAliran {
         for (int i = 7; i >= 0; i--) o.write((int) (v >> (8 * i)) & 0xFF);
     }
 
-    /** Satu sampel sesuai bit/endian, sama persis penulis lama. */
-    private static void sampel(OutputStream o, float v, int bit,
-                               boolean be, boolean delapanTakBertanda)
-            throws IOException {
-        double c = Math.max(-1, Math.min(1, v));
-        if (bit == -32) {
-            int x = Float.floatToIntBits((float) c);
-            if (be) be32(o, x & 0xFFFFFFFFL); else le32(o, x & 0xFFFFFFFFL);
-            return;
-        }
-        if (bit == -64) {
-            long x = Double.doubleToLongBits(c);
-            if (be) be64(o, x); else le64(o, x);
-            return;
-        }
-        if (bit == 8) {
-            o.write(delapanTakBertanda
-                    ? (int) Math.round((c + 1) * 127.5)
-                    : (int) Math.round(c * 127) & 0xFF);
-            return;
-        }
-        long skala = (1L << (bit - 1)) - 1;
-        long s = Math.round(c * skala);
-        int bytePer = bit / 8;
-        if (be) {
-            for (int i = bytePer - 1; i >= 0; i--)
-                o.write((int) (s >> (8 * i)) & 0xFF);
-        } else {
-            for (int i = 0; i < bytePer; i++)
-                o.write((int) (s >> (8 * i)) & 0xFF);
-        }
-    }
-
+    /** Sampel dialirkan blok demi blok: satu blok 8192 frame
+     * dibaca sekali lalu dikonversi ke satu buffer byte besar dan
+     * ditulis sekali (bukan OutputStream.write per byte, yang
+     * membuat WAV lagu panjang lambat). Konversi per format
+     * dipilih SEKALI di luar lingkaran sampel; jepit/pembulatan/
+     * urutan byte sama persis penulis lama, jadi byte hasil
+     * identik untuk semua format PCM (WAV/AIFF/AU/CAF/W64/VOC,
+     * 8/16/24/32-bit dan float 32/64, LE/BE). Memori tetap:
+     * buffer float 64 KB + buffer byte maks 128 KB (64-bit),
+     * berapa pun panjang lagu. */
     private static void aliranSampel(MesinSumberPcm.Sumber s, OutputStream o,
                                      int bit, boolean be,
                                      boolean delapanTakBertanda,
                                      MesinSumberPcm.Kemajuan kemajuan)
             throws IOException {
-        float[] buf = new float[8192 * 2];
+        final int blok = 8192;
+        float[] buf = new float[blok * 2];
+        int bytePer = Math.abs(bit) / 8;
+        byte[] keluar = new byte[blok * 2 * bytePer];
+        long skala = bit > 8 ? (1L << (bit - 1)) - 1 : 0;
         long total = s.totalFrame(), pos = 0;
         while (pos < total) {
-            int n = s.baca(pos, buf, 8192);
+            int n = s.baca(pos, buf, blok);
             if (n <= 0) break;
-            for (int i = 0; i < n * 2; i++)
-                sampel(o, buf[i], bit, be, delapanTakBertanda);
+            int sampel = n * 2, j = 0;
+            if (bit == 8) {
+                if (delapanTakBertanda) {
+                    for (int i = 0; i < sampel; i++) {
+                        double c = Math.max(-1, Math.min(1, buf[i]));
+                        keluar[j++] = (byte) Math.round((c + 1) * 127.5);
+                    }
+                } else {
+                    for (int i = 0; i < sampel; i++) {
+                        double c = Math.max(-1, Math.min(1, buf[i]));
+                        keluar[j++] = (byte) Math.round(c * 127);
+                    }
+                }
+            } else if (bit == -32) {
+                for (int i = 0; i < sampel; i++) {
+                    double c = Math.max(-1, Math.min(1, buf[i]));
+                    int x = Float.floatToIntBits((float) c);
+                    if (be) {
+                        keluar[j++] = (byte) (x >> 24);
+                        keluar[j++] = (byte) (x >> 16);
+                        keluar[j++] = (byte) (x >> 8);
+                        keluar[j++] = (byte) x;
+                    } else {
+                        keluar[j++] = (byte) x;
+                        keluar[j++] = (byte) (x >> 8);
+                        keluar[j++] = (byte) (x >> 16);
+                        keluar[j++] = (byte) (x >> 24);
+                    }
+                }
+            } else if (bit == -64) {
+                for (int i = 0; i < sampel; i++) {
+                    double c = Math.max(-1, Math.min(1, buf[i]));
+                    long x = Double.doubleToLongBits(c);
+                    if (be) {
+                        for (int b = 7; b >= 0; b--)
+                            keluar[j++] = (byte) (x >> (8 * b));
+                    } else {
+                        for (int b = 0; b < 8; b++)
+                            keluar[j++] = (byte) (x >> (8 * b));
+                    }
+                }
+            } else if (bytePer == 2) {
+                for (int i = 0; i < sampel; i++) {
+                    double c = Math.max(-1, Math.min(1, buf[i]));
+                    long v = Math.round(c * skala);
+                    if (be) {
+                        keluar[j++] = (byte) (v >> 8);
+                        keluar[j++] = (byte) v;
+                    } else {
+                        keluar[j++] = (byte) v;
+                        keluar[j++] = (byte) (v >> 8);
+                    }
+                }
+            } else if (bytePer == 3) {
+                for (int i = 0; i < sampel; i++) {
+                    double c = Math.max(-1, Math.min(1, buf[i]));
+                    long v = Math.round(c * skala);
+                    if (be) {
+                        keluar[j++] = (byte) (v >> 16);
+                        keluar[j++] = (byte) (v >> 8);
+                        keluar[j++] = (byte) v;
+                    } else {
+                        keluar[j++] = (byte) v;
+                        keluar[j++] = (byte) (v >> 8);
+                        keluar[j++] = (byte) (v >> 16);
+                    }
+                }
+            } else if (bytePer == 4) { // 32-bit bulat
+                for (int i = 0; i < sampel; i++) {
+                    double c = Math.max(-1, Math.min(1, buf[i]));
+                    long v = Math.round(c * skala);
+                    if (be) {
+                        keluar[j++] = (byte) (v >> 24);
+                        keluar[j++] = (byte) (v >> 16);
+                        keluar[j++] = (byte) (v >> 8);
+                        keluar[j++] = (byte) v;
+                    } else {
+                        keluar[j++] = (byte) v;
+                        keluar[j++] = (byte) (v >> 8);
+                        keluar[j++] = (byte) (v >> 16);
+                        keluar[j++] = (byte) (v >> 24);
+                    }
+                }
+            } else { // bit tak lazim: jalur umum persis lama
+                for (int i = 0; i < sampel; i++) {
+                    double c = Math.max(-1, Math.min(1, buf[i]));
+                    long v = Math.round(c * skala);
+                    if (be) {
+                        for (int b = bytePer - 1; b >= 0; b--)
+                            keluar[j++] = (byte) (v >> (8 * b));
+                    } else {
+                        for (int b = 0; b < bytePer; b++)
+                            keluar[j++] = (byte) (v >> (8 * b));
+                    }
+                }
+            }
+            o.write(keluar, 0, j);
             pos += n;
             if (kemajuan != null && total > 0)
                 kemajuan.lapor((int) (pos * 100 / total));

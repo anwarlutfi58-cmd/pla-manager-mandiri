@@ -316,6 +316,201 @@ final class UjiMesinEksporAliran {
                         && Math.sqrt(bedaNada / nNada) > 0.05,
                 "bunyi kirim audio berbeda dari kirim APK rms beda "
                         + Math.sqrt(bedaNada / nNada));
+        ujiJalurCepat(dir);
+    }
+
+    /** Jalur cepat netral + penulis PCM blok + resample jendela:
+     * hasil identik pipa render lama, format PCM utuh, persen
+     * monoton sampai 100. */
+    static void ujiJalurCepat(File dir) throws Exception {
+        int fs = 44100;
+        // Parameter netral: bawaan dan nilai terbukti tidak
+        // bekerja netral; alat aktif apa pun tidak netral.
+        cek(MesinSumberPcm.parameterNetral(new MesinAliran.Parameter()),
+                "parameter bawaan netral");
+        MesinAliran.Parameter p = new MesinAliran.Parameter();
+        p.volumeAktif = true; p.volumePersen = 100;
+        p.eqAktif = true; p.widenerAktif = true;
+        p.midPersen = 100; p.sidePersen = 100; p.sox = true;
+        cek(MesinSumberPcm.parameterNetral(p),
+                "nilai netral terbukti tetap jalur cepat");
+        p = new MesinAliran.Parameter(); p.lebarAktif = true;
+        p.lebarPersen = 100;
+        cek(!MesinSumberPcm.parameterNetral(p),
+                "lebar aktif bukan netral");
+        p = new MesinAliran.Parameter(); p.gemaAktif = true;
+        p.ukuranRuangan = 0;
+        cek(!MesinSumberPcm.parameterNetral(p),
+                "gema aktif (ekor) bukan netral");
+        p = new MesinAliran.Parameter(); p.tempo = 1.0001;
+        cek(!MesinSumberPcm.parameterNetral(p),
+                "tempo bukan 1 bukan netral");
+        p = new MesinAliran.Parameter(); p.targetFs = 48000;
+        cek(!MesinSumberPcm.parameterNetral(p),
+                "targetFs bukan netral");
+
+        // Langsung netral identik bit dengan render lama + gain
+        // langit, untuk puncak di bawah/di atas langit dan
+        // NaN/Inf/-0.0.
+        for (int kasus = 0; kasus < 3; kasus++) {
+            float[] sumber = new float[fs * 3 * 2];
+            double skala = kasus == 0 ? 0.6 : 1.9;
+            for (int i = 0; i < fs * 3; i++) {
+                double t = i / (double) fs;
+                sumber[i * 2] = (float) (skala * 0.4
+                        * Math.sin(2 * Math.PI * 440 * t));
+                sumber[i * 2 + 1] = (float) (skala * 0.3
+                        * Math.sin(2 * Math.PI * 660 * t));
+            }
+            if (kasus == 2) {
+                sumber[100] = Float.NaN;
+                sumber[201] = Float.POSITIVE_INFINITY;
+                sumber[302] = -0.0f;
+            }
+            MesinAliran aliran = new MesinAliran(
+                    MesinSumberPcm.dariArray(sumber), fs);
+            aliran.aturParameter(new MesinAliran.Parameter());
+            aliran.mulaiDari(0);
+            MesinSumberPcm.BerkasMentah mentah =
+                    new MesinSumberPcm.BerkasMentah(
+                            new File(dir, "netral-" + kasus + ".raw"));
+            mentah.mulaiTulis();
+            float[] buf = new float[8192 * 2];
+            while (true) {
+                int n = aliran.isiBlok(buf, 8192);
+                if (n <= 0) break;
+                mentah.tulis(buf, n);
+            }
+            mentah.selesaiTulis();
+            double[] pr = MesinSumberPcm.puncakRms(mentah);
+            double gain = pr[0] > MesinAudio.LANGIT_AMAN
+                    ? MesinAudio.LANGIT_AMAN / pr[0] : 1;
+            MesinSumberPcm.Sumber lama =
+                    MesinSumberPcm.gain(mentah, gain);
+            MesinSumberPcm.Sumber cepat =
+                    MesinSumberPcm.langsungNetral(sumber);
+            boolean identik = lama.totalFrame() == cepat.totalFrame();
+            float[] a = new float[8192 * 2], b = new float[8192 * 2];
+            long pos = 0;
+            while (identik && pos < lama.totalFrame()) {
+                int na = lama.baca(pos, a, 8192);
+                int nb = cepat.baca(pos, b, 8192);
+                if (na != nb || na <= 0) { identik = false; break; }
+                for (int i = 0; i < na * 2; i++)
+                    if (Float.floatToIntBits(a[i])
+                            != Float.floatToIntBits(b[i]))
+                        identik = false;
+                pos += na;
+            }
+            for (long i = 0; identik && i < lama.totalFrame() * 2;
+                    i += 997)
+                identik = Float.floatToIntBits(lama.sampel(i))
+                        == Float.floatToIntBits(cepat.sampel(i));
+            cek(identik, "langsung netral identik render lama kasus "
+                    + kasus);
+            mentah.tutup();
+        }
+
+        // Penulis PCM blok: semua format/bit utuh + persen
+        // monoton sampai 100, sampel tepi terjepit benar.
+        float[] tepi = {-1, 1, 0, -0.0f, Float.NaN, 2, -2, 0.5f};
+        float[] sumber = new float[20000 * 2];
+        java.util.Random acak = new java.util.Random(42);
+        for (int i = 0; i < sumber.length; i++)
+            sumber[i] = i < tepi.length ? tepi[i]
+                    : acak.nextFloat() * 2.4f - 1.2f;
+        int[] bits = {8, 16, 24, 32, -32, -64};
+        for (int bit : bits) {
+            int bytePer = Math.abs(bit) / 8;
+            long data = 20000L * 2 * bytePer;
+            java.util.List<Integer> persen = new java.util.ArrayList<>();
+            MesinSumberPcm.Kemajuan k = persen::add;
+            File wav = new File(dir, "pcm.wav");
+            MesinEksporPcmAliran.tulisWav(
+                    MesinSumberPcm.dariArray(sumber), fs, bit, wav, k);
+            cek(wav.length() == 44 + data,
+                    "WAV blok bit " + bit + " ukuran " + wav.length());
+            boolean monoton = !persen.isEmpty()
+                    && persen.get(persen.size() - 1) == 100;
+            for (int i = 1; i < persen.size(); i++)
+                monoton &= persen.get(i) >= persen.get(i - 1);
+            cek(monoton, "WAV blok bit " + bit + " persen monoton 100");
+            File aiff = new File(dir, "pcm.aiff");
+            MesinEksporPcmAliran.tulisAiff(
+                    MesinSumberPcm.dariArray(sumber), fs, bit, aiff, null);
+            cek(aiff.length() >= data, "AIFF blok bit " + bit + " utuh");
+            File au = new File(dir, "pcm.au");
+            MesinEksporPcmAliran.tulisAu(
+                    MesinSumberPcm.dariArray(sumber), fs, bit, au, null);
+            cek(au.length() == 24 + data, "AU blok bit " + bit + " utuh");
+            File caf = new File(dir, "pcm.caf");
+            MesinEksporPcmAliran.tulisCaf(
+                    MesinSumberPcm.dariArray(sumber), fs, bit, caf, null);
+            cek(caf.length() == 68 + data,
+                    "CAF blok bit " + bit + " utuh");
+            File w64 = new File(dir, "pcm.w64");
+            MesinEksporPcmAliran.tulisW64(
+                    MesinSumberPcm.dariArray(sumber), fs, bit, w64, null);
+            cek(w64.length() >= 104 + data,
+                    "W64 blok bit " + bit + " utuh");
+            if (bit == 8 || bit == 16) {
+                File voc = new File(dir, "pcm.voc");
+                MesinEksporPcmAliran.tulisVoc(
+                        MesinSumberPcm.dariArray(sumber), fs, bit,
+                        voc, null);
+                cek(voc.length() == 43 + data,
+                        "VOC blok bit " + bit + " utuh " + voc.length());
+            }
+        }
+
+        // Resample jendela identik rumus kubik per sampel lama.
+        float[] acakSumber = new float[50000 * 2];
+        for (int i = 0; i < acakSumber.length; i++)
+            acakSumber[i] = acak.nextFloat() * 1.6f - 0.8f;
+        int[][] pasangan = {{44100, 48000}, {48000, 44100},
+                {44100, 8000}, {8000, 44100}};
+        for (int[] pasang : pasangan) {
+            MesinSumberPcm.BerkasMentah tujuan =
+                    new MesinSumberPcm.BerkasMentah(
+                            new File(dir, "laju-uji.raw"));
+            MesinSumberPcm.resampleKeBerkas(
+                    MesinSumberPcm.dariArray(acakSumber),
+                    pasang[0], pasang[1], tujuan, null);
+            long totalKe = Math.round(50000.0 * pasang[1] / pasang[0]);
+            boolean identik = tujuan.totalFrame() == totalKe;
+            double langkah = pasang[0] / (double) pasang[1];
+            for (long i = 0; identik && i < totalKe; i += 733) {
+                double posS = i * langkah;
+                long utuh = (long) Math.floor(posS);
+                double pecah = posS - utuh;
+                for (int c = 0; c < 2; c++) {
+                    double[] y = new double[4];
+                    for (int j = 0; j < 4; j++) {
+                        long fr = utuh - 1 + j;
+                        y[j] = fr < 0 || fr >= 50000 ? 0
+                                : acakSumber[(int) fr * 2 + c];
+                    }
+                    double c1 = 0.5 * (y[2] - y[0]);
+                    double c2 = y[0] - 2.5 * y[1] + 2 * y[2]
+                            - 0.5 * y[3];
+                    double c3 = 0.5 * (y[3] - y[0])
+                            + 1.5 * (y[1] - y[2]);
+                    float harap = (float) (((c3 * pecah + c2) * pecah
+                            + c1) * pecah + y[1]);
+                    identik &= Float.floatToIntBits(harap)
+                            == Float.floatToIntBits(
+                                    tujuan.sampel(i * 2 + c));
+                }
+            }
+            cek(identik, "resample jendela identik " + pasang[0]
+                    + "->" + pasang[1]);
+            tujuan.tutup();
+        }
+        double[] prArray = MesinSumberPcm.puncakRmsArray(acakSumber);
+        double[] prAliran = MesinSumberPcm.puncakRms(
+                MesinSumberPcm.dariArray(acakSumber));
+        cek(prArray[0] == prAliran[0] && prArray[1] == prAliran[1],
+                "puncakRmsArray identik puncakRms aliran");
     }
 
     /** Bukti batas memori rendah: jalankan dengan -Xmx64m. */

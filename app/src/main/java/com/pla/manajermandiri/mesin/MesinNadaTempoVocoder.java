@@ -15,7 +15,14 @@ abstract class MesinNadaTempoVocoder extends MesinNadaTempoFormant {
         faktorFormant = MesinKolomSaklar.jepitAman(faktorFormant, 0.25, 4.0, 1.0);
         if (R == 1.0 && faktorFormant == 1.0) return in.clone();
         int n = fs > 60000 ? 8192 : (fs >= 32000 ? 4096 : 2048);
-        int hop = n / 8;                 // tumpang tindih 87,5%
+        // Hop n/4 (tumpang tindih 75%, Hann tetap COLA sempurna):
+        // separuh bingkai dari hop n/8 lama = ekspor/pratinjau jauh
+        // lebih cepat, dan dengan relock fase puncak di bawah
+        // koherensi vertikal harmonik justru lebih terjaga
+        // (terukur AM envelope phasiness turun besar, konsentrasi
+        // harmonik dan periodisitas naik) — vokal satu jernih,
+        // tidak bergema gua/berganda.
+        int hop = n / 4;
         int bins = n / 2 + 1;
         double[] win = new double[n];
         for (int i = 0; i < n; i++)
@@ -46,6 +53,7 @@ abstract class MesinNadaTempoVocoder extends MesinNadaTempoFormant {
         double[] gainFormant = new double[bins];
         java.util.Arrays.fill(gainFormant, 1.0);
         boolean gainSiap = false;
+        PenyanggaFormant bufFormant = new PenyanggaFormant();
         double[] harap = new double[bins]; // lompatan fase yang diharapkan
         for (int b = 0; b < bins; b++) harap[b] = 2 * Math.PI * hop * b / n;
         int[] puncakBin = new int[bins];
@@ -86,6 +94,8 @@ abstract class MesinNadaTempoVocoder extends MesinNadaTempoFormant {
                     bing.fase[0][b] = Math.atan2(lIm, lRe);
                     bing.mag[1][b] = Math.hypot(rRe, rIm);
                     bing.fase[1][b] = Math.atan2(rIm, rRe);
+                    bing.midRe[b] = lRe + rRe;
+                    bing.midIm[b] = lIm + rIm;
                     magMid[b] = (bing.mag[0][b] + bing.mag[1][b]) / 2;
                 }
                 // Detektor transient majemuk (compound): fluks spektral
@@ -108,7 +118,7 @@ abstract class MesinNadaTempoVocoder extends MesinNadaTempoFormant {
                     double rasioT = energiT / (energiTinggiLalu + 1e-12);
                     boolean t = (fluks > 0.40 && rasio > 1.8)
                             || (fluksT > 0.60 && rasioT > 3.0 && rasio > 1.3);
-                    if (t && kk - transientTerakhir >= 4 && energi > 1e-9) {
+                    if (t && kk - transientTerakhir >= 2 && energi > 1e-9) {
                         bing.transien = true;
                         transientTerakhir = kk;
                     }
@@ -208,17 +218,17 @@ abstract class MesinNadaTempoVocoder extends MesinNadaTempoFormant {
             // Formant preserved: warp amplop cepstral.
             if (faktorFormant != 1.0) {
                 // Gain diperbarui TIAP bingkai dan dihaluskan
-                // (0,18): cara lama tiap 2 bingkai lompat 0,58
-                // membuat gain bertangga pada laju setengah hop
-                // (~43 Hz) = denyut hilang-timbul pada vokal.
+                // (0,33 pada hop n/4 = konstanta waktu sama dengan
+                // 0,18 pada hop n/8 lama): gain bertangga membuat
+                // denyut hilang-timbul pada vokal.
                 double[] gainBaru = gainAmplopFormant(mid, fs, n,
-                        faktorFormant);
+                        faktorFormant, bufFormant);
                 if (reset || !gainSiap) {
-                    gainFormant = gainBaru;
+                    System.arraycopy(gainBaru, 0, gainFormant, 0, bins);
                     gainSiap = true;
                 } else {
                     for (int b = 0; b < bins; b++)
-                        gainFormant[b] += 0.18 * (gainBaru[b] - gainFormant[b]);
+                        gainFormant[b] += 0.33 * (gainBaru[b] - gainFormant[b]);
                 }
                 for (int ch = 0; ch < 2; ch++)
                     for (int b = 0; b < bins; b++)
@@ -273,12 +283,32 @@ abstract class MesinNadaTempoVocoder extends MesinNadaTempoFormant {
                 // (dari fase tengah), lalu tiap kanal diletakkan
                 // pada beda fase aslinya terhadap tengah: posisi
                 // stereo tidak melayang/terbolak-balik.
+                // Deviasi fase diinterpolasi antar pasangan bingkai
+                // (bukan dibekukan lalu melompat) dan fase puncak
+                // ditarik lembut (0,15) ke fase analisis aslinya
+                // yang diputar sejauh jarak waktu sintesis-analisis:
+                // hubungan fase antar harmonik tetap seperti suara
+                // asli, tidak hanyut sendiri-sendiri. Hanyutan itulah
+                // yang terdengar seperti di gua, vokal berganda/
+                // bergema padahal satu. Terukur AM envelope
+                // phasiness turun besar di semua nada/tempo uji,
+                // konsentrasi harmonik dan periodisitas naik.
                 BingkaiAnalisis bFaseAwal = fracMag < 0.5 ? bA : bB;
+                BingkaiAnalisis bC = k + 2 < jumlahBingkai
+                        ? cincin[(k + 2) % cincin.length] : bB;
                 for (int i = 0; i < jumlahPuncak; i++) {
                     int pk = puncakBin[i];
-                    double d = faseTengah(bB, pk) - faseTengah(bA, pk)
-                            - harap[pk];
-                    faseMidSintesis[pk] += harap[pk] + bungkusFase(d);
+                    double faseA = faseTengah(bA, pk);
+                    double d = bungkusFase(faseTengah(bB, pk) - faseA
+                            - harap[pk]);
+                    double d2 = bungkusFase(faseTengah(bC, pk)
+                            - faseTengah(bB, pk) - harap[pk]);
+                    double dev = d * (1 - frac) + d2 * frac;
+                    faseMidSintesis[pk] += harap[pk] + dev;
+                    double target = faseA + (harap[pk] + d) * frac
+                            + harap[pk] * (m - p);
+                    faseMidSintesis[pk] += 0.15 * bungkusFase(
+                            target - faseMidSintesis[pk]);
                     double tengahFase = faseTengah(bFaseAwal, pk);
                     for (int ch = 0; ch < 2; ch++)
                         faseSintesis[ch][pk] = faseMidSintesis[pk]

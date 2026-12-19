@@ -51,6 +51,13 @@ final class MesinAliranEfek extends MesinAliranDasar {
     private double envLimiter, gainLimiter = 1;
     private final Gema gemaRuangan, gemaUtama;
     private double panKiri = 1, panKanan = 1;
+    // Pelebar stereo: pembangkit side terdekorelasi dari mid
+    // (rantai allpass + highpass) + taksiran energi mid/side
+    // untuk kompensasi RMS. Hanya bekerja saat pengguna
+    // mengaktifkan lebar/enhancer/widener yang melebar.
+    private final double[] apX = new double[3], apY = new double[3];
+    private final Biquad hpLebar;
+    private double envMidLebar, envSideLebar, gainLebarComp = 1;
     private double envLoud, gainLoud = 1, puncakTerlihat = 0, gainPeak = 1;
     private final GarisTunda tundaEko;
     private double fase3d;
@@ -66,6 +73,7 @@ final class MesinAliranEfek extends MesinAliranDasar {
         gemaUtama = new Gema(fs);
         for (int i = 0; i < 16; i++) eq[i] = new SaringanStereo();
         for (int i = 0; i < 5; i++) xo[i] = new SaringanStereo();
+        hpLebar = Biquad.highPass(fs, Math.min(150, fs * 0.02), 0.7071);
     }
 
     void nolkan() {
@@ -83,6 +91,9 @@ final class MesinAliranEfek extends MesinAliranDasar {
         envDeessS = envDeessB = dbDeess = 0;
         gainGate = gainAgc = gainPenstabil = gainBreath = gainLimiter = 1;
         gainVolume = gainLoud = gainPeak = panKiri = panKanan = 1;
+        java.util.Arrays.fill(apX, 0); java.util.Arrays.fill(apY, 0);
+        hpLebar.x1 = hpLebar.x2 = hpLebar.y1 = hpLebar.y2 = 0;
+        envMidLebar = envSideLebar = 0; gainLebarComp = 1;
         java.util.Arrays.fill(envMb, 0);
         java.util.Arrays.fill(phaserX, 0); java.util.Arrays.fill(phaserY, 0);
     }
@@ -478,18 +489,93 @@ final class MesinAliranEfek extends MesinAliranDasar {
         double mid = widener ? jepit(p.midPersen, 0, 200, 100) / 100.0 : 1;
         double side = widener ? jepit(p.sidePersen, 0, 200, 100) / 100.0 : 1;
         if (lebar > 0) side *= 1 + lebar;
+        // Pelebaran sungguhan untuk sumber kurang stereo: M/S
+        // saja tidak bisa melebarkan sumber hampir mono (side
+        // aslinya nyaris nol, dikali berapa pun tetap sempit).
+        // Bila pengguna mengaktifkan lebar/enhancer, atau
+        // widener yang melebar (side di atas 100%, atau mid di
+        // bawah 100% dengan side tidak menyempit), tambahkan
+        // side terdekorelasi yang dibangkitkan dari mid lewat
+        // rantai allpass (besar spektrum utuh, fase menyebar)
+        // + highpass 150 Hz (bass tetap tengah/mono-compat).
+        // Side tambahan ditambah + ke kiri dan - ke kanan,
+        // jadi jumlah mono (L+R)/2 tetap mid persis sebelum
+        // kompensasi level. Tanpa edit stereo yang melebar,
+        // k = 0 dan suara asli tidak disentuh sama sekali;
+        // widener yang menyempit (side di bawah 100%) juga
+        // tidak dibangkitkan side-nya melawan kehendak pengguna.
+        double wGen = lebar;
+        if (widener) {
+            if (side > 1 && lebar == 0) wGen = Math.max(wGen, side - 1);
+            if (mid < 1 && jepit(p.sidePersen, 0, 200, 100) >= 100)
+                wGen = Math.max(wGen, 1 - mid);
+        }
+        double kGen = wGen > 0 ? 0.75 * wGen / (wGen + 0.75) : 0;
+        double targetComp = 1;
+        if (kGen > 0) {
+            // Taksiran energi mid/side berjalan (tetapan waktu
+            // ~0,25 detik) untuk kompensasi RMS: energi sesudah
+            // M/S + side bangkitan dijaga sama dengan energi
+            // sesudah M/S saja, jadi melebarkan tidak membuat
+            // lagu lebih keras/pelan. Sumber yang sudah lebar
+            // nyaris tidak dikompensasi (side aslinya dominan).
+            double sumMid = 0, sumSide = 0;
+            for (int i = 0; i < frame; i++) {
+                double m = (buf[i * 2] + buf[i * 2 + 1]) / 2.0;
+                double s = (buf[i * 2] - buf[i * 2 + 1]) / 2.0;
+                sumMid += m * m; sumSide += s * s;
+            }
+            double blokMid = sumMid / Math.max(1, frame);
+            double blokSide = sumSide / Math.max(1, frame);
+            if (envMidLebar == 0 && envSideLebar == 0) {
+                envMidLebar = blokMid; envSideLebar = blokSide;
+            } else {
+                double alfa = 1 - Math.exp(-frame / (0.25 * fs));
+                envMidLebar += (blokMid - envMidLebar) * alfa;
+                envSideLebar += (blokSide - envSideLebar) * alfa;
+            }
+            double energiMs = mid * mid * envMidLebar
+                    + side * side * envSideLebar;
+            double energiGen = kGen * kGen * envMidLebar;
+            if (energiMs > 0 && energiGen > 0)
+                targetComp = Math.max(0.6, Math.min(1,
+                        Math.sqrt(energiMs / (energiMs + energiGen))));
+        }
         for (int i = 0; i < frame; i++) {
             panKiri += (targetKiri - panKiri) * 0.002;
             panKanan += (targetKanan - panKanan) * 0.002;
             double l = buf[i * 2], r = buf[i * 2 + 1];
-            if (side != 1 || mid != 1) {
-                double m = (l + r) / 2 * mid, s = (l - r) / 2 * side;
+            if (side != 1 || mid != 1 || kGen > 0) {
+                double mAsli = (l + r) / 2, sAsli = (l - r) / 2;
+                double m = mAsli * mid;
+                double s = sAsli * side;
+                if (kGen > 0) s += kGen * sideBangkitan(mAsli);
                 l = m + s; r = m - s;
+            }
+            if (kGen > 0 || gainLebarComp != 1) {
+                gainLebarComp += (targetComp - gainLebarComp) * 0.002;
+                l *= gainLebarComp; r *= gainLebarComp;
             }
             if (p.tukarKanal) { double t = l; l = r; r = t; }
             buf[i * 2] = (float) (l * panKiri);
             buf[i * 2 + 1] = (float) (r * panKanan);
         }
+    }
+
+    /** Side terdekorelasi dari mid: 3 allpass orde-1 berkoefisien
+     * berbeda (fase menyebar menurut frekuensi, besar spektrum
+     * utuh jadi mutu/warna suara terjaga) lalu highpass supaya
+     * bass tidak ikut melebar/bergeser. Keadaan berlanjut antar
+     * blok; hanya dipanggil saat pelebaran aktif. */
+    private static final double[] AP_LEBAR = {0.7, 0.45, -0.4};
+
+    private double sideBangkitan(double mid) {
+        double x = hpLebar.proses((float) mid);
+        for (int s = 0; s < 3; s++) {
+            double y = AP_LEBAR[s] * x + apX[s] - AP_LEBAR[s] * apY[s];
+            apX[s] = x; apY[s] = y; x = y;
+        }
+        return x;
     }
 
     private void loudness(float[] buf, int frame, Parameter p) {

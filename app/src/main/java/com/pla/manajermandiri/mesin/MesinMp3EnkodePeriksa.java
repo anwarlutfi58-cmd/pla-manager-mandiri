@@ -51,9 +51,29 @@ abstract class MesinMp3EnkodePeriksa extends MesinMp3HuffmanKuantisasi {
         long jumlahSampel = pcmStereo.totalFrame();
         if (jumlahSampel == 0) return;
         long jumlahFrame = (jumlahSampel + 1151) / 1152;
+        // Lowpass menurut bitrate: garis di atasnya dinolkan supaya
+        // bit tidak habis untuk derau frekuensi sangat tinggi.
+        // Pada 320 kbps batasnya 21 kHz (nyaris penuh).
+        int potongHz = Math.min(21000, 14000 + kbps * 22);
+        int garisMaks = Math.min(576, potongHz * 1152 / fs);
         Analisis[] analisis = {new Analisis(), new Analisis()};
-        // Sampel subband granule sebelumnya per kanal: [kanal][subband][18]
-        double[][][] subSebelum = new double[2][32][18];
+        // Penyangga dipakai ulang semua frame: memori tetap kecil
+        // berapa pun panjang lagu, tanpa batas buatan durasi.
+        float[] pcmBlok = new float[1152 * 2];
+        float[] pcmSisa = new float[1152 * 2];
+        float[][][] garis = new float[2][2][576];
+        float[][] sub = {new float[32 * 18], new float[32 * 18]};
+        float[][] subSebelum = {new float[32 * 18], new float[32 * 18]};
+        float[] v = new float[36];
+        HasilGranul[][] granul = new HasilGranul[2][2];
+        for (int gr = 0; gr < 2; gr++)
+            for (int ch = 0; ch < 2; ch++) granul[gr][ch] = new HasilGranul();
+        Ruang ruang = new Ruang();
+        PenulisBit bw = new PenulisBit();
+        int[][] anggaran = new int[2][2];
+        double[][] bobot = new double[2][2];
+        int[] ggHint = {190, 190};
+        boolean msSebelum = false;
         int sisaPad = 0;
         for (long frame = 0; frame < jumlahFrame; frame++) {
             // Padding supaya bitrate rata-rata persis.
@@ -64,42 +84,48 @@ abstract class MesinMp3EnkodePeriksa extends MesinMp3HuffmanKuantisasi {
             int byteFrame = dasar + pad;
             int kapasitasBit = (byteFrame - 36) * 8; // header 4 + side info 32
 
+            // Baca satu frame penuh sekaligus (bukan per sampel).
+            long posFrame = frame * 1152;
+            int perlu = (int) Math.min(1152, jumlahSampel - posFrame);
+            int terbaca = pcmStereo.baca(posFrame, pcmBlok, perlu);
+            while (terbaca < perlu) {
+                int n = pcmStereo.baca(posFrame + terbaca, pcmSisa,
+                        perlu - terbaca);
+                if (n <= 0) break;
+                System.arraycopy(pcmSisa, 0, pcmBlok, terbaca * 2, n * 2);
+                terbaca += n;
+            }
+            for (int i = terbaca * 2; i < 1152 * 2; i++) pcmBlok[i] = 0;
+
             // Dua granule, dua kanal: garis MDCT 576 per granule-kanal.
-            double[][][] garis = new double[2][2][576];
-            double[][] energi = new double[2][2];
             for (int gr = 0; gr < 2; gr++) {
-                // Sampel subband granule ini: [kanal][subband][18]
-                double[][][] sub = new double[2][32][18];
                 for (int t = 0; t < 18; t++) {
-                    double[][] x = new double[2][32];
-                    for (int i = 0; i < 32; i++) {
-                        long pos = frame * 1152 + gr * 576 + t * 32 + i;
-                        if (pos < jumlahSampel) {
-                            x[0][i] = pcmStereo.sampel(pos * 2);
-                            x[1][i] = pcmStereo.sampel(pos * 2 + 1);
-                        }
-                    }
-                    for (int ch = 0; ch < 2; ch++) {
-                        double[] s = analisis[ch].blok(x[ch]);
-                        for (int k = 0; k < 32; k++) sub[ch][k][t] = s[k];
-                    }
+                    int off = (gr * 576 + t * 32) * 2;
+                    analisis[0].blok(pcmBlok, off, sub[0], t);
+                    analisis[1].blok(pcmBlok, off + 1, sub[1], t);
                 }
                 for (int ch = 0; ch < 2; ch++) {
-                    double[] X = garis[gr][ch];
-                    for (int k = 0; k < 32; k++) {
-                        double[] v = new double[36];
-                        for (int n = 0; n < 18; n++) v[n] = subSebelum[ch][k][n];
-                        for (int n = 0; n < 18; n++) v[18 + n] = sub[ch][k][n];
+                    float[] X = garis[gr][ch];
+                    java.util.Arrays.fill(X, 0);
+                    // Subband jauh di atas lowpass tidak perlu MDCT
+                    // (hasilnya dinolkan; margin untuk alias comp).
+                    int subMaks = Math.min(32, (garisMaks + 54) / 18);
+                    for (int k = 0; k < subMaks; k++) {
+                        for (int n = 0; n < 18; n++)
+                            v[n] = subSebelum[ch][k * 18 + n];
+                        for (int n = 0; n < 18; n++)
+                            v[18 + n] = sub[ch][k * 18 + n];
                         // Inversi frekuensi: dekoder menegasikan sampel
                         // ganjil subband ganjil, enkoder mendahuluinya.
                         if (k % 2 == 1)
                             for (int n = 1; n < 36; n += 2) v[n] = -v[n];
-                        for (int line = 0; line < 18; line++) {
-                            double tot = 0;
-                            for (int n = 0; n < 36; n++)
-                                tot += JENDELA[n] * v[n] * KERNEL[n][line];
-                            // Bagi gain sintesis IMDCT dekoder (36/4 = 9).
-                            X[k * 18 + line] = tot / 9.0;
+                        int dasarGaris = k * 18;
+                        for (int n = 0; n < 36; n++) {
+                            float vn = v[n];
+                            if (vn == 0) continue;
+                            float[] wk = WK[n];
+                            for (int line = 0; line < 18; line++)
+                                X[dasarGaris + line] += vn * wk[line];
                         }
                     }
                     // Kompensasi invers alias-reduction dekoder.
@@ -109,42 +135,110 @@ abstract class MesinMp3EnkodePeriksa extends MesinMp3HuffmanKuantisasi {
                             double cs = 1 / Math.sqrt(1 + c * c);
                             double ca = c * cs;
                             int ia = sb * 18 + 17 - i, ib = (sb + 1) * 18 + i;
-                            double a = X[ia], b = X[ib];
-                            X[ia] = a * cs + b * ca;
-                            X[ib] = b * cs - a * ca;
+                            float a = X[ia], b = X[ib];
+                            X[ia] = (float) (a * cs + b * ca);
+                            X[ib] = (float) (b * cs - a * ca);
                         }
                     }
-                    double e = 0;
-                    for (double v : X) e += v * v;
-                    energi[gr][ch] = e;
+                    for (int i = garisMaks; i < 576; i++) X[i] = 0;
                 }
+                float[][] tukar = subSebelum;
                 subSebelum = sub;
+                sub = tukar;
             }
 
-            // Anggaran bit per granule-kanal menurut energi.
-            int[][] anggaran = new int[2][2];
+            // MS joint stereo bila kanal sisi jauh lebih kecil dari
+            // tengah: bit sisi yang hemat pindah ke tengah. Posisi
+            // stereo tidak berubah (transformasi persis dibalik
+            // dekoder). Bila tidak menguntungkan, stereo biasa.
+            double energiTengah = 0, energiSisi = 0;
+            for (int gr = 0; gr < 2; gr++) {
+                double silang = 0, eL = 0, eR = 0;
+                float[] L = garis[gr][0], R = garis[gr][1];
+                for (int i = 0; i < 576; i++) {
+                    silang += (double) L[i] * R[i];
+                    eL += (double) L[i] * L[i];
+                    eR += (double) R[i] * R[i];
+                }
+                energiTengah += (eL + eR + 2 * silang) / 2;
+                energiSisi += (eL + eR - 2 * silang) / 2;
+            }
+            // Histeresis supaya mode tidak berganti tiap frame;
+            // dua frame pertama wajib sama mode karena pembaca
+            // MP3 (mis. ffmpeg) membuang frame pertama bila mode
+            // frame kedua berbeda.
+            boolean ms;
+            if (frame == 1) {
+                ms = msSebelum;
+            } else if (frame > 1 && msSebelum) {
+                ms = energiTengah > 0
+                        && energiSisi < energiTengah * 0.8;
+            } else {
+                ms = energiTengah > 0
+                        && energiSisi < energiTengah * 0.5;
+            }
+            msSebelum = ms;
+            if (ms) {
+                float inv = 0.70710678f;
+                for (int gr = 0; gr < 2; gr++) {
+                    float[] L = garis[gr][0], R = garis[gr][1];
+                    for (int i = 0; i < 576; i++) {
+                        float l = L[i], r = R[i];
+                        L[i] = (l + r) * inv;
+                        R[i] = (l - r) * inv;
+                    }
+                }
+            }
+
+            // Anggaran bit per granule-kanal menurut perkiraan
+            // kebutuhan (entropi di atas ambang masking), dengan
+            // lantai kecil supaya granule pelan tidak kelaparan.
             double jumlahBobot = 0;
-            double[][] bobot = new double[2][2];
             for (int gr = 0; gr < 2; gr++)
                 for (int ch = 0; ch < 2; ch++) {
-                    bobot[gr][ch] = Math.sqrt(energi[gr][ch]) + 1e-9;
+                    bobot[gr][ch] = bobotKebutuhan(garis[gr][ch],
+                            batas, idxFs, ruang);
                     jumlahBobot += bobot[gr][ch];
                 }
-            int dasarAnggaran = Math.min(90, kapasitasBit / 4);
+            int dasarAnggaran = Math.min(60, kapasitasBit / 8);
             int sisaAnggaran = kapasitasBit - 4 * dasarAnggaran;
+            int terpakai = 0;
+            for (int gr = 0; gr < 2; gr++)
+                for (int ch = 0; ch < 2; ch++) {
+                    anggaran[gr][ch] = dasarAnggaran + (int) Math.round(
+                            sisaAnggaran * bobot[gr][ch] / jumlahBobot);
+                    // part2_3 hanya 12 bit.
+                    anggaran[gr][ch] = Math.min(anggaran[gr][ch], 4000);
+                    terpakai += anggaran[gr][ch];
+                }
+            // Kelebihan karena pembulatan/batas dipangkas dari yang
+            // anggarannya terbesar supaya total tidak melampaui frame.
+            while (terpakai > kapasitasBit) {
+                int grM = 0, chM = 0;
+                for (int gr = 0; gr < 2; gr++)
+                    for (int ch = 0; ch < 2; ch++)
+                        if (anggaran[gr][ch] > anggaran[grM][chM]) {
+                            grM = gr; chM = ch;
+                        }
+                int kurang = Math.min(terpakai - kapasitasBit,
+                        anggaran[grM][chM] - 24);
+                if (kurang <= 0) break;
+                anggaran[grM][chM] -= kurang;
+                terpakai -= kurang;
+            }
+
             for (int gr = 0; gr < 2; gr++)
                 for (int ch = 0; ch < 2; ch++)
-                    anggaran[gr][ch] = dasarAnggaran
-                            + (int) (sisaAnggaran * bobot[gr][ch] / jumlahBobot);
+                    ggHint[ch] = kuantisasi(garis[gr][ch], batas, idxFs,
+                            anggaran[gr][ch], granul[gr][ch], ruang,
+                            ggHint[ch]);
 
-            HasilGranul[][] granul = new HasilGranul[2][2];
-            for (int gr = 0; gr < 2; gr++)
-                for (int ch = 0; ch < 2; ch++)
-                    granul[gr][ch] = kuantisasi(garis[gr][ch], batas, anggaran[gr][ch]);
-
-            PenulisBit bw = new PenulisBit();
+            bw.reset();
+            int mode = ms ? 1 : 0;          // 1 = joint stereo
+            int modeExt = ms ? 2 : 0;       // 2 = MS, tanpa intensitas
             int hdr = (0x7FF << 21) | (3 << 19) | (1 << 17) | (1 << 16)
-                    | (idxBitrate << 12) | (idxFs << 10) | (pad << 9) | (1 << 2);
+                    | (idxBitrate << 12) | (idxFs << 10) | (pad << 9)
+                    | (mode << 6) | (modeExt << 4) | (1 << 2);
             bw.tulis(hdr, 32);
             // Side info MPEG-1 stereo, 32 byte, tanpa bit reservoir.
             bw.tulis(0, 9);  // main_data_begin
@@ -157,15 +251,15 @@ abstract class MesinMp3EnkodePeriksa extends MesinMp3HuffmanKuantisasi {
                     bw.tulis(g.part23(), 12);
                     bw.tulis(g.bigValues, 9);
                     bw.tulis(g.globalGain, 8);
-                    bw.tulis(KOMPRES_SF, 4);
+                    bw.tulis(g.kompresSf, 4);
                     bw.tulis(0, 1); // window_switching_flag: long block
                     bw.tulis(g.tabel[0], 5);
                     bw.tulis(g.tabel[1], 5);
                     bw.tulis(g.tabel[2], 5);
                     bw.tulis(7, 4); // region0_count: band 0..7
                     bw.tulis(7, 3); // region1_count: band 8..15
-                    bw.tulis(0, 1); // preflag
-                    bw.tulis(0, 1); // scalefac_scale
+                    bw.tulis(g.preflag, 1);
+                    bw.tulis(g.skalaSf, 1);
                     bw.tulis(g.count1Select, 1);
                 }
             }
@@ -173,7 +267,7 @@ abstract class MesinMp3EnkodePeriksa extends MesinMp3HuffmanKuantisasi {
                 for (int ch = 0; ch < 2; ch++)
                     tulisGranul(bw, granul[gr][ch], batas);
             byte[] bingkai = bw.selesai(byteFrame);
-            hasil.write(bingkai, 0, bingkai.length);
+            hasil.write(bingkai, 0, byteFrame);
             if (kemajuan != null)
                 kemajuan.lapor((int) ((frame + 1) * 100 / jumlahFrame));
         }

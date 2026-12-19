@@ -297,6 +297,63 @@ final class UjiMesinNadaTempo extends UjiMesin {
                 ntHfNaik, fs, 9000 * Math.pow(2, 5 / 12.0)));
         cek(ntHfTarget > 0.25,
                 "HF 9 kHz pitch +5 utuh di 12014 Hz level " + ntHfTarget);
+        // Vokal satu jernih tidak bergema gua/berganda (laporan
+        // Bos v1.0.32): harmonik vokal 196 Hz berformant+vibrato,
+        // sesudah nada/tempo diubah periodisitas gelombang dan
+        // konsentrasi energi di harmonik harus tetap tinggi dan
+        // envelope tidak berdenyut phasiness. Relock fase puncak
+        // menjaga hubungan fase antar harmonik seperti asli.
+        float[] ntVokal = new float[fs * 2 * 2];
+        double ntFaseV = 0;
+        for (int i = 0; i < fs * 2; i++) {
+            double t = i / (double) fs;
+            double f0 = 196 * (1 + 0.006 * Math.sin(2 * Math.PI * 5.5 * t));
+            ntFaseV += 2 * Math.PI * f0 / fs;
+            double v = 0;
+            for (int h = 1; h <= 24; h++) {
+                double fh = 196.0 * h;
+                double amp = 1.0 / Math.pow(h, 0.7);
+                for (double[] fm : new double[][]{{570, 90}, {840, 120},
+                        {2410, 160}})
+                    amp *= 1 + 2.2 * Math.exp(-0.5
+                            * Math.pow((fh - fm[0]) / fm[1], 2));
+                v += amp * Math.sin(h * ntFaseV + 0.3 * Math.sin(h));
+            }
+            double e = Math.min(1, t / 0.05)
+                    * Math.min(1, (2 - t) / 0.08);
+            ntVokal[i * 2] = (float) (v * 0.12 * e);
+            ntVokal[i * 2 + 1] = (float) (v * 0.12 * e);
+        }
+        for (double[] kt : new double[][]{{3, 1}, {-3, 1}, {5, 1},
+                {0, 0.6}, {0, 1.4}, {-2, 0.75}}) {
+            float[] out = MesinAudio.nadaTempo(ntVokal, fs, kt[0], kt[1]);
+            double f0 = 196 * Math.pow(2, kt[0] / 12.0);
+            int fr = out.length / 2;
+            int st = (int) (fr * 0.35), pj = (int) (fr * 0.3);
+            double eHarm = 0, eLuar = 0;
+            for (int h = 1; h <= 20 && f0 * h < 8000; h++) {
+                eHarm += MesinAudio.energiFrek(
+                        Arrays.copyOfRange(out, st * 2, (st + pj) * 2),
+                        fs, f0 * h);
+                eLuar += MesinAudio.energiFrek(
+                        Arrays.copyOfRange(out, st * 2, (st + pj) * 2),
+                        fs, f0 * (h + 0.5));
+            }
+            int per = (int) Math.round(fs / f0);
+            double kor = 0, e0 = 0, e1 = 0;
+            for (int i = st; i < st + pj - per; i++) {
+                kor += out[i * 2] * (double) out[(i + per) * 2];
+                e0 += out[i * 2] * (double) out[i * 2];
+                e1 += out[(i + per) * 2] * (double) out[(i + per) * 2];
+            }
+            double period = kor / Math.max(1e-18, Math.sqrt(e0 * e1));
+            double[] env = ntEnv.apply(out);
+            cek(period > 0.90 && eHarm > eLuar * 6 && env[0] < 1.6,
+                    "vokal nada " + kt[0] + " tempo " + kt[1]
+                            + " satu jernih periodisitas " + period
+                            + " harmonik/luar " + (eHarm / Math.max(eLuar, 1e-18))
+                            + " envelope std " + env[0]);
+        }
         // Jalur aliran real-time (WSOLA): envelope & RMS sama
         // terjaganya, HF tidak teralias menenggelamkan nada.
         java.util.function.BiFunction<Double, Double, float[]> ntAliran =
