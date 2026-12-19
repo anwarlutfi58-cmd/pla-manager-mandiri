@@ -1,1 +1,1 @@
-PLA Manajer Mandiri update kali ini: nada dan kecepatan normalnya sekarang 100, di atas 100 lebih tinggi atau lebih cepat, di bawah 100 lebih rendah atau lebih lambat, mematikan kembali ke 100. Kualitas nada dan kecepatan ditingkatkan lagi, suara natural seperti asli, level tetap sama tidak menurun, tidak gua.
+PLA Manajer Mandiri update kali ini: nada dan kecepatan lebih profesional dan natural seperti suara asli, level tetap sama, stereo tetap, skala normal 100. Eko dan reverb sekarang benar-benar menggema dengan ekor jelas meluruh, predelay dan difusi, bukan seperti gua.

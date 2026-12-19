@@ -52,6 +52,15 @@ public final class MesinResample extends MesinAudioDasar {
                         : Math.sin(Math.PI * x) / (Math.PI * x);
                 tabel[q * (2 * lebar + 1) + t + lebar] = potong * sinc * w;
             }
+            // Jumlah koefisien tiap fase dinormalkan persis 1:
+            // tanpa ini gain beriak mengikuti fase pecahan
+            // (modulasi amplitudo halus pada nada tunak).
+            double jumlah = 0;
+            for (int t = -lebar; t <= lebar; t++)
+                jumlah += tabel[q * (2 * lebar + 1) + t + lebar];
+            if (jumlah != 0)
+                for (int t = -lebar; t <= lebar; t++)
+                    tabel[q * (2 * lebar + 1) + t + lebar] /= jumlah;
         }
         for (int i = 0; i < framesKeluar; i++) {
             double pos = i * langkah;

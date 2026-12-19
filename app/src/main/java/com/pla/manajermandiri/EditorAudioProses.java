@@ -286,12 +286,19 @@ abstract class EditorAudioProses extends EditorAudioTab {
             double ukuran = jepit(p.n("ukuran_ruangan"), 0, 100);
             double lembut = jepit(p.n("kelembutan_gema"), 0, 100);
             // Ukuran 0 = senyap (tidak ada gema), persis lama.
+            // Pemetaan sama persis pratinjau (satu sumber di
+            // MesinReverbKonvolusi): gema menggema, predelay
+            // memisahkan suara asli, ekor terang meluruh panjang.
             if (ukuran > 0) {
-                double ekor = 0.4 + (ukuran / 100.0) * 2.6;
-                int predelay = 8 + (int) (ukuran * 0.35);
-                double lp = 9000 - lembut * 55;
-                double basah = 0.15 + ukuran * 0.0035;
-                cur = MesinAudio.gemaRuangan(cur, f, ekor, predelay, lp, basah);
+                cur = MesinAudio.gemaRuangan(cur, f,
+                        com.pla.manajermandiri.mesin.MesinReverbKonvolusi
+                                .ekorDariUkuran(ukuran),
+                        com.pla.manajermandiri.mesin.MesinReverbKonvolusi
+                                .predelayDariUkuran(ukuran),
+                        com.pla.manajermandiri.mesin.MesinReverbKonvolusi
+                                .lpDariLembut(lembut),
+                        com.pla.manajermandiri.mesin.MesinReverbKonvolusi
+                                .basahDariUkuran(ukuran));
             }
         }
 

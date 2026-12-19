@@ -48,6 +48,7 @@ public final class UjiSisaAudio {
 
     public static void main(String[] args) {
         ujiReverbImpuls();
+        ujiMenggema();
         ujiReverbLain();
         ujiLoudness();
         System.out.println(gagal == 0 ? "SEMUA LULUS" : gagal + " CEK GAGAL");
@@ -61,8 +62,8 @@ public final class UjiSisaAudio {
         impuls[0] = impuls[1] = 0.9f;
         float[] out = MesinReverbKonvolusi.gemaKonvolusi(
                 impuls, fs, 2.0, 20, 6500, 1.0);
-        cek(out.length == impuls.length,
-                "reverb panjang sama masukan " + out.length);
+        cek(out.length == impuls.length + (int) Math.round((2.0 + 0.020) * fs) * 2,
+                "reverb diperpanjang predelay+ekor, panjang " + out.length);
         double[] rms = {
                 rmsJendela(out, fs, 0.05, 0.5),
                 rmsJendela(out, fs, 0.5, 1.0),
@@ -102,6 +103,180 @@ public final class UjiSisaAudio {
                 "ekor stereo tidak mono, korelasi L/R " + f(korelasi));
     }
 
+    /** RT60 fit Schroeder -5..-35 dB dari energi ekor impuls. */
+    private static double rt60(float[] x, int fs) {
+        int n = x.length / 2;
+        double[] edc = new double[n];
+        double j = 0;
+        for (int i = n - 1; i >= 0; i--) {
+            j += (double) x[i * 2] * x[i * 2]
+                    + (double) x[i * 2 + 1] * x[i * 2 + 1];
+            edc[i] = j;
+        }
+        int mulai = (int) (0.005 * fs);
+        double t5 = -1, t35 = -1;
+        for (int i = mulai; i < n; i++) {
+            double d = 10 * Math.log10(Math.max(edc[i], 1e-18) / edc[mulai]);
+            if (t5 < 0 && d <= -5) t5 = i / (double) fs;
+            if (t35 < 0 && d <= -35) { t35 = i / (double) fs; break; }
+        }
+        return t5 < 0 || t35 < 0 ? -1 : (t35 - t5) * 2;
+    }
+
+    private static double autokorMaks(float[] x, int fs, double a, double b) {
+        int mulai = (int) (a * fs), akhir = Math.min(x.length / 2, (int) (b * fs));
+        double[] m = new double[akhir - mulai];
+        double e0 = 0;
+        for (int i = mulai; i < akhir; i++) {
+            m[i - mulai] = (x[i * 2] + x[i * 2 + 1]) / 2;
+            e0 += m[i - mulai] * m[i - mulai];
+        }
+        double maks = 0;
+        for (int lag = (int) (0.005 * fs); lag < (int) (0.060 * fs); lag++) {
+            double j = 0;
+            for (int i = 0; i + lag < m.length; i++) j += m[i] * m[i + lag];
+            maks = Math.max(maks, Math.abs(j / Math.max(e0, 1e-18)));
+        }
+        return maks;
+    }
+
+    private static double rasioTinggi(float[] x, int fs, double a, double b) {
+        double k = Math.exp(-2 * Math.PI * 4000 / fs);
+        double yl = 0, yr = 0, xl = 0, xr = 0, eh = 0, et = 0;
+        int mulai = (int) (a * fs), akhir = Math.min(x.length / 2, (int) (b * fs));
+        for (int i = 0; i < akhir; i++) {
+            double l = x[i * 2], r = x[i * 2 + 1];
+            yl = k * (yl + l - xl); yr = k * (yr + r - xr);
+            xl = l; xr = r;
+            if (i >= mulai) { eh += yl * yl + yr * yr; et += l * l + r * r; }
+        }
+        return et > 0 ? eh / et : 0;
+    }
+
+    private static float[] pratinjau(float[] in, int fs, boolean gema,
+                                     boolean eko) {
+        MesinAliranEfek m = new MesinAliranEfek(fs);
+        MesinAliranDasar.Parameter p = new MesinAliranDasar.Parameter();
+        p.gemaAktif = gema;
+        p.ekoAktif = eko;
+        p.delayMs = 300;
+        p.feedbackPersen = 50;
+        float[] out = in.clone();
+        for (int awal = 0; awal < out.length / 2; awal += 1024) {
+            int fr = Math.min(1024, out.length / 2 - awal);
+            float[] buf = Arrays.copyOfRange(out, awal * 2, (awal + fr) * 2);
+            m.pasca(buf, fr, p);
+            System.arraycopy(buf, 0, out, awal * 2, fr * 2);
+        }
+        return out;
+    }
+
+    /**
+     * Regresi menggema bawaan Ukuran 50/Kelembutan 50: ekor sesudah
+     * letupan vokal jelas terdengar meluruh panjang di ekspor DAN
+     * pratinjau, predelay memisahkan, terang tidak mati, ekor akhir
+     * difusi bukan metalik, puncak tidak pecah. Dulu ekor ekspor
+     * -24,5 dB jatuh ke -53 dB pada 1,1-1,6 dtk dan pratinjau mono
+     * metalik tanpa predelay (gua teredam, tidak menggema).
+     */
+    private static void ujiMenggema() {
+        int fs = 44100;
+        float[] vokal = new float[fs * 5 * 2];
+        for (int i = 0; i < fs * 0.35; i++) {
+            double t = i / (double) fs;
+            double env = Math.min(1, t / 0.03) * Math.min(1, (0.35 - t) / 0.05);
+            double v = 0;
+            for (int h = 1; h <= 12; h++)
+                v += Math.sin(2 * Math.PI * 150 * h * t + h) / h;
+            vokal[i * 2] = (float) (v * 0.35 * env);
+            vokal[i * 2 + 1] = (float) (v * 0.34 * env);
+        }
+        double ekor = MesinReverbKonvolusi.ekorDariUkuran(50);
+        int pre = MesinReverbKonvolusi.predelayDariUkuran(50);
+        double lp = MesinReverbKonvolusi.lpDariLembut(50);
+        double basah = MesinReverbKonvolusi.basahDariUkuran(50);
+        float[] eks = MesinReverbKonvolusi.gemaKonvolusi(vokal, fs, ekor, pre, lp, basah);
+        float[] pra = pratinjau(vokal, fs, true, false);
+        double[] jEks = {rmsJendela(eks, fs, 0.35, 0.6), rmsJendela(eks, fs, 0.6, 1.1),
+                rmsJendela(eks, fs, 1.1, 1.6), rmsJendela(eks, fs, 1.6, 2.1)};
+        double[] jPra = {rmsJendela(pra, fs, 0.35, 0.6), rmsJendela(pra, fs, 0.6, 1.1),
+                rmsJendela(pra, fs, 1.1, 1.6), rmsJendela(pra, fs, 1.6, 2.1)};
+        System.out.println("  ekor vokal ekspor dB " + f(20 * Math.log10(jEks[0]))
+                + " " + f(20 * Math.log10(jEks[1])) + " " + f(20 * Math.log10(jEks[2]))
+                + " " + f(20 * Math.log10(jEks[3])) + " | pratinjau "
+                + f(20 * Math.log10(jPra[0])) + " " + f(20 * Math.log10(jPra[1]))
+                + " " + f(20 * Math.log10(jPra[2])) + " " + f(20 * Math.log10(jPra[3])));
+        cek(jEks[0] > 0.08 && jEks[0] > jEks[1] && jEks[1] > jEks[2]
+                        && jEks[2] > jEks[3] && jEks[2] > 0.004,
+                "ekor ekspor menggema jelas meluruh, masih terdengar 1,1-1,6 dtk");
+        cek(jPra[0] > 0.08 && jPra[0] > jPra[1] && jPra[1] > jPra[2]
+                        && jPra[2] > jPra[3] && jPra[2] > 0.004,
+                "ekor pratinjau menggema sama karakternya");
+        cek(Math.abs(20 * Math.log10(jEks[0] / jPra[0])) < 2.5,
+                "level ekor ekspor-pratinjau dekat, selisih dB "
+                        + f(Math.abs(20 * Math.log10(jEks[0] / jPra[0]))));
+        cek(MesinAudioDasar.puncak(eks) <= 0.95 + 1e-6
+                        && MesinAudioDasar.puncak(pra) <= 0.95 + 1e-6,
+                "puncak gema tidak pecah ekspor " + f(MesinAudioDasar.puncak(eks))
+                        + " pratinjau " + f(MesinAudioDasar.puncak(pra)));
+
+        float[] impuls = new float[fs * 5 * 2];
+        impuls[0] = impuls[1] = 0.9f;
+        float[] impEks = MesinReverbKonvolusi.gemaKonvolusi(impuls, fs, ekor, pre, lp, basah);
+        float[] impPra = pratinjau(impuls, fs, true, false);
+        double rtEks = rt60(impEks, fs), rtPra = rt60(impPra, fs);
+        System.out.println("  RT60 fit ekspor " + f(rtEks) + " pratinjau " + f(rtPra)
+                + ", terang>4k ekspor " + f(rasioTinggi(impEks, fs, 0.1, 0.6))
+                + " pratinjau " + f(rasioTinggi(impPra, fs, 0.1, 0.6))
+                + ", autokor ekspor " + f(autokorMaks(impEks, fs, 0.8, 1.8))
+                + " pratinjau " + f(autokorMaks(impPra, fs, 0.8, 1.8)));
+        cek(rtEks > 1.9 && rtEks < 2.7 && rtPra > 1.9 && rtPra < 2.8,
+                "RT60 bawaan sekitar 2,3 dtk di kedua jalur");
+        cek(rasioTinggi(impEks, fs, 0.1, 0.6) > 0.12
+                        && rasioTinggi(impPra, fs, 0.1, 0.6) > 0.12,
+                "terang ekor >4 kHz tidak mati");
+        cek(autokorMaks(impEks, fs, 0.8, 1.8) < 0.10
+                        && autokorMaks(impPra, fs, 0.8, 1.8) < 0.22,
+                "ekor akhir difusi halus, bukan metalik comb");
+        // Predelay terukur: pantulan pertama sesudah jeda, bukan
+        // menempel suara asli (dulu pratinjau tanpa predelay).
+        for (float[] imp : new float[][]{impEks, impPra}) {
+            double pk = 0;
+            for (int i = (int) (0.005 * fs); i < imp.length / 2; i++)
+                pk = Math.max(pk, Math.max(Math.abs(imp[i * 2]),
+                        Math.abs(imp[i * 2 + 1])));
+            int pertama = -1;
+            for (int i = (int) (0.002 * fs); i < imp.length / 2; i++)
+                if (Math.max(Math.abs(imp[i * 2]), Math.abs(imp[i * 2 + 1]))
+                        > 0.02 * pk) { pertama = i; break; }
+            double ms = pertama * 1000.0 / fs;
+            cek(ms > 45 && ms < 75,
+                    "pantulan pertama terpisah predelay, terukur " + f(ms) + " ms");
+        }
+
+        // Eko: ulangan terpisah meluruh terus, ekspor = pratinjau.
+        float[] ekoEks = MesinEfekAudio.ekoStudio(vokal, fs, 300, 50);
+        float[] ekoPra = pratinjau(vokal, fs, false, true);
+        double[] ulangan = new double[5];
+        for (int k = 0; k < 5; k++)
+            ulangan[k] = rmsJendela(ekoEks, fs, (k + 1) * 0.3, (k + 1) * 0.3 + 0.35);
+        System.out.println("  ulangan eko dB " + f(20 * Math.log10(ulangan[0]))
+                + " " + f(20 * Math.log10(ulangan[1])) + " "
+                + f(20 * Math.log10(ulangan[2])) + " "
+                + f(20 * Math.log10(ulangan[3])) + " "
+                + f(20 * Math.log10(ulangan[4])));
+        cek(ulangan[0] > ulangan[1] && ulangan[1] > ulangan[2]
+                        && ulangan[2] > ulangan[3] && ulangan[3] > ulangan[4]
+                        && ulangan[3] > 0.002,
+                "eko ulangan terpisah meluruh, ulangan ke-4 masih terdengar");
+        double beda = 0;
+        for (int i = 0; i < ekoPra.length; i++)
+            beda = Math.max(beda, Math.abs(ekoEks[i] - ekoPra[i]));
+        cek(beda < 1e-4, "eko pratinjau sama persis ekspor, beda maks " + beda);
+        cek(ekoEks.length > vokal.length,
+                "eko diperpanjang sampai ulangan habis");
+    }
+
     /** Basah nol identik, limiter 0,95, dan kecepatan lagu panjang. */
     private static void ujiReverbLain() {
         int fs = 44100;
@@ -136,8 +311,9 @@ public final class UjiSisaAudio {
                 + " ms, puncak " + f(MesinAudioDasar.puncak(hasil))
                 + ", RMS kering " + f(MesinAudioDasar.rms(lagu))
                 + " -> basah-campur " + f(MesinAudioDasar.rms(hasil)));
-        cek(hasil.length == lagu.length && ms < 20000,
-                "lagu 30 dtk selesai wajar (" + ms + " ms)");
+        cek(hasil.length == lagu.length + (int) (2.75 * fs) * 2 && ms < 20000,
+                "lagu 30 dtk selesai wajar, ekor ujung maks 2,75 dtk ("
+                        + ms + " ms)");
     }
 
     /**

@@ -12,6 +12,8 @@ abstract class MesinNadaTempoFormant extends MesinAudioDasar {
         // tiap bingkai sintesis (dulu 4 trigonometri per bin per
         // panggilan faseTengah, dipanggil berkali-kali).
         final double[] midRe, midIm, faseMid;
+        /** Gain pemulih energi koherensi per bin (Detektor). */
+        final double[] gainKoh;
         boolean transien;
         BingkaiAnalisis(int bins) {
             mag = new double[2][bins];
@@ -19,6 +21,8 @@ abstract class MesinNadaTempoFormant extends MesinAudioDasar {
             midRe = new double[bins];
             midIm = new double[bins];
             faseMid = new double[bins];
+            gainKoh = new double[bins];
+            java.util.Arrays.fill(gainKoh, 1.0);
         }
     }
 
@@ -132,22 +136,26 @@ abstract class MesinNadaTempoFormant extends MesinAudioDasar {
             int bSumber = Math.min(bins - 1,
                     (int) Math.round(b * faktorFormant));
             double envS = amplopDi(re, setengah, bSumber);
-            // Warp amplop PENUH (eksponen 1,0, bukan 0,75 lama):
-            // gain persis env(f*b)/env(b) mengembalikan amplop
-            // spektral ke tempat aslinya = karakter asli utuh.
-            // Terukur lagu realistis pitch -5 envelope std
-            // 1,21->1,16 dB, musik tunak pitch -5 1,27->1,22 dB.
-            double g = Math.exp(envS - envB);
-            g = Math.max(0.45, Math.min(2.2, g));
+            // Warp amplop 0,75: gain env(f*b)/env(b) dipangkatkan
+            // 0,75. Warp penuh (1,0) mengembalikan formant vokal
+            // persis tetapi memotong/menonjolkan instrumen pengiring
+            // yang amplopnya tidak ikut formant (lagu nada +2 pita
+            // 1-2 kHz -2,4 dB, nada -2 +3,6 dB lawan ground truth);
+            // 0,75 menyeimbangkan vokal natural dan karakter lagu
+            // utuh (LSD lagu membaik dua arah, galat harmonik vokal
+            // hampir sama). Jepit 0,55-1,9 mencegah takik/tonjolan
+            // tajam dari amplop cepstral yang curam.
+            double g = Math.exp(0.75 * (envS - envB));
+            g = Math.max(0.55, Math.min(1.9, g));
             double frek = (double) b * fs / n;
-            // Formant adalah resonansi saluran suara (<~4 kHz).
+            // Formant adalah resonansi saluran suara (<~3 kHz).
             // Di atas itu warp amplop hanya membunuh detail tinggi
-            // (desis/simbal hilang, kualitas turun; terukur nada
-            // 9 kHz pitch +5 lenyap total dengan taper lama 12 kHz).
-            // Warp penuh <=3,5 kHz, memudar habis di 7 kHz; di atas
-            // 7 kHz gain = 1 persis, HF bergeser utuh bersama nada.
+            // (desis/simbal hilang; terukur nada 9 kHz pitch +5
+            // lenyap total dengan taper lama 12 kHz). Warp penuh
+            // <=3,2 kHz, memudar habis di 6 kHz; di atasnya gain
+            // = 1 persis, HF bergeser utuh bersama nada.
             double taper = 1;
-            if (frek > 3500) taper = Math.max(0, 1 - (frek - 3500) / 3500);
+            if (frek > 3200) taper = Math.max(0, 1 - (frek - 3200) / 2800);
             // Di bawah ~250 Hz tidak ada formant vokal; warp di
             // sana hanya memotong fundamental bass (terukur
             // 55 Hz pitch -5: fundamental tinggal 0,65x).

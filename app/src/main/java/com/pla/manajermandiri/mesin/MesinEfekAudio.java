@@ -3,75 +3,81 @@ package com.pla.manajermandiri.mesin;
 /** Efek audio: eko, gema, phaser, robot, stereo, karaoke, desis, de-esser, chorus, 8D. */
 public final class MesinEfekAudio extends MesinAudioDasar {
     private MesinEfekAudio() {}
-    /** Eko studio persis lama: 3 ketukan meluruh + lowpass 8500.
-     *  Delay/feedback nol = tidak bekerja. */
-    public static float[] ekoStudio(float[] in, int fs, int delayMs, double feedbackPersen) {
-        double fb = Math.max(0, Math.min(85, feedbackPersen)) / 100.0;
-        if (delayMs <= 0 || fb <= 0) return in;
-        int d = Math.max(50, Math.min(2000, delayMs));
-        int[] jeda = {d, d * 2, d * 3};
-        double[] kuat = {fb, fb * 0.62, fb * 0.38};
-        float[] out = new float[in.length];
-        for (int i = 0; i < in.length; i++) {
-            double v = in[i] * 0.85;
-            for (int k = 0; k < 3; k++) {
-                int tunda = jeda[k] * fs / 1000 * 2;
-                if (i >= tunda) v += in[i - tunda] * 0.9 * kuat[k];
-            }
-            out[i] = (float) v;
-        }
-        return MesinEqCrossover.lowPassFrek(out, fs, 8500);
+    /** Kuat ulangan pertama eko dari kolom Feedback 0-100.
+     *  Satu sumber untuk ekspor dan pratinjau. */
+    public static double basahEko(double feedbackPersen) {
+        double fb = Math.max(0, Math.min(100, feedbackPersen)) / 100.0;
+        return 0.12 + 0.55 * fb;
     }
 
-    /** Gema ruangan (Schroeder comb+allpass) dari spec lama:
-     *  ekor detik, predelay ms, lowpass ekor Hz, bobot basah. */
+    /** Umpan balik lingkaran eko: makin besar feedback makin
+     *  banyak ulangan terpisah yang meluruh, tidak meledak. */
+    public static double umpanEko(double feedbackPersen) {
+        double fb = Math.max(0, Math.min(100, feedbackPersen)) / 100.0;
+        return Math.min(0.85, 0.30 + 0.55 * fb);
+    }
+
+    /** Eko umpan-balik sungguhan: ulangan terpisah jelas meluruh
+     *  terus sampai habis (dulu hanya 3 ketukan lalu berhenti, dan
+     *  seluruh sinyal termasuk kering di-lowpass 8500 jadi kusam).
+     *  Sekarang kering utuh, hanya lingkaran ulangan yang dilembutkan
+     *  lowpass satu kutub 6800 Hz + highpass 110 Hz tiap putaran
+     *  sehingga ulangan makin gelap alami. Silang kanal 12 persen
+     *  simetris: ruang terasa, keseimbangan stereo tetap. Keluaran
+     *  diperpanjang sampai ulangan habis (maksimum 2,75 detik,
+     *  dipudarkan di ujung bila dipotong batas). Delay/feedback
+     *  nol = tidak bekerja. */
+    public static float[] ekoStudio(float[] in, int fs, int delayMs, double feedbackPersen) {
+        if (delayMs <= 0 || feedbackPersen <= 0 || in.length < 2) return in;
+        int dMs = Math.max(50, Math.min(2000, delayMs));
+        int tunda = Math.max(1, (int) Math.round(dMs * (double) fs / 1000.0));
+        double umpan = umpanEko(feedbackPersen);
+        double basah = basahEko(feedbackPersen);
+        int frames = in.length / 2;
+        // Ulangan sampai -60 dB: umpan^n = 0,001.
+        int ulangan = (int) Math.ceil(Math.log(0.001) / Math.log(umpan));
+        int tambahan = Math.min(ulangan * tunda,
+                (int) Math.round(MesinReverbKonvolusi.MAKS_TAMBAHAN_DETIK * fs));
+        int framesOut = frames + tambahan;
+        float[] garis = new float[tunda * 2];
+        int pos = 0;
+        double aLp = 1 - Math.exp(-2 * Math.PI * 6800 / fs);
+        double aHp = Math.exp(-2 * Math.PI * 110 / fs);
+        double lpL = 0, lpR = 0, hpL = 0, hpR = 0, hpInL = 0, hpInR = 0;
+        float[] out = new float[framesOut * 2];
+        int pudaran = ulangan * tunda > tambahan
+                ? Math.min(tambahan, (int) (0.15 * fs)) : 0;
+        for (int i = 0; i < framesOut; i++) {
+            double l = i < frames ? in[i * 2] : 0;
+            double r = i < frames ? in[i * 2 + 1] : 0;
+            double el = garis[pos * 2], er = garis[pos * 2 + 1];
+            double g = 1;
+            if (pudaran > 0 && i >= framesOut - pudaran) {
+                double x = (framesOut - i) / (double) pudaran;
+                g = x * x * (3 - 2 * x);
+            }
+            out[i * 2] = (float) (l * 0.92 + el * basah * g);
+            out[i * 2 + 1] = (float) (r * 0.92 + er * basah * g);
+            // Lingkaran: saring, silang simetris, umpan balik.
+            lpL += aLp * (el - lpL);
+            lpR += aLp * (er - lpR);
+            hpL = aHp * (hpL + lpL - hpInL); hpInL = lpL;
+            hpR = aHp * (hpR + lpR - hpInR); hpInR = lpR;
+            garis[pos * 2] = (float) (l + (hpL * 0.88 + hpR * 0.12) * umpan);
+            garis[pos * 2 + 1] = (float) (r + (hpR * 0.88 + hpL * 0.12) * umpan);
+            pos = (pos + 1) % tunda;
+        }
+        return MesinDinamika.limiterLangit(out,
+                MesinReverbKonvolusi.LANGIT, 5, 50);
+    }
+
+    /** Gema ruangan ekspor: satu mesin konvolusi menggema yang
+     *  sama untuk semua pemanggil (dulu ada Schroeder mono kusam
+     *  terpisah di sini yang tidak dipakai rantai utama). */
     public static float[] gemaRuangan(float[] in, int fs, double ekorDetik,
                                       int predelayMs, double lpHz, double basah) {
-        if (basah <= 0 || ekorDetik <= 0) return in;
-        int frames = in.length / 2;
-        int pre = Math.max(0, predelayMs * fs / 1000);
-        double skala = Math.max(0.3, Math.min(2.0, ekorDetik / 1.6));
-        int[] combMs = {29, 31, 37, 41, 43, 47};
-        float[][] combBuf = new float[combMs.length][];
-        int[] combPos = new int[combMs.length];
-        double[] combLp = new double[combMs.length];
-        double umpan = Math.max(0.55, Math.min(0.92, 0.62 + ekorDetik * 0.09));
-        double redam = Math.max(0.05, Math.min(0.9, 1 - lpHz / 12000.0));
-        for (int c = 0; c < combMs.length; c++)
-            combBuf[c] = new float[Math.max(16, (int) (combMs[c] * skala * fs / 1000))];
-        int[] apMs = {5, 1};
-        float[][] apBuf = new float[2][];
-        int[] apPos = new int[2];
-        for (int a = 0; a < 2; a++)
-            apBuf[a] = new float[Math.max(8, apMs[a] * fs / 1000)];
-        // Pita basah dibatasi 220-7200 Hz seperti tahap lama.
-        float[] sumber = MesinEqCrossover.lowPassFrek(MesinEqCrossover.highPassFrek(in, fs, 220), fs, 7200);
-        float[] out = new float[in.length];
-        for (int i = 0; i < frames; i++) {
-            double mono = i >= pre
-                    ? (sumber[(i - pre) * 2] + sumber[(i - pre) * 2 + 1]) / 2.0 : 0;
-            double jumlah = 0;
-            for (int c = 0; c < combMs.length; c++) {
-                float[] buf = combBuf[c];
-                double keluar = buf[combPos[c]];
-                combLp[c] = keluar * (1 - redam) + combLp[c] * redam;
-                buf[combPos[c]] = (float) (mono + combLp[c] * umpan);
-                combPos[c] = (combPos[c] + 1) % buf.length;
-                jumlah += keluar;
-            }
-            double v = jumlah / combMs.length;
-            for (int a = 0; a < 2; a++) {
-                float[] buf = apBuf[a];
-                double keluar = buf[apPos[a]];
-                double masuk = v;
-                v = keluar - 0.5 * masuk;
-                buf[apPos[a]] = (float) (masuk + 0.5 * keluar);
-                apPos[a] = (apPos[a] + 1) % buf.length;
-            }
-            out[i * 2] = (float) (in[i * 2] + v * basah);
-            out[i * 2 + 1] = (float) (in[i * 2 + 1] + v * basah * 0.94);
-        }
-        return out;
+        return MesinReverbKonvolusi.gemaKonvolusi(in, fs, ekorDetik,
+                predelayMs, lpHz, basah);
     }
 
     /** Phaser untuk Robot Voice lama (aphaser in_gain=0.4). */
@@ -214,16 +220,10 @@ public final class MesinEfekAudio extends MesinAudioDasar {
         return out;
     }
 
-    /** Eko: ulangan terpisah dari gema ruangan. */
+    /** Eko: ulangan terpisah dari gema ruangan, mesin yang sama
+     *  dengan ekoStudio agar tidak ada dua karakter eko. */
     public static float[] eko(float[] in, int fs, int tundaMs, double umpanBalikPersen) {
-        int tunda = Math.max(1, fs * tundaMs / 1000) * 2;
-        double fb = Math.max(0, Math.min(0.9, umpanBalikPersen / 100.0));
-        float[] out = new float[in.length];
-        for (int i = 0; i < in.length; i++) {
-            double v = in[i] + (i >= tunda ? out[i - tunda] * fb : 0);
-            out[i] = (float) v;
-        }
-        return out;
+        return ekoStudio(in, fs, tundaMs, umpanBalikPersen);
     }
 
     /** Kurangi desis spektral (afftdn nf=-20 lama): gerbang FFT per bin. */

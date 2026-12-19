@@ -25,8 +25,8 @@ final class UjiMesinEditorAudio extends UjiMesin {
         cek(MesinAudio.puncak(MesinAudio.limiter(stereo, -6)) <= 0.51,
                 "limiter menahan ceiling");
         float[] eko = MesinAudio.eko(stereo, 44100, 100, 50);
-        cek(eko.length == stereo.length && MesinAudio.rms(eko) > 0,
-                "eko berbunyi");
+        cek(eko.length > stereo.length && MesinAudio.rms(eko) > 0,
+                "eko berbunyi dan diperpanjang ekor ulangannya");
         cek(Math.abs(MesinAudio.loudnessDb(MesinAudio.normalisasi(stereo, -14)) + 14) < 3,
                 "normalisasi loudness mendekati target");
 

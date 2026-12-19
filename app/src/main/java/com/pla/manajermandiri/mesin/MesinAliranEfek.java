@@ -69,6 +69,7 @@ final class MesinAliranEfek extends MesinAliranDasar {
     private float[] tmpLebarL = new float[0], tmpLebarR = new float[0];
     private double envLoud, gainLoud = 1, puncakTerlihat = 0, gainPeak = 1;
     private final GarisTunda tundaEko;
+    private double ekoLpL, ekoLpR, ekoHpL, ekoHpR, ekoHpInL, ekoHpInR;
     private double fase3d;
     private final SaringanStereo[] xo = new SaringanStereo[5]; // 1W shelf+peak, 2-4W peak
 
@@ -104,6 +105,7 @@ final class MesinAliranEfek extends MesinAliranDasar {
         for (SaringanStereo s : eq) s.nolkan();
         for (SaringanStereo s : xo) s.nolkan();
         tundaDoubler.nolkan(); tundaChorus.nolkan(); tundaEko.nolkan();
+        ekoLpL = ekoLpR = ekoHpL = ekoHpR = ekoHpInL = ekoHpInR = 0;
         gemaRuangan.nolkan(); gemaUtama.nolkan();
         envKomp = envGate = envAgc = envPenstabil = envBreath = 0;
         envRadio = envLimiter = envLoud = puncakTerlihat = 0;
@@ -266,7 +268,7 @@ final class MesinAliranEfek extends MesinAliranDasar {
             double[][] spec = {{0.9, 12, 7500, 0.22}, {1.6, 20, 6500, 0.28},
                     {2.6, 32, 5200, 0.34}, {3.8, 45, 4200, 0.40}};
             double[] sp = spec[p.ruanganIdx - 1];
-            gemaRuangan.proses(buf, frame, sp[0], sp[2], sp[3]);
+            gemaRuangan.proses(buf, frame, sp[0], (int) sp[1], sp[2], sp[3]);
         }
         // Stereo + Stereo Pro
         stereo(buf, frame, p);
@@ -275,10 +277,15 @@ final class MesinAliranEfek extends MesinAliranDasar {
         // Echo & Reverb
         if (p.ekoAktif) eko(buf, frame, p);
         if (p.gemaAktif && p.ukuranRuangan > 0) {
+            // Pemetaan sama persis ekspor (satu sumber di
+            // MesinReverbKonvolusi): ekor, predelay, terang, basah.
             double ukuran = jepit(p.ukuranRuangan, 0, 100, 50);
             double lembut = jepit(p.kelembutanGema, 0, 100, 50);
-            gemaUtama.proses(buf, frame, 0.4 + ukuran / 100.0 * 2.6,
-                    9000 - lembut * 55, 0.15 + ukuran * 0.0035);
+            gemaUtama.proses(buf, frame,
+                    MesinReverbKonvolusi.ekorDariUkuran(ukuran),
+                    MesinReverbKonvolusi.predelayDariUkuran(ukuran),
+                    MesinReverbKonvolusi.lpDariLembut(lembut),
+                    MesinReverbKonvolusi.basahDariUkuran(ukuran));
         }
         // 3D/Spatial
         if (p.tigaDAktif && p.intensitas3d > 0) {
@@ -680,16 +687,29 @@ final class MesinAliranEfek extends MesinAliranDasar {
         }
     }
 
+    /** Eko pratinjau: rumus sama persis ekoStudio ekspor (dulu
+     *  ulangan pertama selalu 0,35 berapa pun feedback dan kering
+     *  utuh, jadi pratinjau beda karakter dari hasil ekspor). */
     private void eko(float[] buf, int frame, Parameter p) {
-        int tunda = (int) Math.round(jepit(p.delayMs, 0, 2000, 1000) / 1000.0 * fs);
+        if (p.delayMs <= 0 || p.feedbackPersen <= 0) return;
+        int tunda = (int) Math.round(jepit(p.delayMs, 50, 2000, 1000)
+                / 1000.0 * fs);
         tunda = Math.max(1, Math.min(tunda, tundaEko.kapasitas() - 1));
-        double umpan = jepit(p.feedbackPersen, 0, 100, 0) / 100.0 * 0.75;
+        double umpan = MesinEfekAudio.umpanEko(p.feedbackPersen);
+        double basah = MesinEfekAudio.basahEko(p.feedbackPersen);
+        double aLp = 1 - Math.exp(-2 * Math.PI * 6800 / fs);
+        double aHp = Math.exp(-2 * Math.PI * 110 / fs);
         for (int i = 0; i < frame; i++) {
             float l = buf[i * 2], r = buf[i * 2 + 1];
             float el = tundaEko.baca(tunda, 0), er = tundaEko.baca(tunda, 1);
-            buf[i * 2] = l + el * 0.35f;
-            buf[i * 2 + 1] = r + er * 0.35f;
-            tundaEko.tulis((float) (l + el * umpan), (float) (r + er * umpan));
+            buf[i * 2] = (float) (l * 0.92 + el * basah);
+            buf[i * 2 + 1] = (float) (r * 0.92 + er * basah);
+            ekoLpL += aLp * (el - ekoLpL);
+            ekoLpR += aLp * (er - ekoLpR);
+            ekoHpL = aHp * (ekoHpL + ekoLpL - ekoHpInL); ekoHpInL = ekoLpL;
+            ekoHpR = aHp * (ekoHpR + ekoLpR - ekoHpInR); ekoHpInR = ekoLpR;
+            tundaEko.tulis((float) (l + (ekoHpL * 0.88 + ekoHpR * 0.12) * umpan),
+                    (float) (r + (ekoHpR * 0.88 + ekoHpL * 0.12) * umpan));
         }
     }
 
@@ -744,69 +764,173 @@ final class MesinAliranEfek extends MesinAliranDasar {
         }
     }
 
-    /** Gema Schroeder: 4 comb berumpan-balik + 2 allpass; ekor,
-     * kelembutan (lowpass comb) dan campuran basah dari kolom. */
+    /** Gema pratinjau MENGGEMA, karakter sama dengan ekspor
+     *  konvolusi: predelay memisahkan suara asli dari gema,
+     *  pantulan awal diskret yang sama waktu/kuatnya, lalu ekor
+     *  difusi jaringan umpan-balik 8 garis tunda (matriks campur
+     *  Hadamard buatan sendiri) dengan redaman terang bertahap dan
+     *  modulasi tunda sangat kecil anti metalik. Dulu 4 comb serupa
+     *  tanpa predelay dan identik kiri/kanan: mono, metalik, dan
+     *  langsung menempel suara seperti gua. Garis genap menerima
+     *  kiri, ganjil kanan, matriks mencampur semuanya sehingga
+     *  ekor stereo lebar tetapi seimbang. */
     static final class Gema {
-        private final GarisTunda[] comb = new GarisTunda[4];
-        private final GarisTunda[] allpass = new GarisTunda[2];
-        private final int[] tundaComb, tundaAllpass;
-        private final double[] lpCombL = new double[4], lpCombR = new double[4];
+        private final GarisTunda pra;
+        private final GarisTunda[] garis = new GarisTunda[8];
+        private final GarisTunda[] difusi = new GarisTunda[4];
+        private final GarisTunda[] difusiLingkaran = new GarisTunda[8];
+        private final int[] tunda = new int[8];
+        private final double[] lpGaris = new double[8];
         private final int fs;
+        private double hpL, hpR, hpInL, hpInR;
+        private long sampel;
 
         Gema(int fs) {
             this.fs = fs;
-            double skala = fs / 44100.0;
-            int[] dasarComb = {1557, 1617, 1491, 1422};
-            int[] dasarAp = {225, 556};
-            tundaComb = new int[4]; tundaAllpass = new int[2];
-            for (int i = 0; i < 4; i++) {
-                tundaComb[i] = Math.max(2, (int) (dasarComb[i] * skala));
-                comb[i] = new GarisTunda(tundaComb[i] + 2);
+            pra = new GarisTunda(Math.max(64, fs / 4));
+            double[] ms = {29.7, 33.1, 37.3, 41.9, 47.3, 53.9, 61.7, 71.3};
+            for (int i = 0; i < 8; i++) {
+                tunda[i] = Math.max(16, (int) Math.round(ms[i] * fs / 1000.0));
+                garis[i] = new GarisTunda(tunda[i] + 64);
             }
-            for (int i = 0; i < 2; i++) {
-                tundaAllpass[i] = Math.max(2, (int) (dasarAp[i] * skala));
-                allpass[i] = new GarisTunda(tundaAllpass[i] + 2);
-            }
+            for (int i = 0; i < 4; i++)
+                difusi[i] = new GarisTunda(Math.max(64, fs / 50));
+            for (int i = 0; i < 8; i++)
+                difusiLingkaran[i] = new GarisTunda(Math.max(64, fs / 50));
         }
 
         void nolkan() {
-            for (GarisTunda g : comb) g.nolkan();
-            for (GarisTunda g : allpass) g.nolkan();
-            java.util.Arrays.fill(lpCombL, 0); java.util.Arrays.fill(lpCombR, 0);
+            pra.nolkan();
+            for (GarisTunda g : garis) g.nolkan();
+            for (GarisTunda g : difusi) g.nolkan();
+            for (GarisTunda g : difusiLingkaran) g.nolkan();
+            java.util.Arrays.fill(lpGaris, 0);
+            hpL = hpR = hpInL = hpInR = 0;
+            sampel = 0;
+        }
+
+        private static double langitLunak(double v) {
+            double a = Math.abs(v);
+            if (a <= 0.89) return v;
+            double y = 0.89 + 0.06 * Math.tanh((a - 0.89) / 0.06);
+            return v < 0 ? -y : y;
         }
 
         void proses(float[] buf, int frame, double ekorDetik,
-                    double lpHz, double basah) {
-            double umpan = Math.max(0.3, Math.min(0.92,
-                    Math.pow(0.001, tundaComb[0] / (double) fs
-                            / Math.max(0.1, ekorDetik))));
-            double koefLp = Math.exp(-2 * Math.PI
-                    * MesinKolomSaklar.jepitAman(lpHz, 500, 16000, 6000) / fs);
+                    int predelayMs, double lpHz, double basah) {
+            double ekor = Math.max(0.2, Math.min(5.0, ekorDetik));
             double campur = MesinKolomSaklar.jepitAman(basah, 0, 0.8, 0.3);
-            for (int i = 0; i < frame; i++) {
+            double kering = MesinReverbKonvolusi.keringDariBasah(campur);
+            int pre = Math.max(1, Math.min(pra.kapasitas() - 1,
+                    (int) Math.round(predelayMs * (double) fs / 1000.0)));
+            double aHp = Math.exp(-2 * Math.PI * 90 / fs);
+            double aLp = 1 - Math.exp(-2 * Math.PI
+                    * MesinKolomSaklar.jepitAman(lpHz, 800, 16000, 9000) / fs);
+            // Porsi redaman: kelembutan menggelapkan ekor bertahap,
+            // tidak membunuh terang sejak awal.
+            double redam = Math.max(0.15, Math.min(0.75, 1.15 - lpHz / 10000.0));
+            double[] umpan = new double[8];
+            for (int i = 0; i < 8; i++)
+                // Eksponen 2,6 bukan 3,0: redaman lingkaran ikut
+                // memperpendek RT terukur, hasil fit -5..-35 dB
+                // jadi sama dengan ekor ekspor.
+                umpan[i] = Math.pow(10, -2.6 * tunda[i] / (double) fs / ekor);
+            double energiPantul = 0;
+            for (double k : MesinReverbKonvolusi.PANTUL_KUAT)
+                energiPantul += k * k;
+            double skalaPantul = Math.sqrt(0.20 / energiPantul);
+            int[] apMsL = {(int) (4.7 * fs / 1000), (int) (9.3 * fs / 1000)};
+            int[] apMsR = {(int) (6.1 * fs / 1000), (int) (11.7 * fs / 1000)};
+            double[] apK = {0.55, 0.45};
+            double[] y = new double[8], redaman = new double[8];
+            int[] apOutL = {(int) (3.1 * fs / 1000), (int) (7.9 * fs / 1000)};
+            int[] apOutR = {(int) (5.3 * fs / 1000), (int) (9.7 * fs / 1000)};
+            int[] apLingkaran = new int[8];
+            for (int g = 0; g < 8; g++)
+                apLingkaran[g] = Math.max(8, (int) ((1.3 + 0.37 * g) * fs / 1000));
+            int[] pantulDL = new int[MesinReverbKonvolusi.PANTUL_KUAT.length];
+            int[] pantulDR = new int[pantulDL.length];
+            double[] pantulAmp = new double[pantulDL.length];
+            for (int p = 0; p < pantulDL.length; p++) {
+                pantulAmp[p] = MesinReverbKonvolusi.PANTUL_KUAT[p]
+                        * MesinReverbKonvolusi.PANTUL_TANDA[p] * skalaPantul;
+                pantulDL[p] = Math.min(pra.kapasitas() - 1, pre + (int) Math.round(
+                        MesinReverbKonvolusi.PANTUL_MS[0][p] * fs / 1000.0));
+                pantulDR[p] = Math.min(pra.kapasitas() - 1, pre + (int) Math.round(
+                        MesinReverbKonvolusi.PANTUL_MS[1][p] * fs / 1000.0));
+            }
+            for (int i = 0; i < frame; i++, sampel++) {
                 float l = buf[i * 2], r = buf[i * 2 + 1];
-                double basahL = 0, basahR = 0;
-                for (int c = 0; c < 4; c++) {
-                    float dl = comb[c].baca(tundaComb[c], 0);
-                    float dr = comb[c].baca(tundaComb[c], 1);
-                    lpCombL[c] = dl * (1 - koefLp) + lpCombL[c] * koefLp;
-                    lpCombR[c] = dr * (1 - koefLp) + lpCombR[c] * koefLp;
-                    comb[c].tulis((float) (l + lpCombL[c] * umpan),
-                            (float) (r + lpCombR[c] * umpan));
-                    basahL += dl; basahR += dr;
+                hpL = aHp * (hpL + l - hpInL); hpInL = l;
+                hpR = aHp * (hpR + r - hpInR); hpInR = r;
+                pra.tulis((float) hpL, (float) hpR);
+                // Pantulan awal sama seperti IR ekspor.
+                double pantulL = 0, pantulR = 0;
+                for (int p = 0; p < pantulDL.length; p++) {
+                    pantulL += pra.baca(pantulDL[p], 0) * pantulAmp[p];
+                    pantulR += pra.baca(pantulDR[p], 1) * pantulAmp[p];
                 }
-                basahL *= 0.25; basahR *= 0.25;
+                double masukL = pra.baca(pre, 0), masukR = pra.baca(pre, 1);
                 for (int a = 0; a < 2; a++) {
-                    float dl = allpass[a].baca(tundaAllpass[a], 0);
-                    float dr = allpass[a].baca(tundaAllpass[a], 1);
-                    double yl = -0.5 * basahL + dl;
-                    double yr = -0.5 * basahR + dr;
-                    allpass[a].tulis((float) (basahL + 0.5 * yl),
-                            (float) (basahR + 0.5 * yr));
-                    basahL = yl; basahR = yr;
+                    double dl = difusi[a].baca(apMsL[a], 0);
+                    double dr = difusi[a].baca(apMsR[a], 1);
+                    double yl = dl - apK[a] * masukL;
+                    double yr = dr - apK[a] * masukR;
+                    difusi[a].tulis((float) (masukL + apK[a] * yl),
+                            (float) (masukR + apK[a] * yr));
+                    masukL = yl; masukR = yr;
                 }
-                buf[i * 2] = (float) (l * (1 - campur * 0.5) + basahL * campur);
-                buf[i * 2 + 1] = (float) (r * (1 - campur * 0.5) + basahR * campur);
+                for (int g = 0; g < 8; g++) {
+                    double mod = 20 * Math.sin(2 * Math.PI
+                            * (0.11 + 0.013 * g) * sampel / fs + g * 1.7);
+                    y[g] = garis[g].bacaHalus(tunda[g] + mod, 0);
+                    lpGaris[g] += aLp * (y[g] - lpGaris[g]);
+                    double rr = (1 - redam) * y[g] + redam * lpGaris[g];
+                    // Allpass pendek beda tiap garis di dalam
+                    // lingkaran: kepadatan gema naik tiap putaran,
+                    // denyut metalik garis tunda pecah.
+                    int apD = apLingkaran[g];
+                    double apKeluar = difusiLingkaran[g].baca(apD, 0);
+                    redaman[g] = apKeluar - 0.5 * rr;
+                    difusiLingkaran[g].tulis((float) (rr + 0.5 * redaman[g]), 0);
+                }
+                // Campur Hadamard 8 garis cara kupu-kupu (24
+                // tambah/kurang, bukan matriks 64 kali), skala
+                // 1/sqrt(8): energi terjaga, tiap garis mendengar
+                // semua garis lain -> difusi halus.
+                for (int langkah = 1; langkah < 8; langkah <<= 1)
+                    for (int g = 0; g < 8; g += langkah << 1)
+                        for (int j = g; j < g + langkah; j++) {
+                            double a = redaman[j], b = redaman[j + langkah];
+                            redaman[j] = a + b;
+                            redaman[j + langkah] = a - b;
+                        }
+                for (int g = 0; g < 8; g++) {
+                    double masuk = (g % 2 == 0 ? masukL : masukR)
+                            * (g % 4 < 2 ? 0.78 : -0.78);
+                    garis[g].tulis((float) (masuk
+                            + umpan[g] * redaman[g] * 0.3535533905932738), 0);
+                }
+                double ekorL = (y[0] + y[2] + y[4] + y[6]) * 0.5;
+                double ekorR = (y[1] + y[3] + y[5] + y[7]) * 0.5;
+                // Difusi keluaran: dua allpass per kanal beda tunda
+                // kiri/kanan memecah ulangan diskret garis FDN agar
+                // ekor akhir halus, bukan metalik berdenyut.
+                for (int a = 0; a < 2; a++) {
+                    double dl = difusi[2 + a].baca(apOutL[a], 0);
+                    double dr = difusi[2 + a].baca(apOutR[a], 1);
+                    double yl = dl - 0.62 * ekorL;
+                    double yr = dr - 0.62 * ekorR;
+                    difusi[2 + a].tulis((float) (ekorL + 0.62 * yl),
+                            (float) (ekorR + 0.62 * yr));
+                    ekorL = yl; ekorR = yr;
+                }
+                // Langit lunak 0,95 seperti limiter ekspor: basah
+                // yang menumpuk kering tidak pernah pecah.
+                buf[i * 2] = (float) langitLunak(l * kering
+                        + campur * (pantulL + ekorL));
+                buf[i * 2 + 1] = (float) langitLunak(r * kering
+                        + campur * (pantulR + ekorR));
             }
         }
     }
