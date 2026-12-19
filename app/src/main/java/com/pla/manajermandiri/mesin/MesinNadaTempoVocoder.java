@@ -14,15 +14,14 @@ abstract class MesinNadaTempoVocoder extends MesinNadaTempoFormant {
         R = MesinKolomSaklar.jepitAman(R, 0.05, 20.0, 1.0);
         faktorFormant = MesinKolomSaklar.jepitAman(faktorFormant, 0.25, 4.0, 1.0);
         if (R == 1.0 && faktorFormant == 1.0) return in.clone();
-        int n = fs > 60000 ? 8192 : (fs >= 32000 ? 4096 : 2048);
-        // Hop n/4 (tumpang tindih 75%, Hann tetap COLA sempurna):
-        // separuh bingkai dari hop n/8 lama = ekspor/pratinjau jauh
-        // lebih cepat, dan dengan relock fase puncak di bawah
-        // koherensi vertikal harmonik justru lebih terjaga
-        // (terukur AM envelope phasiness turun besar, konsentrasi
-        // harmonik dan periodisitas naik) — vokal satu jernih,
-        // tidak bergema gua/berganda.
-        int hop = n / 4;
+        // Jendela 2048 @44,1 kHz (46 ms) + hop n/8 (tumpang tindih
+        // 87,5%): audit putaran ketiga membuktikan jendela 4096/1024
+        // lama mengoles vokal 93 ms = bunyi gua/bergema, sedangkan
+        // 2048/256 phasiness envelope paling rendah dan konsentrasi
+        // harmonik tertinggi di antara varian PV/WSOLA yang diuji
+        // A/B pada vokal realistis + iringan (pitch +3/-3/+5).
+        int n = fs > 60000 ? 4096 : (fs >= 32000 ? 2048 : 1024);
+        int hop = n / 8;
         int bins = n / 2 + 1;
         double[] win = new double[n];
         for (int i = 0; i < n; i++)
@@ -96,6 +95,9 @@ abstract class MesinNadaTempoVocoder extends MesinNadaTempoFormant {
                     bing.fase[1][b] = Math.atan2(rIm, rRe);
                     bing.midRe[b] = lRe + rRe;
                     bing.midIm[b] = lIm + rIm;
+                    bing.faseMid[b] = (bing.midRe[b] == 0
+                            && bing.midIm[b] == 0) ? bing.fase[0][b]
+                            : Math.atan2(bing.midIm[b], bing.midRe[b]);
                     magMid[b] = (bing.mag[0][b] + bing.mag[1][b]) / 2;
                 }
                 // Detektor transient majemuk (compound): fluks spektral
@@ -166,13 +168,27 @@ abstract class MesinNadaTempoVocoder extends MesinNadaTempoFormant {
                 // 1,5 puncak/crest 0,815/3,58, gabungan -5+0,5
                 // envelope std 1,32->1,17 dB, musik tunak pitch -5
                 // envelope std/rentang 1,22/4,13->1,13/3,64 dB).
+                // Putar maju dengan frekuensi SEJATI tiap bin
+                // (harap + deviasi terukur antar bingkai), bukan
+                // frekuensi tengah bin: selisihnya menumpuk dan
+                // memutar hubungan fase antar harmonik = gua.
+                BingkaiAnalisis bSesudah = dekat + 1 < jumlahBingkai
+                        ? cincin[(dekat + 1) % cincin.length] : null;
                 for (int ch = 0; ch < 2; ch++)
-                    for (int b = 0; b < bins; b++)
+                    for (int b = 0; b < bins; b++) {
+                        double d = bSesudah == null ? 0 : bungkusFase(
+                                bSesudah.fase[ch][b] - bDekat.fase[ch][b]
+                                        - harap[b]);
                         faseSintesis[ch][b] = bDekat.fase[ch][b]
-                                + harap[b] * (m - dekat);
-                for (int b = 0; b < bins; b++)
+                                + (harap[b] + d) * (m - dekat);
+                    }
+                for (int b = 0; b < bins; b++) {
+                    double d = bSesudah == null ? 0 : bungkusFase(
+                            faseTengah(bSesudah, b) - faseTengah(bDekat, b)
+                                    - harap[b]);
                     faseMidSintesis[b] = faseTengah(bDekat, b)
-                            + harap[b] * (m - dekat);
+                            + (harap[b] + d) * (m - dekat);
+                }
                 if (dekat == k) fracMag = 0;
                 else if (dekat == k + 1) fracMag = 1;
             }
@@ -217,10 +233,9 @@ abstract class MesinNadaTempoVocoder extends MesinNadaTempoFormant {
                     energiKanal[ch] += magI[ch][b] * magI[ch][b];
             // Formant preserved: warp amplop cepstral.
             if (faktorFormant != 1.0) {
-                // Gain diperbarui TIAP bingkai dan dihaluskan
-                // (0,33 pada hop n/4 = konstanta waktu sama dengan
-                // 0,18 pada hop n/8 lama): gain bertangga membuat
-                // denyut hilang-timbul pada vokal.
+                // Gain diperbarui TIAP bingkai dan dihaluskan dengan
+                // konstanta waktu ~3072 sampel: gain bertangga
+                // membuat denyut hilang-timbul pada vokal.
                 double[] gainBaru = gainAmplopFormant(mid, fs, n,
                         faktorFormant, bufFormant);
                 if (reset || !gainSiap) {
@@ -228,7 +243,8 @@ abstract class MesinNadaTempoVocoder extends MesinNadaTempoFormant {
                     gainSiap = true;
                 } else {
                     for (int b = 0; b < bins; b++)
-                        gainFormant[b] += 0.33 * (gainBaru[b] - gainFormant[b]);
+                        gainFormant[b] += (1 - Math.exp(-hop / 3072.0))
+                            * (gainBaru[b] - gainFormant[b]);
                 }
                 for (int ch = 0; ch < 2; ch++)
                     for (int b = 0; b < bins; b++)
@@ -265,9 +281,11 @@ abstract class MesinNadaTempoVocoder extends MesinNadaTempoFormant {
             // stereo mengurangi interferensi konstruktif OLA
             // sehingga RMS turun ~4 persen; faktor bersama ini
             // memulihkan level tanpa menggeser posisi stereo.
+            double kompensasi = 1.10 * (R < 1 ? Math.pow(R, -0.15)
+                    : faktorFormant != 1.0 ? Math.pow(R, 0.25) : Math.pow(R, 0.12));
             for (int ch = 0; ch < 2; ch++)
-                for (int b = 0; b < bins; b++) magI[ch][b] *= 1.045;
-            for (int b = 0; b < bins; b++) mid[b] *= 1.045;
+                for (int b = 0; b < bins; b++) magI[ch][b] *= kompensasi;
+            for (int b = 0; b < bins; b++) mid[b] *= kompensasi;
 
             // Puncak spektral (bersama kedua kanal: channels together).
             double maksMid = 0;
@@ -285,7 +303,7 @@ abstract class MesinNadaTempoVocoder extends MesinNadaTempoFormant {
                 // stereo tidak melayang/terbolak-balik.
                 // Deviasi fase diinterpolasi antar pasangan bingkai
                 // (bukan dibekukan lalu melompat) dan fase puncak
-                // ditarik lembut (0,15) ke fase analisis aslinya
+                // ditarik (0,45) ke fase analisis aslinya
                 // yang diputar sejauh jarak waktu sintesis-analisis:
                 // hubungan fase antar harmonik tetap seperti suara
                 // asli, tidak hanyut sendiri-sendiri. Hanyutan itulah
@@ -305,9 +323,15 @@ abstract class MesinNadaTempoVocoder extends MesinNadaTempoFormant {
                             - faseTengah(bB, pk) - harap[pk]);
                     double dev = d * (1 - frac) + d2 * frac;
                     faseMidSintesis[pk] += harap[pk] + dev;
-                    double target = faseA + (harap[pk] + d) * frac
-                            + harap[pk] * (m - p);
-                    faseMidSintesis[pk] += 0.15 * bungkusFase(
+                    // Target relock: fase analisis di p diputar maju
+                    // sejauh (m-p) bingkai dengan frekuensi SEJATI
+                    // (harap+d). Rumus lama memakai harap saja untuk
+                    // jarak itu: galat d*(m-p) menumpuk tanpa batas,
+                    // harmonik ditarik ke fase yang salah dan vokal
+                    // terdengar di gua/berganda (temuan audit).
+                    double target = faseA + (harap[pk] + d)
+                            * (frac + (m - p));
+                    faseMidSintesis[pk] += 0.45 * bungkusFase(
                             target - faseMidSintesis[pk]);
                     double tengahFase = faseTengah(bFaseAwal, pk);
                     for (int ch = 0; ch < 2; ch++)

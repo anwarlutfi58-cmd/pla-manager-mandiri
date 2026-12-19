@@ -183,14 +183,29 @@ final class UjiMesinAliran extends UjiMesin {
             };
             double sideAsli = side.applyAsDouble(tarik(mesin(miring, new MesinAliran.Parameter()), fs / 2));
             p = new MesinAliran.Parameter(); p.lebarAktif = true; p.lebarPersen = 200;
-            cek(side.applyAsDouble(tarik(mesin(miring, p), fs / 2)) > sideAsli * 1.8,
-                    "aliran pelebaran stereo side naik");
+            // Side naik terukur sambil porsi RMS L/R asli dijaga:
+            // pelebar seimbang memang tidak menaikkan side sebesar
+            // pelebar timpang lama pada sumber miring.
+            float[] lebar200 = tarik(mesin(miring, p), fs);
+            float[] lebar200Seg = java.util.Arrays.copyOfRange(
+                    lebar200, fs, lebar200.length);
+            cek(side.applyAsDouble(lebar200Seg) > sideAsli * 1.35
+                            && Math.abs(rmsKanal(lebar200Seg, 1)
+                                    / rmsKanal(lebar200Seg, 0) - 0.5) < 0.06,
+                    "aliran pelebaran stereo side naik seimbang side="
+                            + side.applyAsDouble(lebar200Seg) + "/"
+                            + sideAsli + " R/L=" + rmsKanal(lebar200Seg, 1)
+                            / rmsKanal(lebar200Seg, 0));
             p = new MesinAliran.Parameter(); p.enhancerAktif = true; p.enhancerPersen = 100;
-            cek(side.applyAsDouble(tarik(mesin(miring, p), fs / 2)) > sideAsli * 1.5,
+            float[] enh = tarik(mesin(miring, p), fs * 2);
+            cek(side.applyAsDouble(java.util.Arrays.copyOfRange(
+                            enh, fs, enh.length)) > sideAsli * 1.10,
                     "aliran enhancer side naik");
             p = new MesinAliran.Parameter(); p.widenerAktif = true;
             p.midPersen = 100; p.sidePersen = 200;
-            cek(side.applyAsDouble(tarik(mesin(miring, p), fs / 2)) > sideAsli * 1.8,
+            float[] wid = tarik(mesin(miring, p), fs * 2);
+            cek(side.applyAsDouble(java.util.Arrays.copyOfRange(
+                            wid, fs, wid.length)) > sideAsli * 1.10,
                     "aliran widener side 200% naik");
         }
         // Pelebar stereo sungguhan: sumber hampir mono/mono persis
@@ -316,6 +331,65 @@ final class UjiMesinAliran extends UjiMesin {
             cek(rasioSideMid.applyAsDouble(ySempit) < 0.001,
                     "widener side0 tetap sempit side/mid="
                             + rasioSideMid.applyAsDouble(ySempit));
+            // Seimbang kanan-kiri (laporan Bos v1.0.33: lebar 50%
+            // menonjol kiri): lagu vokal tengah + instrumen
+            // kiri/kanan, rasio RMS R/L sesudah lebar 50/100/200
+            // tetap seperti asli, korelasi turun (melebar), mono
+            // persis R/L=1, kiri-saja tetap kiri. Pratinjau dan
+            // ekspor luring sama seimbangnya.
+            float[] lagu = new float[n * 2];
+            for (int i = 0; i < n; i++) {
+                double t = i / (double) fs;
+                double v = 0.30 * Math.sin(2 * Math.PI * 196 * t)
+                        + 0.15 * Math.sin(2 * Math.PI * 392 * t);
+                double ki = 0.16 * Math.sin(2 * Math.PI * 261.6 * t);
+                double ka = 0.13 * Math.sin(2 * Math.PI * 329.6 * t);
+                lagu[i * 2] = (float) (v + ki);
+                lagu[i * 2 + 1] = (float) (v + ka);
+            }
+            double rasioAsli = rmsKanal(lagu, 1) / rmsKanal(lagu, 0);
+            double korAsli = korelasi.applyAsDouble(lagu);
+            for (double persen : new double[]{50, 100, 200}) {
+                p = new MesinAliran.Parameter();
+                p.lebarAktif = true; p.lebarPersen = persen;
+                float[] y = tarik(mesin(lagu, p), n);
+                float[] seg = java.util.Arrays.copyOfRange(
+                        y, fs * 2, y.length);
+                double rasio = rmsKanal(seg, 1) / rmsKanal(seg, 0);
+                cek(Math.abs(rasio - rasioAsli) < 0.02
+                                && korelasi.applyAsDouble(seg) < korAsli - 0.15,
+                        "lebar" + persen + " seimbang R/L " + rasioAsli
+                                + "->" + rasio + " korelasi " + korAsli
+                                + "->" + korelasi.applyAsDouble(seg)
+                                + " RMS L/R=" + rmsKanal(seg, 0) + "/"
+                                + rmsKanal(seg, 1));
+                float[] z = MesinAudio.pelebaranStereo(lagu, persen);
+                double rasioZ = rmsKanal(z, 1) / rmsKanal(z, 0);
+                cek(Math.abs(rasioZ - rasioAsli) < 0.02
+                                && korelasi.applyAsDouble(z) < korAsli - 0.15,
+                        "ekspor lebar" + persen + " seimbang R/L="
+                                + rasioZ + " korelasi="
+                                + korelasi.applyAsDouble(z));
+            }
+            p = new MesinAliran.Parameter();
+            p.lebarAktif = true; p.lebarPersen = 50;
+            float[] yMono50 = tarik(mesin(monoPersis, p), n);
+            float[] segMono = java.util.Arrays.copyOfRange(
+                    yMono50, fs * 2, yMono50.length);
+            cek(Math.abs(rmsKanal(segMono, 1)
+                            / rmsKanal(segMono, 0) - 1) < 0.02,
+                    "mono lebar50 R/L seimbang="
+                            + rmsKanal(segMono, 1) / rmsKanal(segMono, 0));
+            float[] kiriSaja = new float[n * 2];
+            for (int i = 0; i < n; i++)
+                kiriSaja[i * 2] = monoPersis[i * 2];
+            float[] yKiri = tarik(mesin(kiriSaja, p), n);
+            float[] segKiri = java.util.Arrays.copyOfRange(
+                    yKiri, fs * 2, yKiri.length);
+            cek(rmsKanal(segKiri, 1) < rmsKanal(segKiri, 0) * 0.02,
+                    "kiri-saja lebar50 tetap kiri R="
+                            + rmsKanal(segKiri, 1) + " L="
+                            + rmsKanal(segKiri, 0));
         }
         // Loudness: normalisasi/peak/AGC mengangkat lagu pelan.
         for (int mode = 0; mode < 3; mode++) {

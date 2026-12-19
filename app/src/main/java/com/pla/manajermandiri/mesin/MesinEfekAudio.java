@@ -133,12 +133,67 @@ public final class MesinEfekAudio extends MesinAudioDasar {
         return out;
     }
 
+    /** Pelebar stereo seimbang (sama karakter pratinjau): side
+     * asli dikali (1+persen/100), ditambah side bangkitan Hilbert
+     * 90 derajat dari mid ter-highpass untuk sumber hampir mono,
+     * lalu tiap kanal diskalakan supaya porsi RMS L/R persis
+     * seperti asli dan total energi = energi M/S yang
+     * dikehendaki. Kiri kiri, kanan kanan, tengah tengah; tidak
+     * timpang ke kiri. */
     public static float[] pelebaranStereo(float[] in, double persen) {
-        double k = 1 + persen / 100.0;
+        double w = Math.max(0, Math.min(2, persen / 100.0));
+        double k = 1 + w;
+        double kGen = w > 0 ? 0.75 * w / (w + 0.75) : 0;
+        int frame = in.length / 2;
         float[] out = new float[in.length];
-        for (int i = 0; i + 1 < in.length; i += 2) {
-            double mid = (in[i] + in[i + 1]) / 2.0, side = (in[i] - in[i + 1]) / 2.0 * k;
-            out[i] = (float) (mid + side); out[i + 1] = (float) (mid - side);
+        double[] koef = new double[255];
+        for (int i = 0; i < 255; i++) {
+            int d = i - 127;
+            koef[i] = (d % 2 != 0 ? 2.0 / (Math.PI * d) : 0)
+                    * (0.5 - 0.5 * Math.cos(2 * Math.PI * i / 254.0));
+        }
+        float[] garis = new float[256];
+        int idx = 0;
+        double hpY = 0, hpX = 0;
+        double eMasukL = 0, eMasukR = 0, eMid = 0, eSide = 0;
+        double eKeluarL = 0, eKeluarR = 0;
+        for (int i = 0; i < frame; i++) {
+            double l = in[i * 2], r = in[i * 2 + 1];
+            double m = (l + r) / 2.0, s = (l - r) / 2.0;
+            eMasukL += l * l; eMasukR += r * r;
+            eMid += m * m; eSide += s * s;
+            double sBaru = s * k;
+            if (kGen > 0) {
+                // Highpass satu kutub ~150 Hz @44,1 kHz: bass tengah.
+                double hp = 0.978 * (hpY + m - hpX);
+                hpY = hp; hpX = m;
+                garis[idx] = (float) hp;
+                double y = 0;
+                for (int t = 0; t < 255; t++)
+                    if (koef[t] != 0)
+                        y += koef[t] * garis[(idx - t + 512) % 256];
+                idx = (idx + 1) % 256;
+                sBaru += kGen * y;
+            }
+            double ol = m + sBaru, or = m - sBaru;
+            out[i * 2] = (float) ol; out[i * 2 + 1] = (float) or;
+            eKeluarL += ol * ol; eKeluarR += or * or;
+        }
+        double totalMasuk = eMasukL + eMasukR;
+        double energiMs = (eMid + k * k * eSide) / Math.max(1, frame);
+        if (totalMasuk > 1e-18 && frame > 0) {
+            double targetL = energiMs * 2 * eMasukL / totalMasuk;
+            double targetR = energiMs * 2 * eMasukR / totalMasuk;
+            double gL = eKeluarL > 1e-18 ? Math.sqrt(
+                    targetL / (eKeluarL / frame)) : 1;
+            double gR = eKeluarR > 1e-18 ? Math.sqrt(
+                    targetR / (eKeluarR / frame)) : 1;
+            if (eMasukL == 0) gL = 0;
+            if (eMasukR == 0) gR = 0;
+            for (int i = 0; i < frame; i++) {
+                out[i * 2] *= (float) gL;
+                out[i * 2 + 1] *= (float) gR;
+            }
         }
         return out;
     }

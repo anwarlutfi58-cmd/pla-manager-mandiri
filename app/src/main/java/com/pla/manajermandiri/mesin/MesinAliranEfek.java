@@ -52,12 +52,21 @@ final class MesinAliranEfek extends MesinAliranDasar {
     private final Gema gemaRuangan, gemaUtama;
     private double panKiri = 1, panKanan = 1;
     // Pelebar stereo: pembangkit side terdekorelasi dari mid
-    // (rantai allpass + highpass) + taksiran energi mid/side
+    // (Hilbert 90 derajat + highpass) + taksiran energi mid/side
     // untuk kompensasi RMS. Hanya bekerja saat pengguna
     // mengaktifkan lebar/enhancer/widener yang melebar.
-    private final double[] apX = new double[3], apY = new double[3];
+    private final double[] hilbertKoef = new double[255];
+    private final float[] hilbertGaris = new float[256];
+    private int hilbertIdx;
     private final Biquad hpLebar;
     private double envMidLebar, envSideLebar, gainLebarComp = 1;
+    // Keseimbangan pelebar: energi masuk/keluar per kanal dan
+    // gain penyeimbang supaya rasio RMS L/R asli dipertahankan
+    // persis (kiri kiri, kanan kanan, tengah tengah), tidak
+    // timpang ke kiri seperti side allpass lama.
+    private double envMasukL, envMasukR, envKeluarL, envKeluarR;
+    private double gainSeimbangL = 1, gainSeimbangR = 1;
+    private float[] tmpLebarL = new float[0], tmpLebarR = new float[0];
     private double envLoud, gainLoud = 1, puncakTerlihat = 0, gainPeak = 1;
     private final GarisTunda tundaEko;
     private double fase3d;
@@ -74,6 +83,16 @@ final class MesinAliranEfek extends MesinAliranDasar {
         for (int i = 0; i < 16; i++) eq[i] = new SaringanStereo();
         for (int i = 0; i < 5; i++) xo[i] = new SaringanStereo();
         hpLebar = Biquad.highPass(fs, Math.min(150, fs * 0.02), 0.7071);
+        // Koefisien Hilbert FIR 255 tap berjendela Hann: geser fase
+        // 90 derajat di semua frekuensi, besar spektrum utuh, dan
+        // korelasinya dengan mid nol sehingga energi tambahan ke
+        // kiri dan kanan sama besar (seimbang).
+        for (int i = 0; i < 255; i++) {
+            int d = i - 127;
+            double h = (d % 2 != 0) ? 2.0 / (Math.PI * d) : 0;
+            double w = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / 254.0);
+            hilbertKoef[i] = h * w;
+        }
     }
 
     void nolkan() {
@@ -91,9 +110,11 @@ final class MesinAliranEfek extends MesinAliranDasar {
         envDeessS = envDeessB = dbDeess = 0;
         gainGate = gainAgc = gainPenstabil = gainBreath = gainLimiter = 1;
         gainVolume = gainLoud = gainPeak = panKiri = panKanan = 1;
-        java.util.Arrays.fill(apX, 0); java.util.Arrays.fill(apY, 0);
+        java.util.Arrays.fill(hilbertGaris, 0); hilbertIdx = 0;
         hpLebar.x1 = hpLebar.x2 = hpLebar.y1 = hpLebar.y2 = 0;
         envMidLebar = envSideLebar = 0; gainLebarComp = 1;
+        envMasukL = envMasukR = envKeluarL = envKeluarR = 0;
+        gainSeimbangL = gainSeimbangR = 1;
         java.util.Arrays.fill(envMb, 0);
         java.util.Arrays.fill(phaserX, 0); java.util.Arrays.fill(phaserY, 0);
     }
@@ -496,7 +517,7 @@ final class MesinAliranEfek extends MesinAliranDasar {
         // widener yang melebar (side di atas 100%, atau mid di
         // bawah 100% dengan side tidak menyempit), tambahkan
         // side terdekorelasi yang dibangkitkan dari mid lewat
-        // rantai allpass (besar spektrum utuh, fase menyebar)
+        // Hilbert 90 derajat (besar spektrum utuh, korelasi nol)
         // + highpass 150 Hz (bass tetap tengah/mono-compat).
         // Side tambahan ditambah + ke kiri dan - ke kanan,
         // jadi jumlah mono (L+R)/2 tetap mid persis sebelum
@@ -511,28 +532,36 @@ final class MesinAliranEfek extends MesinAliranDasar {
                 wGen = Math.max(wGen, 1 - mid);
         }
         double kGen = wGen > 0 ? 0.75 * wGen / (wGen + 0.75) : 0;
+        boolean melebar = side != 1 || mid != 1 || kGen > 0;
         double targetComp = 1;
-        if (kGen > 0) {
+        double targetSeimbangL = 1, targetSeimbangR = 1;
+        if (melebar) {
             // Taksiran energi mid/side berjalan (tetapan waktu
             // ~0,25 detik) untuk kompensasi RMS: energi sesudah
             // M/S + side bangkitan dijaga sama dengan energi
             // sesudah M/S saja, jadi melebarkan tidak membuat
             // lagu lebih keras/pelan. Sumber yang sudah lebar
             // nyaris tidak dikompensasi (side aslinya dominan).
-            double sumMid = 0, sumSide = 0;
+            double sumMid = 0, sumSide = 0, sumL = 0, sumR = 0;
             for (int i = 0; i < frame; i++) {
                 double m = (buf[i * 2] + buf[i * 2 + 1]) / 2.0;
                 double s = (buf[i * 2] - buf[i * 2 + 1]) / 2.0;
                 sumMid += m * m; sumSide += s * s;
+                sumL += (double) buf[i * 2] * buf[i * 2];
+                sumR += (double) buf[i * 2 + 1] * buf[i * 2 + 1];
             }
             double blokMid = sumMid / Math.max(1, frame);
             double blokSide = sumSide / Math.max(1, frame);
+            double alfa = 1 - Math.exp(-frame / (0.25 * fs));
             if (envMidLebar == 0 && envSideLebar == 0) {
                 envMidLebar = blokMid; envSideLebar = blokSide;
+                envMasukL = sumL / Math.max(1, frame);
+                envMasukR = sumR / Math.max(1, frame);
             } else {
-                double alfa = 1 - Math.exp(-frame / (0.25 * fs));
                 envMidLebar += (blokMid - envMidLebar) * alfa;
                 envSideLebar += (blokSide - envSideLebar) * alfa;
+                envMasukL += (sumL / Math.max(1, frame) - envMasukL) * alfa;
+                envMasukR += (sumR / Math.max(1, frame) - envMasukR) * alfa;
             }
             double energiMs = mid * mid * envMidLebar
                     + side * side * envSideLebar;
@@ -540,21 +569,66 @@ final class MesinAliranEfek extends MesinAliranDasar {
             if (energiMs > 0 && energiGen > 0)
                 targetComp = Math.max(0.6, Math.min(1,
                         Math.sqrt(energiMs / (energiMs + energiGen))));
+            // Target seimbang: total energi = energi M/S yang
+            // dikehendaki (per kanal rata-rata), porsi L/R =
+            // porsi asli. Gain dihitung sesudah blok diolah di
+            // bawah memakai envKeluar; di sini simpan targetnya
+            // lewat targetComp dan porsi pada field sementara.
+            double totalMasuk = envMasukL + envMasukR;
+            if (totalMasuk > 1e-18 && energiMs > 0) {
+                targetSeimbangL = energiMs * 2 * envMasukL / totalMasuk;
+                targetSeimbangR = energiMs * 2 * envMasukR / totalMasuk;
+            } else {
+                targetSeimbangL = targetSeimbangR = -1;
+            }
         }
+        if (tmpLebarL.length < frame) {
+            tmpLebarL = new float[frame]; tmpLebarR = new float[frame];
+        }
+        double sumKeluarL = 0, sumKeluarR = 0;
         for (int i = 0; i < frame; i++) {
-            panKiri += (targetKiri - panKiri) * 0.002;
-            panKanan += (targetKanan - panKanan) * 0.002;
             double l = buf[i * 2], r = buf[i * 2 + 1];
-            if (side != 1 || mid != 1 || kGen > 0) {
+            if (melebar) {
                 double mAsli = (l + r) / 2, sAsli = (l - r) / 2;
                 double m = mAsli * mid;
                 double s = sAsli * side;
                 if (kGen > 0) s += kGen * sideBangkitan(mAsli);
                 l = m + s; r = m - s;
+                if (kGen > 0) { l *= targetComp; r *= targetComp; }
+                sumKeluarL += l * l; sumKeluarR += r * r;
             }
-            if (kGen > 0 || gainLebarComp != 1) {
-                gainLebarComp += (targetComp - gainLebarComp) * 0.002;
-                l *= gainLebarComp; r *= gainLebarComp;
+            tmpLebarL[i] = (float) l; tmpLebarR[i] = (float) r;
+        }
+        double gainTargetL = 1, gainTargetR = 1;
+        if (melebar && targetSeimbangL >= 0) {
+            double alfa = 1 - Math.exp(-frame / (0.25 * fs));
+            double blokL = sumKeluarL / Math.max(1, frame);
+            double blokR = sumKeluarR / Math.max(1, frame);
+            if (envKeluarL == 0 && envKeluarR == 0) {
+                envKeluarL = blokL; envKeluarR = blokR;
+            } else {
+                envKeluarL += (blokL - envKeluarL) * alfa;
+                envKeluarR += (blokR - envKeluarR) * alfa;
+            }
+            // Porsi asli nol (suara hanya di satu sisi) tetap nol:
+            // kiri tetap kiri, tidak bocor ke kanan, dan sebaliknya.
+            gainTargetL = envKeluarL > 1e-18
+                    ? Math.max(0.2, Math.min(5.0,
+                            Math.sqrt(targetSeimbangL / envKeluarL))) : 1;
+            gainTargetR = envKeluarR > 1e-18
+                    ? Math.max(0.2, Math.min(5.0,
+                            Math.sqrt(targetSeimbangR / envKeluarR))) : 1;
+            if (targetSeimbangL == 0) gainTargetL = 0;
+            if (targetSeimbangR == 0) gainTargetR = 0;
+        }
+        for (int i = 0; i < frame; i++) {
+            panKiri += (targetKiri - panKiri) * 0.002;
+            panKanan += (targetKanan - panKanan) * 0.002;
+            double l = tmpLebarL[i], r = tmpLebarR[i];
+            if (melebar) {
+                gainSeimbangL += (gainTargetL - gainSeimbangL) * 0.0005;
+                gainSeimbangR += (gainTargetR - gainSeimbangR) * 0.0005;
+                l *= gainSeimbangL; r *= gainSeimbangR;
             }
             if (p.tukarKanal) { double t = l; l = r; r = t; }
             buf[i * 2] = (float) (l * panKiri);
@@ -562,20 +636,23 @@ final class MesinAliranEfek extends MesinAliranDasar {
         }
     }
 
-    /** Side terdekorelasi dari mid: 3 allpass orde-1 berkoefisien
-     * berbeda (fase menyebar menurut frekuensi, besar spektrum
-     * utuh jadi mutu/warna suara terjaga) lalu highpass supaya
-     * bass tidak ikut melebar/bergeser. Keadaan berlanjut antar
-     * blok; hanya dipanggil saat pelebaran aktif. */
-    private static final double[] AP_LEBAR = {0.7, 0.45, -0.4};
-
+    /** Side terdekorelasi dari mid: highpass (bass tetap tengah)
+     * lalu Hilbert FIR 90 derajat. Rantai allpass lama berkorelasi
+     * sebagian dengan mid sehingga L=m+s energinya naik dan
+     * R=m-s turun = hasil menonjol kiri (keluhan Bos). Hilbert
+     * korelasinya nol: tambahan energi kiri dan kanan sama,
+     * melebar seimbang. Keadaan berlanjut antar blok. */
     private double sideBangkitan(double mid) {
         double x = hpLebar.proses((float) mid);
-        for (int s = 0; s < 3; s++) {
-            double y = AP_LEBAR[s] * x + apX[s] - AP_LEBAR[s] * apY[s];
-            apX[s] = x; apY[s] = y; x = y;
+        hilbertGaris[hilbertIdx] = (float) x;
+        double y = 0;
+        for (int i = 0; i < 255; i++) {
+            double h = hilbertKoef[i];
+            if (h != 0)
+                y += h * hilbertGaris[(hilbertIdx - i + 512) % 256];
         }
-        return x;
+        hilbertIdx = (hilbertIdx + 1) % 256;
+        return y;
     }
 
     private void loudness(float[] buf, int frame, Parameter p) {

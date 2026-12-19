@@ -22,8 +22,7 @@ public final class MesinNadaTempo extends MesinNadaTempoVocoder {
     // Mesinnya phase vocoder STFT sekelas susunan rubberband lama
     // (window standard, smoothing off, transients crisp, formant
     // preserved, channels together):
-    //  - jendela Hann 4096 @44,1 kHz, tumpang tindih 75% (hop 1024,
-    //    separuh bingkai = jauh lebih cepat);
+    //  - jendela Hann 2048 @44,1 kHz, tumpang tindih 87,5% (hop 256);
     //  - identity phase locking per wilayah puncak (Laroche/Dolson)
     //    + relock lembut fase puncak ke fase analisis asli dan
     //    deviasi fase terinterpolasi: hubungan fase antar harmonik

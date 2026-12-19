@@ -14,13 +14,37 @@ abstract class EditorAudioEfekSendiri extends EditorAudioProses {
         return out;
     }
 
+    /** Widener mid/side seimbang: porsi RMS L/R dipertahankan
+     * persis seperti asli, total energi = energi M/S yang
+     * dikehendaki. Melebar seimbang kanan-kiri, tidak timpang. */
     float[] midSide(float[] in, double mid, double side) {
         float[] out = new float[in.length];
-        for (int i = 0; i + 1 < in.length; i += 2) {
-            double m = (in[i] + in[i + 1]) / 2.0 * mid;
-            double s = (in[i] - in[i + 1]) / 2.0 * side;
-            out[i] = (float) (m + s);
-            out[i + 1] = (float) (m - s);
+        int frame = in.length / 2;
+        double eL = 0, eR = 0, eMid = 0, eSide = 0, oL = 0, oR = 0;
+        for (int i = 0; i < frame; i++) {
+            double l = in[i * 2], r = in[i * 2 + 1];
+            double mAsli = (l + r) / 2.0, sAsli = (l - r) / 2.0;
+            eL += l * l; eR += r * r;
+            eMid += mAsli * mAsli; eSide += sAsli * sAsli;
+            double m = mAsli * mid, s = sAsli * side;
+            out[i * 2] = (float) (m + s);
+            out[i * 2 + 1] = (float) (m - s);
+            oL += (m + s) * (m + s); oR += (m - s) * (m - s);
+        }
+        double total = eL + eR;
+        if (total > 1e-18 && frame > 0) {
+            double energiMs = (mid * mid * eMid + side * side * eSide)
+                    / frame;
+            double gL = oL > 1e-18 ? Math.sqrt(
+                    energiMs * 2 * eL / total / (oL / frame)) : 1;
+            double gR = oR > 1e-18 ? Math.sqrt(
+                    energiMs * 2 * eR / total / (oR / frame)) : 1;
+            if (eL == 0) gL = 0;
+            if (eR == 0) gR = 0;
+            for (int i = 0; i < frame; i++) {
+                out[i * 2] *= (float) gL;
+                out[i * 2 + 1] *= (float) gR;
+            }
         }
         return out;
     }

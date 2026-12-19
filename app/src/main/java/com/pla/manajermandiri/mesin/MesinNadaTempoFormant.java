@@ -11,13 +11,14 @@ abstract class MesinNadaTempoFormant extends MesinAudioDasar {
         // fase tengah tinggal atan2, tanpa cos/sin ulang per bin
         // tiap bingkai sintesis (dulu 4 trigonometri per bin per
         // panggilan faseTengah, dipanggil berkali-kali).
-        final double[] midRe, midIm;
+        final double[] midRe, midIm, faseMid;
         boolean transien;
         BingkaiAnalisis(int bins) {
             mag = new double[2][bins];
             fase = new double[2][bins];
             midRe = new double[bins];
             midIm = new double[bins];
+            faseMid = new double[bins];
         }
     }
 
@@ -29,9 +30,7 @@ abstract class MesinNadaTempoFormant extends MesinAudioDasar {
      *  tiap kanal dipertahankan = kiri tetap kiri, kanan tetap
      *  kanan, tengah tetap tengah. */
     static double faseTengah(BingkaiAnalisis b, int bin) {
-        double re = b.midRe[bin], im = b.midIm[bin];
-        if (re == 0 && im == 0) return b.fase[0][bin];
-        return Math.atan2(im, re);
+        return b.faseMid[bin];
     }
 
     static double bungkusFase(double d) {
