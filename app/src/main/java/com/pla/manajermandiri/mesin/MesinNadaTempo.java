@@ -27,8 +27,9 @@ public final class MesinNadaTempo extends MesinNadaTempoVocoder {
     //    fase bin bukan puncak dikunci ke fase analisis relatif puncak,
     //    jadi tidak ada phasiness/echo periodik;
     //  - detektor transient majemuk (fluks spektral + fluks frekuensi
-    //    tinggi + lonjakan energi): fase di-reset persis di transient,
-    //    magnitudo tidak diinterpolasi menyeberangi transient dan
+    //    tinggi + lonjakan energi): magnitudo tidak diinterpolasi
+    //    menyeberangi transient, reset fase terkoreksi jarak
+    //    bingkai (reset mentah menimbulkan hilang-timbul) dan
     //    dibatasi sebelum transient (anti pre-echo) — transients crisp;
     //  - formant dipertahankan: amplop spektral cepstral (liftering)
     //    di-warp berlawanan arah geseran, gain dinormalkan energinya

@@ -18,21 +18,28 @@ abstract class EditorAudioNadaDering extends EditorAudioPenanda {
     void jadikanNadaDering() {
         if (pcm == null) { Ui.toast(this, "Pilih berkas dulu"); return; }
         Ui.toast(this, "Membuat nada dering...");
+        // Potret keadaan di utas layar, sama seperti ekspor:
+        // utas latar tidak membaca keadaan hidup di tengah jalan.
+        final Potret potret = potretKeadaan();
+        final float[] sumber = pcm;
+        final int fsSumber = fs;
+        final String judulSnap = judul;
+        final int mutuSnap = mutuEkspor;
         new Thread(() -> {
             try {
-                Hasil h = proses(pcm, fs);
+                Hasil h = proses(sumber, fsSumber, false, potret, null);
                 float[] siap = h.fs == 44100 ? h.pcm
                         : MesinAudio.resampleBerkualitas(h.pcm, h.fs, 44100);
                 if (h.adaAlat || h.fs != 44100)
                     siap = MesinAudio.penahanPuncak(siap, MesinAudio.LANGIT_AMAN);
-                int mutu = Math.max(10, Math.min(100, mutuEkspor));
+                int mutu = Math.max(10, Math.min(100, mutuSnap));
                 byte[] mp3 = MesinMp3.enkode(siap, 44100, kbpsMp3(192 * mutu / 100));
                 if (mp3.length == 0) throw new Exception("Hasil nada dering kosong");
                 File folder = Environment.getExternalStoragePublicDirectory(
                         Environment.DIRECTORY_RINGTONES);
                 if (!folder.exists() && !folder.mkdirs())
                     throw new Exception("Folder Ringtones tidak bisa dibuat");
-                String dasar = namaAman(judul.isEmpty() ? "Audio" : judul)
+                String dasar = namaAman(judulSnap.isEmpty() ? "Audio" : judulSnap)
                         + " Mastering 192 kbps";
                 File tujuan = berkasUnik(folder, dasar, ".mp3");
                 Files.write(tujuan.toPath(), mp3);

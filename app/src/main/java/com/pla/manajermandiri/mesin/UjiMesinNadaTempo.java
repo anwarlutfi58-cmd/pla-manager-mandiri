@@ -349,6 +349,74 @@ final class UjiMesinNadaTempo extends UjiMesin {
                         + ntEnv.apply(ntAliranTempo)[0] + " RMS "
                         + MesinAudio.rms(ntAliranTempo) + "/"
                         + MesinAudio.rms(ntMusik));
+        // --- Lagu realistis: bass+akor+vokal vibrato+drum, stereo ---
+        // Standar Bos: hanya nada/kecepatan berubah, karakter asli
+        // tetap, pratinjau = hasil simpan. Dulu aliran WSOLA: RMS
+        // 0,90-0,97, envelope berdenyut, bass pitch -5 meleset.
+        float[] ntLagu = new float[fs * 5]; { // 2,5 detik stereo
+            java.util.Random acak = new java.util.Random(42);
+            double[] akorF = {220, 261.63, 329.63}, pan = {-0.4, 0.1, 0.5};
+            double[] vokalA = {0.20, 0.10, 0.14, 0.05, 0.09, 0.03, 0.04, 0.02}; double faseV = 0;
+            for (int i = 0; i < fs * 5 / 2; i++) {
+                double t = i / (double) fs, L = 0, R = 0; double envB = 0.85 + 0.15 * Math.sin(2 * Math.PI * 0.5 * t);
+                for (int h = 1; h <= 6; h++) {
+                    double v = envB * 0.30 / h * Math.sin(2 * Math.PI * 55 * h * t + 0.2 * h); L += v; R += v * 0.95;
+                }
+                for (int k = 0; k < 3; k++) for (int h = 1; h <= 8; h++) {
+                    double v = 0.11 / h * Math.sin(2 * Math.PI * akorF[k] * h * t + 0.7 * k * h);
+                    L += v * (1 - pan[k] * 0.5); R += v * (1 + pan[k] * 0.5) * Math.cos(0.15 * h);
+                }
+                faseV += 2 * Math.PI * 330 * (1 + 0.006 * Math.sin(2 * Math.PI * 5 * t)) / fs;
+                for (int h = 1; h <= 8; h++) {
+                    double v = vokalA[h - 1] * Math.sin(h * faseV + 0.1 * h); L += v; R += v * 0.92;
+                }
+                double tb = t % 0.5, ts = (t + 0.75) % 1.0, th = t % 0.25; if (tb < 0.18) {
+                    double v = 0.55 * Math.exp(-tb * 14)
+                            * Math.sin(2 * Math.PI * (120 * Math.exp(-tb * 18) + 45) * tb); L += v; R += v;
+                }
+                if (ts < 0.12) {
+                    double v = 0.22 * Math.exp(-ts * 30) * (acak.nextDouble() * 2 - 1); L += v; R += v * 0.8;
+                }
+                if (th < 0.05) {
+                    double v = 0.10 * Math.exp(-th * 80) * (acak.nextDouble() * 2 - 1); L += v * 0.7; R += v;
+                }
+                ntLagu[i * 2] = (float) (L * 0.62); ntLagu[i * 2 + 1] = (float) (R * 0.62);
+            }
+        }
+        double[] ntEnvLagu = ntEnv.apply(ntLagu); // envelope stabil, RMS ~asli, durasi tepat
+        java.util.function.BiFunction<Double, Double, float[]> ntAliranLagu = (nadaF, tempoF) -> {
+            MesinAliranNada m = new MesinAliranNada(); m.mulaiDari(0);
+            java.util.List<float[]> potong = new java.util.ArrayList<>(); float[] keluar = new float[4096 * 2];
+            int pos = 0, total = 0, fr = ntLagu.length / 2; while (true) {
+                if (pos < fr) {
+                    int nn = Math.min(4096, fr - pos);
+                    m.tulis(Arrays.copyOfRange(ntLagu, pos * 2, (pos + nn) * 2), nn); pos += nn;
+                } else m.habis(); int d; boolean ada = false; while ((d = m.ambil(keluar, 4096, nadaF, tempoF)) > 0) {
+                    potong.add(Arrays.copyOf(keluar, d * 2)); total += d; ada = true;
+                }
+                if (m.tuntas() || (pos >= fr && !ada)) break;
+            }
+            float[] out = new float[total * 2]; int o = 0;
+            for (float[] pp : potong) { System.arraycopy(pp, 0, out, o, pp.length); o += pp.length; } return out;
+        };
+        for (double[] kt : new double[][]{{-5, 1}, {5, 1}, {0, 0.5}, {0, 1.5}}) {
+            float[] eks = MesinAudio.nadaTempo(ntLagu, fs, kt[0], kt[1]);
+            float[] ali = ntAliranLagu.apply(Math.pow(2, kt[0] / 12), kt[1]);
+            for (float[] out : new float[][]{eks, ali}) {
+                double[] e = ntEnv.apply(out); double rmsR = MesinAudio.rms(out) / MesinAudio.rms(ntLagu);
+                double durR = out.length / (double) ntLagu.length * kt[1];
+                cek(e[0] <= ntEnvLagu[0] + 0.2 && e[0] >= ntEnvLagu[0] - 0.75 && rmsR >= 0.94 && rmsR <= 1.03
+                                && MesinAudio.puncak(out) <= MesinAudio.puncak(ntLagu) + 1e-6
+                                && Math.abs(durR - 1) < 0.01,
+                        "lagu " + (out == eks ? "ekspor" : "aliran") + " nada " + kt[0]
+                                + " tempo " + kt[1] + " envStd " + e[0] + "/" + ntEnvLagu[0]
+                                + " RMSx" + rmsR + " puncak " + MesinAudio.puncak(out) + " durx" + durR);
+            }
+            cek(Math.abs(MesinAudio.rms(ali) / MesinAudio.rms(eks) - 1) < 0.03
+                            && Math.abs(ntEnv.apply(ali)[0] - ntEnv.apply(eks)[0]) < 0.25,
+                    "lagu aliran=ekspor nada " + kt[0] + " tempo " + kt[1]
+                            + " RMS " + MesinAudio.rms(ali) + "/" + MesinAudio.rms(eks));
+        }
         // --- Ekspor: tulis berkas sungguhan lalu dekode balik ---
         // (sebab keluar-sendiri ada di lapisan Android; di sini
         // dibuktikan enkoder WAV/MP3/FLAC menghasilkan berkas

@@ -203,6 +203,29 @@ abstract class EditorAudioDasarKeadaan extends Activity {
 
     boolean c(String kunci) { return Boolean.TRUE.equals(stateCentang.get(kunci)); }
 
+    /** Poin kolom kecepatan terjepit 0..100; nilai tak sah = 50 normal. */
+    double poinKecepatan() {
+        return com.pla.manajermandiri.mesin.MesinKolomSaklar
+                .jepitAman(n("kecepatan"), 0, 100, 50);
+    }
+
+    /** Poin kolom nada terjepit 0..100; nilai tak sah = 50 normal. */
+    double poinNada() {
+        return com.pla.manajermandiri.mesin.MesinKolomSaklar
+                .jepitAman(n("nada"), 0, 100, 50);
+    }
+
+    /** Nada/kecepatan diatur bukan normal (poin bukan 50).
+     *  Pengaturan seperti ini WAJIB terbawa pratinjau dan ekspor:
+     *  mengubah kolomnya sendiri adalah perintah mengaktifkan,
+     *  jadi centang tab yang tertinggal mati (tab ditutup/pindah,
+     *  kotak terlepas sesudah nilai diubah) tidak boleh membuat
+     *  hasil simpan sama seperti asli diam-diam. */
+    boolean nadaKecepatanBukanNormal() {
+        return Math.abs(poinKecepatan() - 50) > 0.001
+                || Math.abs(poinNada() - 50) > 0.001;
+    }
+
     double n(String kunci) {
         Double v = stateNilai.get(kunci);
         return v == null ? 0 : v;

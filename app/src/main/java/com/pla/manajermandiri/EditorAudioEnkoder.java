@@ -41,6 +41,8 @@ abstract class EditorAudioEnkoder extends EditorAudioEksporTulis {
             int kbps = kbpsMp3((int) (96 + (maksKbps - 96) * bagianMutu));
             byte[] mp3 = MesinMp3.enkode(bagian, fs, kbps);
             hasil.write(mp3, 0, mp3.length);
+            laporEnkode(frames == 0 ? 100
+                    : (int) ((mulai + ambil) * 100L / frames));
         }
         return hasil.toByteArray();
     }
@@ -91,6 +93,8 @@ abstract class EditorAudioEnkoder extends EditorAudioEksporTulis {
                             codec.queueInputBuffer(idx, 0, ambil * 4,
                                     (long) posisi * 1000000 / fs, 0);
                             posisi += ambil;
+                            laporEnkode(totalFrame == 0 ? 100
+                                    : (int) (posisi * 100L / totalFrame));
                         }
                     }
                 }

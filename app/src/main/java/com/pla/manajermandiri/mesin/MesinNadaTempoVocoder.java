@@ -144,12 +144,25 @@ abstract class MesinNadaTempoVocoder extends MesinNadaTempoFormant {
                 int dekat = Math.max(0, Math.min(jumlahBingkai - 1,
                         (int) Math.round(p)));
                 BingkaiAnalisis bDekat = cincin[dekat % cincin.length];
+                // Reset fase TERKOREKSI: salinan mentah fase analisis
+                // (waktu masuk) ke sintesis (waktu regang) melompat
+                // sembarang untuk bunyi tunak di bawah drum = saling
+                // meniadakan di OLA, hilang-timbul tiap serangan
+                // (tempo 1,5 puncak/crest runtuh 0,758/3,34).
+                // Fase analisis diputar maju sebesar lompatan yang
+                // diharapkan x jarak bingkai (m-dekat): serangan
+                // tetap tajam, bunyi tunak tetap nyambung (tempo
+                // 1,5 puncak/crest 0,815/3,58, gabungan -5+0,5
+                // envelope std 1,32->1,17 dB, musik tunak pitch -5
+                // envelope std/rentang 1,22/4,13->1,13/3,64 dB).
                 for (int ch = 0; ch < 2; ch++)
-                    System.arraycopy(bDekat.fase[ch], 0,
-                            faseSintesis[ch], 0, bins);
+                    for (int b = 0; b < bins; b++)
+                        faseSintesis[ch][b] = bDekat.fase[ch][b]
+                                + harap[b] * (m - dekat);
                 if (dekat == k) fracMag = 0;
                 else if (dekat == k + 1) fracMag = 1;
             }
+            pLalu = p;
             if (m == 0) {
                 for (int ch = 0; ch < 2; ch++)
                     System.arraycopy(bA.fase[ch], 0, faseSintesis[ch], 0, bins);
@@ -264,7 +277,6 @@ abstract class MesinNadaTempoVocoder extends MesinNadaTempoFormant {
                 out[(mulai + i) * 2 + 1] += (float) (im[i] * win[i]);
                 bobot[mulai + i] += (float) (win[i] * win[i]);
             }
-            pLalu = p;
         }
         for (int i = 0; i < panjangKeluar; i++)
             if (bobot[i] > 1e-8) {

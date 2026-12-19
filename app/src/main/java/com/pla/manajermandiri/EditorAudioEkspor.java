@@ -177,6 +177,27 @@ abstract class EditorAudioEkspor extends EditorAudioPratinjau {
         return c("tab_resample") ? TARGET_FS[targetFsIdx] : fs;
     }
 
+    /** Sama, tetapi dari potret keadaan ekspor (bukan keadaan
+     *  hidup yang bisa berubah sesudah Simpan ditekan). */
+    int fsSumberEfektif(Potret potret, int fsSumber) {
+        return potret.c("tab_resample")
+                ? TARGET_FS[potret.targetFsIdx] : fsSumber;
+    }
+
+    int lajuAktualEkspor(Potret potret, int fsSumber) {
+        int sumber = fsSumberEfektif(potret, fsSumber);
+        int tetap = lajuTetapFormat();
+        if (tetap != 0) return tetap;
+        if (lajuEkspor != 0) return lajuEkspor;
+        if (formatIdx == 0 || formatIdx == 6 || formatIdx == 18
+                || formatIdx == 20 || formatIdx == 23 || formatIdx == 24)
+            return fsMp3(sumber);
+        if (formatIdx == 21)
+            return sumber == 48000 ? 48000 : 44100;
+        if (formatIdx == 8) return Math.min(sumber, 48000);
+        return sumber;
+    }
+
     int lajuAktualEkspor() {
         int tetap = lajuTetapFormat();
         if (tetap != 0) return tetap;

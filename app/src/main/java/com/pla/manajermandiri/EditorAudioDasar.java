@@ -149,8 +149,15 @@ abstract class EditorAudioDasar extends EditorAudioDasarKeadaan {
     CheckBox centang(LinearLayout isi, String kunci, String label) {
         CheckBox cb = Ui.centang(this, isi, label);
         cb.setOnCheckedChangeListener((v, on) -> {
-            v.setContentDescription(label + (on ? ", tercentang" : ", tidak tercentang"));
+            // Tanpa ", tercentang" di contentDescription: TalkBack
+            // mengumumkan keadaan kotak dari widgetnya sendiri,
+            // menambahkannya membuat keadaan terbaca dobel (dan
+            // menimpa keterangan khusus seperti penstabil).
             stateCentang.put(kunci, on);
+            if (kunci.equals("tab_nada") && !on
+                    && nadaKecepatanBukanNormal())
+                v.announceForAccessibility("Nilai nada atau kecepatan "
+                        + "bukan normal, tetap dipakai saat menyimpan");
             tandaiKotor();
         });
         cb.setChecked(c(kunci));
@@ -163,11 +170,14 @@ abstract class EditorAudioDasar extends EditorAudioDasarKeadaan {
             stateNilai.put(kunci, v);
             // Persis lama: mengubah nada/kecepatan otomatis mencentang
             // kotak pengaktifnya dan mengumumkannya lewat TalkBack.
-            if ((kunci.equals("kecepatan") || kunci.equals("nada"))
-                    && !c("tab_nada")) {
+            if (kunci.equals("kecepatan") || kunci.equals("nada")) {
+                // Mengubah kolom = mengaktifkan alatnya, selalu,
+                // dan keadaan ini bertahan saat tab ditutup/pindah
+                // (stateCentang tidak ikut hilang bersama tampilan).
+                boolean sebelumnyaMati = !c("tab_nada");
                 stateCentang.put("tab_nada", true);
                 CheckBox cb = kotakCentang.get("tab_nada");
-                if (cb != null) {
+                if (cb != null && sebelumnyaMati) {
                     cb.setChecked(true);
                     cb.announceForAccessibility("Nada dan Kecepatan aktif");
                 }

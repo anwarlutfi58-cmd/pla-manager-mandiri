@@ -68,11 +68,12 @@ abstract class EditorAudioPratinjau extends EditorAudioBerkas {
         p.multibandAktif = aktif("tab_dinamika", "multiband_on");
         p.intensitasMb = n("intensitas_mb");
         p.gateAktif = aktif("tab_dinamika", "gate_on");
-        if (c("tab_nada")) {
-            p.tempo = (com.pla.manajermandiri.mesin.MesinKolomSaklar
-                    .jepitAman(n("kecepatan"), 0, 100, 50) + 50) / 100.0;
-            p.nadaSemitone = (com.pla.manajermandiri.mesin.MesinKolomSaklar
-                    .jepitAman(n("nada"), 0, 100, 50) - 50) / 10.0;
+        // Sama persis ekspor: nilai bukan normal berarti alat
+        // aktif walau centang tab tertinggal mati, supaya yang
+        // terdengar di pratinjau sama dengan hasil simpan.
+        if (c("tab_nada") || nadaKecepatanBukanNormal()) {
+            p.tempo = (poinKecepatan() + 50) / 100.0;
+            p.nadaSemitone = (poinNada() - 50) / 10.0;
             p.penstabil = c("penstabil");
         }
         p.doubler = aktif("tab_vokal", "doubler_on");

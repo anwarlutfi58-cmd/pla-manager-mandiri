@@ -49,7 +49,12 @@ abstract class MesinNadaTempoFormant extends MesinAudioDasar {
             int bSumber = Math.min(bins - 1,
                     (int) Math.round(b * faktorFormant));
             double envS = amplopDi(re, setengah, bSumber);
-            double g = Math.exp(0.75 * (envS - envB));
+            // Warp amplop PENUH (eksponen 1,0, bukan 0,75 lama):
+            // gain persis env(f*b)/env(b) mengembalikan amplop
+            // spektral ke tempat aslinya = karakter asli utuh.
+            // Terukur lagu realistis pitch -5 envelope std
+            // 1,21->1,16 dB, musik tunak pitch -5 1,27->1,22 dB.
+            double g = Math.exp(envS - envB);
             g = Math.max(0.45, Math.min(2.2, g));
             double frek = (double) b * fs / n;
             // Formant adalah resonansi saluran suara (<~4 kHz).

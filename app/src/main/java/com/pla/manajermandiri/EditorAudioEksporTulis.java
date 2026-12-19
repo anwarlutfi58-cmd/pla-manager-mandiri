@@ -27,6 +27,16 @@ abstract class EditorAudioEksporTulis extends EditorAudioEkspor {
     private final java.util.concurrent.atomic.AtomicBoolean eksporJalan =
             new java.util.concurrent.atomic.AtomicBoolean(false);
 
+    /** Kemajuan encode 0..100 untuk enkoder berpotongan (MP3 VBR,
+     *  AAC di EditorAudioEnkoder): dari posisi frame nyata yang
+     *  sudah dienkode. Dipasang utas ekspor, dilepas sesudahnya. */
+    volatile java.util.function.IntConsumer kemajuanEnkode;
+
+    void laporEnkode(int persen) {
+        java.util.function.IntConsumer k = kemajuanEnkode;
+        if (k != null) k.accept(Math.max(0, Math.min(100, persen)));
+    }
+
     /** Label kbps dialog -> bitrate AMR tepat yang dikenal encoder. */
     static int bitrateAmrTepat(int kbpsLabel, boolean wb) {
         if (!wb) {
@@ -68,20 +78,50 @@ abstract class EditorAudioEksporTulis extends EditorAudioEkspor {
             Ui.toast(this, "Ekspor masih berjalan, tunggu selesai dulu");
             return;
         }
-        Ui.toast(this, "Memproses dan menyimpan audio...");
-        // Potret semua keadaan di utas layar: utas ekspor tidak
-        // membaca kolom yang bisa berubah di tengah jalan
-        // (berkas lain dimuat, format diganti) di tengah proses.
+        // Potret SEMUA keadaan di utas layar sebelum utas ekspor
+        // mulai: pilihan format DAN seluruh centang/nilai alat.
+        // Render memakai potret itu saja; keadaan hidup yang
+        // berubah di tengah jalan tidak lagi bisa membuat hasil
+        // sama seperti asli. Nilai nada/kecepatan bukan normal
+        // dipaksa aktif di potret (lihat potretKeadaan).
+        final Potret potret = potretKeadaan();
         final int fmt = formatIdx, bit = bitWav, br = bitrate, mutu = mutuEkspor;
         final float[] sumber = pcm;
         final int fsSumber = fs;
         final String judulSnap = judul;
         final String rincianSnap = rincianEkspor();
-        final int lajuTujuanSnap = lajuAktualEkspor();
+        final int lajuTujuanSnap = lajuAktualEkspor(potret, fsSumber);
+        // Dialog kemajuan persen terbaca TalkBack, tidak bisa
+        // ditutup sembarangan sampai selesai/gagal. Toast saja
+        // dulu tidak terlihat tanda berjalannya sama sekali.
+        final EditorAudioKemajuan kemajuan;
+        try {
+            kemajuan = EditorAudioKemajuan.tampil(this, "Memproses audio");
+        } catch (Throwable t) {
+            eksporJalan.set(false);
+            Ui.toast(this, "Ekspor gagal: dialog kemajuan tidak bisa "
+                    + "ditampilkan");
+            return;
+        }
         new Thread(() -> {
             File sementara = null;
             try {
-                Hasil h = proses(sumber, fsSumber);
+                // Persen keseluruhan nyata per tahap: render
+                // 0-60 (per kelompok alat), siapkan 60-65, encode
+                // dan tulis 65-88, periksa hasil 90-97, selesai
+                // 100. Persen tidak digerakkan pewaktu.
+                Hasil h = proses(sumber, fsSumber, false, potret,
+                        (persenRender, tahap) -> kemajuan.tahap(
+                                persenRender * 60 / 100, tahap));
+                // Pagar akhir: nada/kecepatan bukan normal tetapi
+                // render mengembalikan sumber yang sama persis.
+                if (potret.nadaKecepatanBukanNormal()
+                        && h.pcm == sumber)
+                    throw new IllegalStateException("pengaturan nada "
+                            + "dan kecepatan tidak masuk ke hasil "
+                            + "render (hasil sama seperti asli), "
+                            + "berkas tidak ditulis");
+                kemajuan.tahap(60, "Menyiapkan hasil render");
                 float[] cur = h.pcm;
                 int laju = h.fs;
                 int lajuTujuan = lajuTujuanSnap;
@@ -118,6 +158,15 @@ abstract class EditorAudioEksporTulis extends EditorAudioEkspor {
                         "." + ext);
                 File tujuan = sementara;
                 int effKbps = Math.max(32, Math.min(320, br * mutu / 100));
+                kemajuan.tahap(65, "Mengenkode dan menyimpan berkas "
+                        + FORMAT_EKSPOR[fmt]);
+                // Enkoder berpotongan melaporkan frame nyata;
+                // enkoder satu lintasan persennya diam di tahap
+                // ini (pengingat TalkBack tetap berbunyi berkala).
+                kemajuanEnkode = persenEnkode -> kemajuan.tahap(
+                        65 + persenEnkode * 23 / 100,
+                        "Mengenkode dan menyimpan berkas "
+                                + FORMAT_EKSPOR[fmt]);
                 switch (fmt) {
                     case 1:
                         Files.write(tujuan.toPath(),
@@ -274,13 +323,16 @@ abstract class EditorAudioEksporTulis extends EditorAudioEkspor {
                         DekoderAudio.encodeM4a(cur, laju, effKbps * 1000, tujuan);
                         break;
                 }
+                kemajuanEnkode = null;
                 if (!tujuan.exists() || tujuan.length() == 0)
                     throw new Exception("Berkas hasil kosong");
+                kemajuan.tahap(88, "Menyimpan berkas");
                 // Verifikasi dekode balik format utama: berkas
                 // yang tidak bisa dibuka lagi bukan hasil.
                 // Salinan proses dilepas dulu supaya memori cukup.
                 if (fmt == 0 || fmt == 1 || fmt == 4 || fmt == 5
                         || fmt == 6) {
+                    kemajuan.tahap(90, "Memeriksa hasil");
                     cur = null;
                     h.pcm = null;
                     DekoderAudio.Hasil balik = DekoderAudio.dekode(tujuan);
@@ -288,6 +340,7 @@ abstract class EditorAudioEksporTulis extends EditorAudioEkspor {
                         throw new Exception(
                                 "Berkas hasil tidak bisa didekode balik");
                 }
+                kemajuan.tahap(97, "Menyelesaikan berkas");
                 if (!tujuan.renameTo(tujuanAkhir)) {
                     Files.copy(tujuan.toPath(), tujuanAkhir.toPath());
                     if (!tujuan.delete()) tujuan.deleteOnExit();
@@ -297,9 +350,10 @@ abstract class EditorAudioEksporTulis extends EditorAudioEkspor {
                     throw new Exception("Berkas hasil kosong");
                 String jalur = tujuanAkhir.getAbsolutePath();
                 int potong = jalur.indexOf("/PlaProjects/");
-                final String pesan = "Audio berhasil diproses! Tersimpan di "
+                final String pesan = "Audio tersimpan di "
                         + (potong >= 0 ? jalur.substring(potong + 1) : jalur);
-                runOnUiThread(() -> { Ui.toast(this, pesan); Ui.nadaSelesai(this, Ui.NADA_EDITOR_AUDIO); });
+                kemajuan.berhasil(pesan, () -> Ui.nadaSelesai(
+                        this, Ui.NADA_EDITOR_AUDIO));
             } catch (Throwable e) {
                 // Throwable, bukan hanya Exception: Error seperti
                 // OutOfMemoryError dari salinan lagu penuh dulu
@@ -313,8 +367,9 @@ abstract class EditorAudioEksporTulis extends EditorAudioEkspor {
                         ? "memori tidak cukup untuk berkas sebesar ini"
                         : e.getMessage() != null ? e.getMessage()
                         : e.getClass().getSimpleName();
-                runOnUiThread(() -> Ui.toast(this, "Ekspor gagal: " + sebab));
+                kemajuan.gagal(sebab);
             } finally {
+                kemajuanEnkode = null;
                 eksporJalan.set(false);
             }
         }).start();
