@@ -98,6 +98,14 @@ abstract class EditorAudioDasarKeadaan extends Activity {
 
     final HashMap<String, CheckBox> kotakCentang = new HashMap<>();
 
+    final HashMap<String, android.widget.EditText> kolomNilai =
+            new HashMap<>();
+
+    /** Penjaga saat kolom nada/kecepatan ditulis ulang program
+     *  (mematikan tab mengembalikan 100): penulisan itu tidak
+     *  boleh menyalakan tabnya lagi. */
+    boolean abaikanKolomNada = false;
+
     final List<Double> penanda = new ArrayList<>();
 
     static final String[] NAMA_TAB = {
@@ -168,17 +176,19 @@ abstract class EditorAudioDasarKeadaan extends Activity {
     /**
      * Nilai awal kolom PERSIS posisi penggeser pla-Manager lama
      * (layout activity_audio_editor.xml + AudioUiSetupHelper):
-     * kolom berisi POIN penggeser, bukan nilai fisiknya. Nada normal
-     * tertulis 50 (bukan 0), kecepatan normal 50 (=1,00x), EQ normal
+     * kolom berisi POIN, bukan nilai fisiknya. Nada dan kecepatan
+     * normal tertulis 100 (Bos 20 Des 2026: di atas 100 tinggi/
+     * cepat, di bawah 100 rendah/lambat), EQ normal
      * 15 (=0 dB), panning tengah 100, kompresor semua 50, Mid/Side
      * 50 (=100 persen). Konversi poin ke fisik ada di proses().
      */
     void nilaiBawaan() {
         Object[][] d = {
                 {"potong_mulai", 0.0}, {"potong_selesai", 0.0},
-                // Penggeser lama max 100 progress 50; 10 poin nada =
-                // 1 semitone, kecepatan (poin+50)/100 = 0,50..1,50x.
-                {"kecepatan", 50.0}, {"nada", 50.0},
+                // Skala Bos 20 Des 2026: 0..200 normal 100;
+                // 20 poin nada = 1 semitone, kecepatan
+                // (poin+100)/200 = 0,50..1,50x.
+                {"kecepatan", 100.0}, {"nada", 100.0},
                 {"volume", 100.0}, {"mastering", 0.0}, {"limiter", 0.0},
                 // Panning penggeser max 200 progress 100 (tengah).
                 {"panning", 100.0}, {"lebar", 0.0},
@@ -203,27 +213,27 @@ abstract class EditorAudioDasarKeadaan extends Activity {
 
     boolean c(String kunci) { return Boolean.TRUE.equals(stateCentang.get(kunci)); }
 
-    /** Poin kolom kecepatan terjepit 0..100; nilai tak sah = 50 normal. */
+    /** Poin kolom kecepatan 0..200; nilai tak sah = 100 normal. */
     double poinKecepatan() {
         return com.pla.manajermandiri.mesin.MesinKolomSaklar
-                .jepitAman(n("kecepatan"), 0, 100, 50);
+                .poinNadaKecepatan(n("kecepatan"));
     }
 
-    /** Poin kolom nada terjepit 0..100; nilai tak sah = 50 normal. */
+    /** Poin kolom nada 0..200; nilai tak sah = 100 normal. */
     double poinNada() {
         return com.pla.manajermandiri.mesin.MesinKolomSaklar
-                .jepitAman(n("nada"), 0, 100, 50);
+                .poinNadaKecepatan(n("nada"));
     }
 
-    /** Nada/kecepatan diatur bukan normal (poin bukan 50).
+    /** Nada/kecepatan diatur bukan normal (poin bukan 100).
      *  Pengaturan seperti ini WAJIB terbawa pratinjau dan ekspor:
      *  mengubah kolomnya sendiri adalah perintah mengaktifkan,
      *  jadi centang tab yang tertinggal mati (tab ditutup/pindah,
      *  kotak terlepas sesudah nilai diubah) tidak boleh membuat
      *  hasil simpan sama seperti asli diam-diam. */
     boolean nadaKecepatanBukanNormal() {
-        return Math.abs(poinKecepatan() - 50) > 0.001
-                || Math.abs(poinNada() - 50) > 0.001;
+        return Math.abs(poinKecepatan() - 100) > 0.001
+                || Math.abs(poinNada() - 100) > 0.001;
     }
 
     double n(String kunci) {

@@ -73,9 +73,10 @@ final class UjiMesinNadaTempo extends UjiMesin {
                         + " RMS terjaga " + MesinAudio.rms(ntNaik2));
         // Posisi penggeser 60 = (60-50)/10 = +1 semitone -> 466,16 Hz
         double[] ntU1 = ntUkur.apply(
-                MesinAudio.pitch(nt440, fs, (60 - 50) / 10.0), 466.16);
+                MesinAudio.pitch(nt440, fs,
+                        MesinKolomSaklar.semitoneDariPoin(120)), 466.16);
         cek(Math.abs(ntU1[0] - 466.16) <= 3 && ntU1[1] < -50,
-                "posisi 60 = +1 semitone ke " + ntU1[0]
+                "posisi 120 = +1 semitone ke " + ntU1[0]
                         + " Hz (target 466,16) artefak " + ntU1[1] + " dB");
         // Ujung rentang editor -5/+5 semitone
         double[] ntUm5 = ntUkur.apply(MesinAudio.pitch(nt440, fs, -5), 329.63);
@@ -84,11 +85,12 @@ final class UjiMesinNadaTempo extends UjiMesin {
                 "nada -5 semitone ke " + ntUm5[0] + " Hz artefak " + ntUm5[1] + " dB");
         cek(Math.abs(ntUp5[0] - 587.33) <= 3 && ntUp5[1] < -50,
                 "nada +5 semitone ke " + ntUp5[0] + " Hz artefak " + ntUp5[1] + " dB");
-        // Nilai normal 50/50: tidak diolah sama sekali
-        cek(Arrays.equals(MesinAudio.pitch(nt440, fs, (50 - 50) / 10.0), nt440)
+        // Nilai normal 100/100: tidak diolah sama sekali
+        cek(Arrays.equals(MesinAudio.pitch(nt440, fs,
+                        MesinKolomSaklar.semitoneDariPoin(100)), nt440)
                         && Arrays.equals(MesinAudio.nadaTempo(nt440, fs, 0, 1.0), nt440)
                         && Arrays.equals(MesinAudio.tempo(nt440, fs, 100), nt440),
-                "nada/kecepatan normal 50/50 suara asli persis");
+                "nada/kecepatan normal 100/100 suara asli persis");
         // Tempo 0,5x: durasi 2x, nada tetap 440; 1,5x: durasi 0,67x
         float[] ntTempo50 = MesinAudio.tempo(nt440, fs, 50);
         double[] ntUT50 = ntUkur.apply(ntTempo50, 440.0);

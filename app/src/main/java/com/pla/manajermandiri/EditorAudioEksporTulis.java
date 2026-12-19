@@ -472,7 +472,8 @@ abstract class EditorAudioEksporTulis extends EditorAudioEkspor {
      *  salinan utuh. */
     private static void periksaHasilNadaAliran(float[] sumber,
             MesinSumberPcm.Sumber hasil, Potret potret, double rmsAwal) {
-        double kecepatan = (potret.poinKecepatan() + 50) / 100.0;
+        double kecepatan = com.pla.manajermandiri.mesin
+                .MesinKolomSaklar.tempoDariPoin(potret.poinKecepatan());
         long frameSumber = sumber.length / 2L;
         long frameHasil = hasil.totalFrame();
         if (frameHasil == 0)

@@ -46,8 +46,8 @@ public final class MesinNadaTempo extends MesinNadaTempoVocoder {
     // puncak tidak pernah melebihi puncak masukan.
 
     /** Geser nada, durasi tetap, formant dipertahankan. semitone -12..12
-     *  (editor memakai -5..5: slider 0-100 tengah 50, 10 poin = 1
-     *  semitone, posisi 60 = +1 semitone). */
+     *  (editor memakai -5..5: kolom 0-200 normal 100, 20 poin = 1
+     *  semitone, posisi 120 = +1 semitone). */
     public static float[] pitch(float[] in, int fs, double semitone) {
         return pitchMode(in, fs, semitone, true);
     }

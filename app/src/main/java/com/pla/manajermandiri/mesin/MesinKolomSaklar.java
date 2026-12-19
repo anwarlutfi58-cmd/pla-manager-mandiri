@@ -48,6 +48,35 @@ public final class MesinKolomSaklar {
         return (int) Math.round(jepitAman(v, bawah, atas, cadangan));
     }
 
+    // ===== skala nada & kecepatan (Bos 20 Des 2026) =====
+    // Normal 100: di atas 100 lebih tinggi/cepat, di bawah 100
+    // lebih rendah/lambat. Rentang 0..200 setara rentang lama
+    // 0..100 normal 50: nada 0=-5 semitone, 100=asli, 200=+5
+    // semitone (20 poin = 1 semitone); kecepatan 0=0,50x,
+    // 100=1,00x, 200=1,50x. Nilai tak sah = 100 normal.
+
+    /** Poin kolom nada/kecepatan terjepit 0..200; tak sah = 100. */
+    public static double poinNadaKecepatan(double v) {
+        return jepitAman(v, 0, 200, 100);
+    }
+
+    /** Poin nada 0..200 -> semitone -5..+5 (100 = asli). */
+    public static double semitoneDariPoin(double poin) {
+        return (poinNadaKecepatan(poin) - 100) / 20.0;
+    }
+
+    /** Poin kecepatan 0..200 -> faktor 0,50..1,50x (100 = 1,00x). */
+    public static double tempoDariPoin(double poin) {
+        return (poinNadaKecepatan(poin) + 100) / 200.0;
+    }
+
+    /** Migrasi pengaturan tersimpan skala lama 0..100 normal 50
+     *  ke skala baru 0..200 normal 100: bunyi hasilnya persis
+     *  sama (poin lama 0/50/100 -> 0/100/200). */
+    public static double migrasiPoinLama(double poinLama) {
+        return jepitAman(poinLama, 0, 100, 50) * 2;
+    }
+
     // ===== saklar tampil Beranda (pola equalizer/pemisah) =====
 
     /** Keputusan tampil tombol Beranda: kunci tampil mandiri menang;

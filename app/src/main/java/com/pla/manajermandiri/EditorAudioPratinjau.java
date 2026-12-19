@@ -78,8 +78,10 @@ abstract class EditorAudioPratinjau extends EditorAudioBerkas {
         // aktif walau centang tab tertinggal mati, supaya yang
         // terdengar di pratinjau sama dengan hasil simpan.
         if (potret.c("tab_nada") || potret.nadaKecepatanBukanNormal()) {
-            p.tempo = (potret.poinKecepatan() + 50) / 100.0;
-            p.nadaSemitone = (potret.poinNada() - 50) / 10.0;
+            p.tempo = com.pla.manajermandiri.mesin.MesinKolomSaklar
+                    .tempoDariPoin(potret.poinKecepatan());
+            p.nadaSemitone = com.pla.manajermandiri.mesin
+                    .MesinKolomSaklar.semitoneDariPoin(potret.poinNada());
             p.penstabil = potret.c("penstabil");
         }
         p.doubler = potret.aktif("tab_vokal", "doubler_on");

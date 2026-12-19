@@ -39,6 +39,37 @@ final class MesinSilangPita {
         }
     }
 
+    /** Biquad peaking RBJ stereo berkeadaan (kompensasi
+     *  spektral aliran: gain sama kedua kanal, posisi stereo
+     *  tidak bergeser). */
+    static final class Puncak {
+        private final double b0, b1, b2, a1, a2;
+        private double x1l, x2l, y1l, y2l, x1r, x2r, y1r, y2r;
+        Puncak(double tengahHz, double q, double gainDb, int fs) {
+            double w = 2 * Math.PI * Math.min(tengahHz, fs * 0.45) / fs;
+            double alfa = Math.sin(w) / (2 * q);
+            double cw = Math.cos(w);
+            double a = Math.pow(10, gainDb / 40);
+            double a0 = 1 + alfa / a;
+            b0 = (1 + alfa * a) / a0;
+            b1 = -2 * cw / a0;
+            b2 = (1 - alfa * a) / a0;
+            a1 = -2 * cw / a0;
+            a2 = (1 - alfa / a) / a0;
+        }
+        void reset() { x1l = x2l = y1l = y2l = x1r = x2r = y1r = y2r = 0; }
+        double kiri(double x) {
+            double y = b0 * x + b1 * x1l + b2 * x2l - a1 * y1l - a2 * y2l;
+            x2l = x1l; x1l = x; y2l = y1l; y1l = y;
+            return y;
+        }
+        double kanan(double x) {
+            double y = b0 * x + b1 * x1r + b2 * x2r - a1 * y1r - a2 * y2r;
+            x2r = x1r; x1r = x; y2r = y1r; y1r = y;
+            return y;
+        }
+    }
+
     /** Pemisah 3 pita berkeadaan (aliran maupun luring):
      * rendah <250 Hz, tengah 250-2500 Hz, tinggi >2500 Hz. */
     static final class Pisah3 {

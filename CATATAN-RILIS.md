@@ -1,1 +1,1 @@
-PLA Manajer Mandiri update kali ini: kualitas nada dan kecepatan diperbaiki, suara tetap natural seperti asli hanya nada atau kecepatannya yang berubah, dan level suara tetap sama seperti asli tidak menurun.
+PLA Manajer Mandiri update kali ini: nada dan kecepatan normalnya sekarang 100, di atas 100 lebih tinggi atau lebih cepat, di bawah 100 lebih rendah atau lebih lambat, mematikan kembali ke 100. Kualitas nada dan kecepatan ditingkatkan lagi, suara natural seperti asli, level tetap sama tidak menurun, tidak gua.

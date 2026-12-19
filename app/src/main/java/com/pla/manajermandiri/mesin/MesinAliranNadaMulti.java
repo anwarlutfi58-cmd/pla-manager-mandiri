@@ -17,6 +17,13 @@ package com.pla.manajermandiri.mesin;
 final class MesinAliranNadaMulti {
     private static final int ANTRE = 1 << 15;
     private final MesinSilangPita.Pisah3 pisah;
+    // Kompensasi spektral aliran (20 Des 2026): A/B ground truth
+    // vocoder kehilangan pita 120-500 Hz (0,63-0,86x) dan
+    // 2-6 kHz (0,55-0,75x) = kusam/gua; dua peaking ini
+    // memulihkannya, gain sama kedua kanal jadi posisi stereo
+    // tetap, level akhir tetap disamakan RMS adaptif di bawah.
+    private final MesinSilangPita.Puncak kompensasiRendah;
+    private final MesinSilangPita.Puncak kompensasiTinggi;
     private final MesinAliranNada[] pita = new MesinAliranNada[3];
     private final float[][] antre = new float[3][ANTRE * 2];
     private final int[] antreBaca = new int[3], antreTulis = new int[3];
@@ -35,6 +42,8 @@ final class MesinAliranNadaMulti {
 
     MesinAliranNadaMulti(int fs) {
         pisah = new MesinSilangPita.Pisah3(fs);
+        kompensasiRendah = new MesinSilangPita.Puncak(300, 0.9, 2.0, fs);
+        kompensasiTinggi = new MesinSilangPita.Puncak(3500, 0.8, 3.0, fs);
         int[][] jendela = MesinSilangPita.jendelaPita(fs);
         for (int b = 0; b < 3; b++)
             pita[b] = new MesinAliranNada(fs, jendela[b][0],
@@ -43,6 +52,8 @@ final class MesinAliranNadaMulti {
 
     void mulaiDari(long frameSumber) {
         pisah.reset();
+        kompensasiRendah.reset();
+        kompensasiTinggi.reset();
         for (int b = 0; b < 3; b++) {
             pita[b].mulaiDari(frameSumber);
             antreBaca[b] = antreTulis[b] = 0;
@@ -118,6 +129,8 @@ final class MesinAliranNadaMulti {
                 l += antre[b][idx]; r += antre[b][idx + 1];
                 antreBaca[b] = (antreBaca[b] + 1) % ANTRE;
             }
+            l = kompensasiTinggi.kiri(kompensasiRendah.kiri(l));
+            r = kompensasiTinggi.kanan(kompensasiRendah.kanan(r));
             dayaKeluar += (l * l + r * r - dayaKeluar) / 8192.0;
             long idxDaya = (long) Math.floor(dayaBacaPos) - 8192;
             double dayaTunda = idxDaya < 0 ? 0

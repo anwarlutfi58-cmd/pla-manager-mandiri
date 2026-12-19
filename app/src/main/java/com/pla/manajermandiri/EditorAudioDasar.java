@@ -154,10 +154,21 @@ abstract class EditorAudioDasar extends EditorAudioDasarKeadaan {
             // menambahkannya membuat keadaan terbaca dobel (dan
             // menimpa keterangan khusus seperti penstabil).
             stateCentang.put(kunci, on);
-            if (kunci.equals("tab_nada") && !on
-                    && nadaKecepatanBukanNormal())
-                v.announceForAccessibility("Nilai nada atau kecepatan "
-                        + "bukan normal, tetap dipakai saat menyimpan");
+            if (kunci.equals("tab_nada") && !on) {
+                // Mematikan = kembali normal 100 (Bos 20 Des 2026):
+                // nilai nada dan kecepatan direset, kolomnya ditulis
+                // ulang tanpa menyalakan tabnya lagi.
+                stateNilai.put("nada", 100.0);
+                stateNilai.put("kecepatan", 100.0);
+                abaikanKolomNada = true;
+                android.widget.EditText kn = kolomNilai.get("nada");
+                if (kn != null) kn.setText("100");
+                android.widget.EditText kk = kolomNilai.get("kecepatan");
+                if (kk != null) kk.setText("100");
+                abaikanKolomNada = false;
+                v.announceForAccessibility("Nada dan kecepatan mati, "
+                        + "kembali normal 100");
+            }
             tandaiKotor();
         });
         cb.setChecked(c(kunci));
@@ -166,7 +177,10 @@ abstract class EditorAudioDasar extends EditorAudioDasarKeadaan {
     }
 
     EditText kolom(LinearLayout isi, String kunci, String label, String satuan) {
-        return Ui.kolom(this, isi, label, fmt(n(kunci)), satuan, v -> {
+        EditText e = Ui.kolom(this, isi, label, fmt(n(kunci)), satuan, v -> {
+            if (abaikanKolomNada && (kunci.equals("kecepatan")
+                    || kunci.equals("nada")))
+                return;
             stateNilai.put(kunci, v);
             // Persis lama: mengubah nada/kecepatan otomatis mencentang
             // kotak pengaktifnya dan mengumumkannya lewat TalkBack.
@@ -184,6 +198,8 @@ abstract class EditorAudioDasar extends EditorAudioDasarKeadaan {
             }
             tandaiKotor();
         });
+        kolomNilai.put(kunci, e);
+        return e;
     }
 
     static String fmt(double v) {

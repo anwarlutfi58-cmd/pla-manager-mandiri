@@ -37,32 +37,60 @@ final class UjiMesinKolomSaklar extends UjiMesin {
                                 Double.NEGATIVE_INFINITY, 0, 100, 50) == 0,
                 "jepit aman: NaN ke cadangan normal 50, tak hingga ke batas");
 
-        // --- urutan ketik Bos: hapus 50, ketik 6 lalu 60, lalu Putar ---
+        // --- skala normal 100 (Bos 20 Des 2026): pemetaan nilai ---
+        cek(MesinKolomSaklar.semitoneDariPoin(100) == 0
+                        && MesinKolomSaklar.semitoneDariPoin(0) == -5
+                        && MesinKolomSaklar.semitoneDariPoin(200) == 5
+                        && MesinKolomSaklar.semitoneDariPoin(120) == 1
+                        && MesinKolomSaklar.semitoneDariPoin(80) == -1
+                        && MesinKolomSaklar.semitoneDariPoin(Double.NaN) == 0,
+                "skala nada normal 100: 0=-5, 80=-1, 100=asli, 120=+1, 200=+5 semitone");
+        cek(MesinKolomSaklar.tempoDariPoin(100) == 1.0
+                        && MesinKolomSaklar.tempoDariPoin(0) == 0.5
+                        && MesinKolomSaklar.tempoDariPoin(200) == 1.5
+                        && MesinKolomSaklar.tempoDariPoin(150) == 1.25
+                        && MesinKolomSaklar.tempoDariPoin(50) == 0.75
+                        && MesinKolomSaklar.tempoDariPoin(Double.NaN) == 1.0,
+                "skala kecepatan normal 100: 0=0,50x, 50=0,75x, 100=1,00x, 150=1,25x, 200=1,50x");
+        // Migrasi tersimpan skala lama 0..100 normal 50: bunyi sama.
+        boolean migrasiSama = true;
+        for (double lama = 0; lama <= 100; lama += 5) {
+            double baru = MesinKolomSaklar.migrasiPoinLama(lama);
+            if (Math.abs(MesinKolomSaklar.semitoneDariPoin(baru)
+                            - (lama - 50) / 10.0) > 1e-9
+                    || Math.abs(MesinKolomSaklar.tempoDariPoin(baru)
+                            - (lama + 50) / 100.0) > 1e-9)
+                migrasiSama = false;
+        }
+        cek(migrasiSama
+                        && MesinKolomSaklar.migrasiPoinLama(50) == 100
+                        && MesinKolomSaklar.migrasiPoinLama(Double.NaN) == 100,
+                "migrasi skala lama ke normal 100: semua poin bunyinya persis sama");
+
+        // --- urutan ketik Bos: hapus 100, ketik 12 lalu 120, Putar ---
         float[] sinyal = nada(fs, 440, 1, 0.5);
-        double poinNada = 50;
-        for (String ketik : new String[]{"", "6", "60"}) {
+        double poinNada = 100;
+        for (String ketik : new String[]{"", "12", "120"}) {
             Double v = MesinKolomSaklar.parseKolom(ketik);
             if (v != null) poinNada = v;
         }
         float[] hasilNada = MesinAudio.nadaTempo(sinyal, fs,
-                (MesinKolomSaklar.jepitAman(poinNada, 0, 100, 50) - 50) / 10.0,
-                1.0);
-        cek(poinNada == 60 && hasilNada.length == sinyal.length
+                MesinKolomSaklar.semitoneDariPoin(poinNada), 1.0);
+        cek(poinNada == 120 && hasilNada.length == sinyal.length
                         && MesinAudio.puncak(hasilNada) > 0.1,
-                "ketik kosong-6-60 lalu putar: nada +1 semitone, hasil utuh tidak kosong");
-        double poinKecepatan = 50;
-        for (String ketik : new String[]{"", "-", "1", "10", "100"}) {
+                "ketik kosong-12-120 lalu putar: nada +1 semitone, hasil utuh tidak kosong");
+        double poinKecepatan = 100;
+        for (String ketik : new String[]{"", "-", "2", "20", "200"}) {
             Double v = MesinKolomSaklar.parseKolom(ketik);
             if (v != null) poinKecepatan = v;
         }
         float[] hasilCepat = MesinAudio.nadaTempo(sinyal, fs, 0,
-                (MesinKolomSaklar.jepitAman(poinKecepatan, 0, 100, 50) + 50)
-                        / 100.0);
-        cek(poinKecepatan == 100
+                MesinKolomSaklar.tempoDariPoin(poinKecepatan));
+        cek(poinKecepatan == 200
                         && Math.abs(hasilCepat.length
                                 / (double) sinyal.length - 0.667) < 0.01
                         && MesinAudio.puncak(hasilCepat) > 0.1,
-                "ketik kosong-minus-1-10-100 lalu putar: kecepatan 1,50x durasi 0,67x");
+                "ketik kosong-minus-2-20-200 lalu putar: kecepatan 1,50x durasi 0,67x");
 
         // --- nilai tepi dan tak sah langsung ke mesin: tidak kosong/crash ---
         double[][] kasus = {

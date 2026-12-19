@@ -45,7 +45,9 @@ abstract class EditorAudioTab extends EditorAudioDasar {
                 + "kotak itu sendiri, jadi boleh langsung mengubah angka. Nada "
                 + "mengubah tinggi rendah suara tanpa mengubah kecepatan. "
                 + "Kecepatan mengubah cepat lambat suara tanpa mengubah "
-                + "nada. Angka 50 berarti suara asli, tidak diubah.");
+                + "nada. Angka 100 berarti normal, suara asli tidak "
+                + "diubah. Di atas 100 lebih tinggi atau lebih cepat, "
+                + "di bawah 100 lebih rendah atau lebih lambat.");
         Ui.teks(this, isi, "Mesin nada yang dipakai: mesin buatan sendiri. "
                 + "Nada dan kecepatan tetap bisa diubah seperti biasa.");
         CheckBox cbPenstabil = centang(isi, "penstabil",
@@ -54,13 +56,16 @@ abstract class EditorAudioTab extends EditorAudioDasar {
                 + "dicentang, keras suara diratakan sesudah nada diubah "
                 + "supaya tidak naik turun. Bawaan tidak dicentang.");
         kolom(isi, "kecepatan", "Kecepatan",
-                "poin 0 sampai 100, 50 normal sama dengan 1,00x, "
-                        + "0 sama dengan 0,50x, 100 sama dengan 1,50x");
+                "poin 0 sampai 200, 100 normal sama dengan 1,00x, "
+                        + "di atas 100 lebih cepat, di bawah 100 lebih "
+                        + "lambat, 0 sama dengan 0,50x, "
+                        + "200 sama dengan 1,50x");
         kolom(isi, "nada", "Nada",
-                "poin 0 sampai 100, 50 normal tidak berubah, "
-                        + "10 poin sama dengan 1 semitone, "
+                "poin 0 sampai 200, 100 normal tidak berubah, "
+                        + "di atas 100 lebih tinggi, di bawah 100 lebih "
+                        + "rendah, 20 poin sama dengan 1 semitone, "
                         + "0 sama dengan -5 semitone, "
-                        + "100 sama dengan +5 semitone");
+                        + "200 sama dengan +5 semitone");
     }
 
     // Tab 2: EQ & Master

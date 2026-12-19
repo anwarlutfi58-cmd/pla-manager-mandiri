@@ -33,6 +33,112 @@ abstract class MesinNadaTempoVocoder extends MesinNadaTempoFormant {
                 for (int i = 0; i < n; i++) hasil[i] += regang[i];
             }
         }
+        // Koreksi amplop spektral (20 Des 2026): A/B ground truth
+        // nada +/-3/+/-5 tempo 0,5/0,75/1,5, pita 2-6 kHz naik
+        // 0,55-0,75x menjadi 0,73-1,20x, 120-500 Hz 0,63-0,86x
+        // menjadi 0,82-1,00x, denyut envelope turun semua kasus
+        // (rata 2,41 -> 2,31 dB), RMS tetap 1,000x asli.
+        return koreksiAmplop(in, hasil, fs);
+    }
+
+    /** Pulihkan amplop spektral jangka panjang yang hilang di
+     *  vocoder (pita silang saling meniadakan + interpolasi
+     *  magnitudo mengoles harmonik): gain halus per bin dari
+     *  rata-rata magnitudo masuk lawan keluar, dijepit
+     *  0,5..2,5, hanya di bin yang berisi bunyi. Level total
+     *  tetap disamakan RMS di samakanLevel. */
+    static float[] koreksiAmplop(float[] in, float[] out, int fs) {
+        int n = 2048, hop = 512, bins = n / 2 + 1;
+        int frameIn = in.length / 2, frameOut = out.length / 2;
+        if (frameIn < n || frameOut < n) return out;
+        double[] win = new double[n];
+        for (int i = 0; i < n; i++)
+            win[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / n);
+        double[] avgIn = new double[bins], avgOut = new double[bins];
+        double[] re = new double[n], im = new double[n];
+        int hitung = 0;
+        for (int s0 = 0; s0 + n <= frameIn; s0 += hop) {
+            for (int i = 0; i < n; i++) {
+                re[i] = (in[(s0 + i) * 2] + in[(s0 + i) * 2 + 1]) * 0.5 * win[i];
+                im[i] = 0;
+            }
+            fft(re, im, false);
+            for (int b = 0; b < bins; b++)
+                avgIn[b] += Math.sqrt(re[b] * re[b] + im[b] * im[b]);
+            hitung++;
+        }
+        int hitungOut = 0;
+        for (int s0 = 0; s0 + n <= frameOut; s0 += hop) {
+            for (int i = 0; i < n; i++) {
+                re[i] = (out[(s0 + i) * 2] + out[(s0 + i) * 2 + 1]) * 0.5 * win[i];
+                im[i] = 0;
+            }
+            fft(re, im, false);
+            for (int b = 0; b < bins; b++)
+                avgOut[b] += Math.sqrt(re[b] * re[b] + im[b] * im[b]);
+            hitungOut++;
+        }
+        if (hitung == 0 || hitungOut == 0) return out;
+        double maks = 0;
+        for (int b = 0; b < bins; b++) {
+            avgIn[b] /= hitung; avgOut[b] /= hitungOut;
+            maks = Math.max(maks, avgIn[b]);
+        }
+        double[] gain = new double[bins];
+        for (int b = 0; b < bins; b++) {
+            if (avgIn[b] < maks * 1e-4 || avgOut[b] <= 1e-12) gain[b] = 1;
+            else gain[b] = Math.max(0.5, Math.min(2.5,
+                    avgIn[b] / avgOut[b]));
+        }
+        // Haluskan gain di skala log-frekuensi (lebar +-1/6 oktaf)
+        // supaya tidak jadi sisir/gua.
+        double[] halus = new double[bins];
+        int binBatas = (int) (7000.0 * n / fs);
+        int binMulaiTaper = (int) (4500.0 * n / fs);
+        for (int b = 0; b < bins; b++) {
+            int lebar = Math.max(2, b / 8);
+            double jumlah = 0, bobot = 0;
+            for (int k = Math.max(0, b - lebar);
+                    k <= Math.min(bins - 1, b + lebar); k++) {
+                double w = 1.0 - Math.abs(k - b) / (lebar + 1.0);
+                jumlah += Math.log(gain[k]) * w; bobot += w;
+            }
+            double kuat = b <= binMulaiTaper ? 1.0
+                    : b >= binBatas ? 0.0
+                    : (double) (binBatas - b)
+                            / (binBatas - binMulaiTaper);
+            halus[b] = Math.exp(kuat * jumlah / bobot);
+        }
+        float[] hasil = new float[out.length];
+        float[] bobot = new float[frameOut];
+        for (int s0 = 0; s0 + n <= frameOut; s0 += hop) {
+            for (int i = 0; i < n; i++) {
+                re[i] = out[(s0 + i) * 2] * win[i];
+                im[i] = out[(s0 + i) * 2 + 1] * win[i];
+            }
+            fft(re, im, false);
+            for (int b = 0; b < bins; b++) {
+                re[b] *= halus[b]; im[b] *= halus[b];
+                if (b > 0 && b < bins - 1) {
+                    re[n - b] *= halus[b]; im[n - b] *= halus[b];
+                }
+            }
+            fft(re, im, true);
+            for (int i = 0; i < n; i++) {
+                hasil[(s0 + i) * 2] += (float) (re[i] * win[i]);
+                hasil[(s0 + i) * 2 + 1] += (float) (im[i] * win[i]);
+                bobot[s0 + i] += (float) (win[i] * win[i]);
+            }
+        }
+        for (int i = 0; i < frameOut; i++) {
+            if (bobot[i] > 1e-8) {
+                hasil[i * 2] /= bobot[i];
+                hasil[i * 2 + 1] /= bobot[i];
+            } else {
+                hasil[i * 2] = out[i * 2];
+                hasil[i * 2 + 1] = out[i * 2 + 1];
+            }
+        }
         return hasil;
     }
 

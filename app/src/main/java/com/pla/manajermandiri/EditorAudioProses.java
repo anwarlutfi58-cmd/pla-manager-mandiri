@@ -53,17 +53,17 @@ abstract class EditorAudioProses extends EditorAudioTab {
 
         double poinKecepatan() {
             return com.pla.manajermandiri.mesin.MesinKolomSaklar
-                    .jepitAman(n("kecepatan"), 0, 100, 50);
+                    .poinNadaKecepatan(n("kecepatan"));
         }
 
         double poinNada() {
             return com.pla.manajermandiri.mesin.MesinKolomSaklar
-                    .jepitAman(n("nada"), 0, 100, 50);
+                    .poinNadaKecepatan(n("nada"));
         }
 
         boolean nadaKecepatanBukanNormal() {
-            return Math.abs(poinKecepatan() - 50) > 0.001
-                    || Math.abs(poinNada() - 50) > 0.001;
+            return Math.abs(poinKecepatan() - 100) > 0.001
+                    || Math.abs(poinNada() - 100) > 0.001;
         }
     }
 
@@ -149,19 +149,17 @@ abstract class EditorAudioProses extends EditorAudioTab {
         lapor(kemajuan, 16, "Memproses audio");
 
         // Nada & Kecepatan: centang tab adalah alatnya; penstabil ikut tab.
-        // Kolom berisi poin penggeser lama: kecepatan (poin+50)/100 x,
-        // nada (poin-50)/10 semitone; 50/50 = asli, tidak diolah sama
+        // Kolom berisi poin skala 100: kecepatan (poin+100)/200 x,
+        // nada (poin-100)/20 semitone; 100/100 = asli, tidak diolah sama
         // sekali. Hasil nada/kecepatan dijaga levelnya: puncak dan RMS
         // tidak boleh melewati sebelum tahap ini (hanya diturunkan,
         // tidak pernah dinormalisasi naik).
         if (p.c("tab_nada")) {
-            // Cadangan 50 = normal: nilai tak sah tidak jadi 0 poin.
-            double kecepatan = (com.pla.manajermandiri.mesin
-                    .MesinKolomSaklar.jepitAman(p.n("kecepatan"), 0, 100, 50)
-                    + 50) / 100.0;
-            double nada = (com.pla.manajermandiri.mesin
-                    .MesinKolomSaklar.jepitAman(p.n("nada"), 0, 100, 50)
-                    - 50) / 10.0;
+            // Cadangan 100 = normal: nilai tak sah tidak jadi 0 poin.
+            double kecepatan = com.pla.manajermandiri.mesin
+                    .MesinKolomSaklar.tempoDariPoin(p.n("kecepatan"));
+            double nada = com.pla.manajermandiri.mesin
+                    .MesinKolomSaklar.semitoneDariPoin(p.n("nada"));
             if (kecepatan != 1.0 || nada != 0) {
                 lapor(kemajuan, 16, "Mengubah nada dan kecepatan");
                 float[] sebelumNada = cur;
