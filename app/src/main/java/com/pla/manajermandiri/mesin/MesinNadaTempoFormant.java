@@ -49,12 +49,21 @@ abstract class MesinNadaTempoFormant extends MesinAudioDasar {
             int bSumber = Math.min(bins - 1,
                     (int) Math.round(b * faktorFormant));
             double envS = amplopDi(re, setengah, bSumber);
-            double g = Math.exp(0.9 * (envS - envB));
-            g = Math.max(0.3, Math.min(3.3, g));
+            double g = Math.exp(0.75 * (envS - envB));
+            g = Math.max(0.45, Math.min(2.2, g));
             double frek = (double) b * fs / n;
+            // Formant adalah resonansi saluran suara (<~4 kHz).
+            // Di atas itu warp amplop hanya membunuh detail tinggi
+            // (desis/simbal hilang, kualitas turun; terukur nada
+            // 9 kHz pitch +5 lenyap total dengan taper lama 12 kHz).
+            // Warp penuh <=3,5 kHz, memudar habis di 7 kHz; di atas
+            // 7 kHz gain = 1 persis, HF bergeser utuh bersama nada.
             double taper = 1;
-            if (frek > 12000) taper = Math.max(0, 1 - (frek - 12000) / 6000);
-            if (frek < 60) taper = frek / 60;
+            if (frek > 3500) taper = Math.max(0, 1 - (frek - 3500) / 3500);
+            // Di bawah ~250 Hz tidak ada formant vokal; warp di
+            // sana hanya memotong fundamental bass (terukur
+            // 55 Hz pitch -5: fundamental tinggal 0,65x).
+            if (frek < 250) taper = Math.max(0, (frek - 80) / 170);
             gain[b] = 1 + (g - 1) * taper;
         }
         double e0 = 0, e1 = 0;

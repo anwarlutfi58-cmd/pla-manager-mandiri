@@ -21,6 +21,12 @@ import java.nio.file.Files;
 /** Penulisan hasil ekspor audio: menjalankan proses, resample,
  * penahan puncak, lalu enkoder sesuai format pilihan dialog. */
 abstract class EditorAudioEksporTulis extends EditorAudioEkspor {
+    /** Satu ekspor pada satu waktu: dua utas ekspor bersamaan
+     *  menggandakan salinan lagu penuh di memori dan membunuh
+     *  aplikasi (OOM) sebelum berkas sempat tertulis. */
+    private final java.util.concurrent.atomic.AtomicBoolean eksporJalan =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+
     /** Label kbps dialog -> bitrate AMR tepat yang dikenal encoder. */
     static int bitrateAmrTepat(int kbpsLabel, boolean wb) {
         if (!wb) {
@@ -54,14 +60,31 @@ abstract class EditorAudioEksporTulis extends EditorAudioEkspor {
     }
 
     void ekspor(String nama, boolean hapusMetadata, boolean namaManual) {
+        if (pcm == null || pcm.length == 0) {
+            Ui.toast(this, "Pilih berkas dulu");
+            return;
+        }
+        if (!eksporJalan.compareAndSet(false, true)) {
+            Ui.toast(this, "Ekspor masih berjalan, tunggu selesai dulu");
+            return;
+        }
         Ui.toast(this, "Memproses dan menyimpan audio...");
+        // Potret semua keadaan di utas layar: utas ekspor tidak
+        // membaca kolom yang bisa berubah di tengah jalan
+        // (berkas lain dimuat, format diganti) di tengah proses.
         final int fmt = formatIdx, bit = bitWav, br = bitrate, mutu = mutuEkspor;
+        final float[] sumber = pcm;
+        final int fsSumber = fs;
+        final String judulSnap = judul;
+        final String rincianSnap = rincianEkspor();
+        final int lajuTujuanSnap = lajuAktualEkspor();
         new Thread(() -> {
+            File sementara = null;
             try {
-                Hasil h = proses(pcm, fs);
+                Hasil h = proses(sumber, fsSumber);
                 float[] cur = h.pcm;
                 int laju = h.fs;
-                int lajuTujuan = lajuAktualEkspor();
+                int lajuTujuan = lajuTujuanSnap;
                 boolean lajuBerubah = lajuTujuan != laju;
                 if (lajuBerubah) {
                     cur = MesinAudio.resampleBerkualitas(cur, laju, lajuTujuan);
@@ -80,11 +103,20 @@ abstract class EditorAudioEksporTulis extends EditorAudioEkspor {
                     dasar = namaAman(nama.trim().replaceAll(
                             "(?i)\\.(wav|wave|mp3|mp2|aac|adts|m4a|m4b|flac|aiff|aif|opus|ogg|oga|amr|awb|au|snd|caf|w64|voc|wma|wv|tta|alac|mid|midi|ape|mpc|ac3|dts)$", ""));
                 } else {
-                    dasar = namaAman(judul.isEmpty() ? "Audio" : judul)
-                            + " Mastering " + rincianEkspor();
+                    dasar = namaAman(judulSnap.isEmpty() ? "Audio" : judulSnap)
+                            + " Mastering " + rincianSnap;
                 }
                 String ext = FORMAT_EXT[fmt];
-                File tujuan = berkasUnik(folder, dasar, "." + ext);
+                // Tulis ke berkas sementara dulu (ekstensi tetap
+                // sama supaya muxer Android tidak bingung), baru
+                // diganti nama sesudah terbukti utuh: berkas hasil
+                // tidak pernah berupa potongan setengah jadi, dan
+                // kegagalan di tengah tidak meninggalkan berkas
+                // rusak yang tampak seperti hasil.
+                File tujuanAkhir = berkasUnik(folder, dasar, "." + ext);
+                sementara = berkasUnik(folder, dasar + ".sementara",
+                        "." + ext);
+                File tujuan = sementara;
                 int effKbps = Math.max(32, Math.min(320, br * mutu / 100));
                 switch (fmt) {
                     case 1:
@@ -244,11 +276,46 @@ abstract class EditorAudioEksporTulis extends EditorAudioEkspor {
                 }
                 if (!tujuan.exists() || tujuan.length() == 0)
                     throw new Exception("Berkas hasil kosong");
+                // Verifikasi dekode balik format utama: berkas
+                // yang tidak bisa dibuka lagi bukan hasil.
+                // Salinan proses dilepas dulu supaya memori cukup.
+                if (fmt == 0 || fmt == 1 || fmt == 4 || fmt == 5
+                        || fmt == 6) {
+                    cur = null;
+                    h.pcm = null;
+                    DekoderAudio.Hasil balik = DekoderAudio.dekode(tujuan);
+                    if (balik.pcm == null || balik.pcm.length == 0)
+                        throw new Exception(
+                                "Berkas hasil tidak bisa didekode balik");
+                }
+                if (!tujuan.renameTo(tujuanAkhir)) {
+                    Files.copy(tujuan.toPath(), tujuanAkhir.toPath());
+                    if (!tujuan.delete()) tujuan.deleteOnExit();
+                }
+                sementara = null;
+                if (!tujuanAkhir.exists() || tujuanAkhir.length() == 0)
+                    throw new Exception("Berkas hasil kosong");
+                String jalur = tujuanAkhir.getAbsolutePath();
+                int potong = jalur.indexOf("/PlaProjects/");
                 final String pesan = "Audio berhasil diproses! Tersimpan di "
-                        + "PlaProjects/Edit_Audio/" + tujuan.getName();
+                        + (potong >= 0 ? jalur.substring(potong + 1) : jalur);
                 runOnUiThread(() -> { Ui.toast(this, pesan); Ui.nadaSelesai(this, Ui.NADA_EDITOR_AUDIO); });
-            } catch (Exception e) {
-                runOnUiThread(() -> Ui.toast(this, "Ekspor gagal: " + e.getMessage()));
+            } catch (Throwable e) {
+                // Throwable, bukan hanya Exception: Error seperti
+                // OutOfMemoryError dari salinan lagu penuh dulu
+                // membunuh aplikasi begitu saja (keluar sendiri,
+                // berkas tidak ada, tanpa kabar). Sekarang gagal
+                // dilaporkan jujur dan aplikasi tetap hidup.
+                if (sementara != null && sementara.exists()
+                        && !sementara.delete())
+                    sementara.deleteOnExit();
+                String sebab = e instanceof OutOfMemoryError
+                        ? "memori tidak cukup untuk berkas sebesar ini"
+                        : e.getMessage() != null ? e.getMessage()
+                        : e.getClass().getSimpleName();
+                runOnUiThread(() -> Ui.toast(this, "Ekspor gagal: " + sebab));
+            } finally {
+                eksporJalan.set(false);
             }
         }).start();
     }

@@ -180,16 +180,18 @@ abstract class MesinNadaTempoVocoder extends MesinNadaTempoFormant {
 
             // Formant preserved: warp amplop cepstral.
             if (faktorFormant != 1.0) {
-                if (reset || !gainSiap || m % 2 == 0) {
-                    double[] gainBaru = gainAmplopFormant(mid, fs, n,
-                            faktorFormant);
-                    if (reset || !gainSiap) {
-                        gainFormant = gainBaru;
-                        gainSiap = true;
-                    } else {
-                        for (int b = 0; b < bins; b++)
-                            gainFormant[b] += 0.58 * (gainBaru[b] - gainFormant[b]);
-                    }
+                // Gain diperbarui TIAP bingkai dan dihaluskan
+                // (0,18): cara lama tiap 2 bingkai lompat 0,58
+                // membuat gain bertangga pada laju setengah hop
+                // (~43 Hz) = denyut hilang-timbul pada vokal.
+                double[] gainBaru = gainAmplopFormant(mid, fs, n,
+                        faktorFormant);
+                if (reset || !gainSiap) {
+                    gainFormant = gainBaru;
+                    gainSiap = true;
+                } else {
+                    for (int b = 0; b < bins; b++)
+                        gainFormant[b] += 0.18 * (gainBaru[b] - gainFormant[b]);
                 }
                 for (int ch = 0; ch < 2; ch++)
                     for (int b = 0; b < bins; b++)

@@ -126,7 +126,7 @@ abstract class BerkasPenjelajah extends BerkasKepalaDaftar {
     }
 
     void segarkanDariTombol() {
-        btnSegarkan.setEnabled(false);
+        btnOpsiLainnya.setEnabled(false);
         tutupModeTandai();
         if (kategoriMode()) {
             latar.execute(() -> {
@@ -148,7 +148,7 @@ abstract class BerkasPenjelajah extends BerkasKepalaDaftar {
                         Ui.nadaSelesai(this, Ui.NADA_SEGARKAN);
                     });
                 } finally {
-                    runOnUiThread(() -> btnSegarkan.setEnabled(true));
+                    runOnUiThread(() -> btnOpsiLainnya.setEnabled(true));
                 }
             });
         } else {
@@ -170,26 +170,39 @@ abstract class BerkasPenjelajah extends BerkasKepalaDaftar {
                         Ui.nadaSelesai(this, Ui.NADA_SEGARKAN);
                     });
                 } finally {
-                    runOnUiThread(() -> btnSegarkan.setEnabled(true));
+                    runOnUiThread(() -> btnOpsiLainnya.setEnabled(true));
                 }
             });
         }
     }
 
-    void dialogBuatBaru() {
+    /** Buat Folder Baru (dari Opsi Lainnya): yang dibuat folder
+     *  sungguhan di folder yang sedang dibuka, bukan berkas. */
+    void dialogBuatFolderBaru() {
         EditText masukan = new EditText(this);
-        masukan.setHint("Nama folder / file.kt");
+        masukan.setHint("Nama folder baru");
+        masukan.setContentDescription("Nama folder baru");
         masukan.setTextSize(14);
-        new AlertDialog.Builder(this).setTitle("Buat Baru").setView(masukan)
+        new AlertDialog.Builder(this).setTitle("Buat Folder Baru")
+                .setView(masukan)
                 .setPositiveButton("Buat", (d, w) -> {
-                    String path = masukan.getText().toString().trim();
-                    if (path.isEmpty()) return;
+                    String nama = masukan.getText().toString().trim();
+                    if (nama.isEmpty()) return;
+                    File induk = folderKini;
                     latar.execute(() -> {
-                        buatJalurCerdas(folderKini, path);
+                        boolean sudahAda = new File(induk, nama).exists();
+                        // Garis miring akhir memaksa folder (termasuk
+                        // folder bersarang "a/b"), bukan berkas.
+                        File tujuan = buatJalurCerdas(induk, nama + "/");
+                        boolean jadi = tujuan.isDirectory();
                         runOnUiThread(() -> {
-                            muatFolder(folderKini);
-                            Ui.toast(this, "Dibuat: " + path);
-                            Ui.nadaSelesai(this, Ui.NADA_BUAT);
+                            muatFolder(induk);
+                            Ui.toast(this, sudahAda
+                                    ? "Folder sudah ada: " + nama
+                                    : jadi ? "Folder dibuat: " + nama
+                                    : "Gagal membuat folder: " + nama);
+                            if (jadi && !sudahAda)
+                                Ui.nadaSelesai(this, Ui.NADA_BUAT);
                         });
                     });
                 })

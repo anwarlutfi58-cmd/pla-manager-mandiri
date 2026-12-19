@@ -143,6 +143,54 @@ final class UjiMesinDaftar extends UjiMesin {
                 && MesinDaftar.indeksSebelumnya(4, 0, false, null) == 3
                 && MesinDaftar.indeksSebelumnya(4, 2, false, null) == 1,
                 "indeks berikut sebelum melingkar");
+        // --- Keputusan lagu selesai -> berikutnya (mode ulangi
+        // 0 mati / 1 semua / 2 lagu ini, acak mati/hidup) ---
+        cek(MesinDaftar.keputusanSelesai(4, 1, 0, false, null) == 2
+                && MesinDaftar.keputusanSelesai(4, 3, 0, false, null) == -1
+                && MesinDaftar.keputusanSelesai(1, 0, 0, false, null) == -1
+                && MesinDaftar.keputusanSelesai(0, 0, 0, false, null) == -1,
+                "selesai urut ulangi mati berhenti di akhir antrean");
+        cek(MesinDaftar.keputusanSelesai(4, 3, 1, false, null) == 0
+                && MesinDaftar.keputusanSelesai(4, 1, 1, false, null) == 2
+                && MesinDaftar.keputusanSelesai(1, 0, 1, false, null) == 0,
+                "selesai ulangi semua melingkar");
+        cek(MesinDaftar.keputusanSelesai(4, 2, 2, false, null) == 2
+                && MesinDaftar.keputusanSelesai(4, 3, 2, true, null) == 3
+                && MesinDaftar.keputusanSelesai(1, 0, 2, false, null) == 0,
+                "selesai ulangi lagu ini tetap lagu sama");
+        // Acak + ulangi mati: di indeks terakhir pun lanjut, tidak
+        // pernah lagu sama; Random penentu membuktikan pemetaan.
+        java.util.Random acakTetap = new java.util.Random() {
+            public int nextInt(int batas) { return batas - 1; }
+        };
+        cek(MesinDaftar.keputusanSelesai(4, 3, 0, true, acakTetap) == 2
+                && MesinDaftar.keputusanSelesai(4, 0, 0, true, acakTetap) == 3
+                && MesinDaftar.keputusanSelesai(1, 0, 0, true, acakTetap) == -1,
+                "selesai acak ulangi mati lanjut bukan lagu sama");
+        boolean acakSelaluLain = true;
+        for (int benih = 0; benih < 200 && acakSelaluLain; benih++)
+            for (int kini = 0; kini < 5; kini++) {
+                int hasil = MesinDaftar.keputusanSelesai(5, kini, 0, true,
+                        new java.util.Random(benih));
+                if (hasil < 0 || hasil > 4 || hasil == kini)
+                    acakSelaluLain = false;
+            }
+        cek(acakSelaluLain,
+                "selesai acak 200 benih selalu lagu lain dalam antrean");
+        // Antrean tersimpan dipulihkan lalu lagu selesai: rotasi
+        // mulai lagu pilihan, jalan sampai akhir, lalu berhenti.
+        java.util.List<String> pulihUji = MesinDaftar.rotasiAntrean(
+                antreanUji, "c.mp3");
+        int jalan = 0, langkah = 0;
+        while (jalan >= 0 && langkah < 10) {
+            langkah++;
+            jalan = MesinDaftar.keputusanSelesai(pulihUji.size(), jalan,
+                    0, false, null);
+        }
+        cek(pulihUji.equals(java.util.Arrays.asList(
+                        "c.mp3", "d.mp3", "a.mp3", "b.mp3"))
+                && langkah == 4,
+                "antrean pulih selesai berurutan sampai akhir");
         // Saklar Tandai Semua: sebagian -> semua, semua -> kosong.
         java.util.Set<String> sebagian = new java.util.HashSet<>(
                 java.util.Collections.singletonList("a.mp3"));

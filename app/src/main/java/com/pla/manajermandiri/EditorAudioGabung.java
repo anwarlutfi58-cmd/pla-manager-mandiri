@@ -45,12 +45,16 @@ abstract class EditorAudioGabung extends EditorAudioEnkoder {
                 String dasar = "Gabungan " + namaAman(judulPertama);
                 File tujuan = berkasUnik(folder, dasar, ".mp3");
                 Files.write(tujuan.toPath(), mp3);
+                if (!tujuan.isFile() || tujuan.length() == 0)
+                    throw new Exception("Berkas hasil gabungan tidak tertulis");
                 final String pesan = "Berhasil digabung: PlaProjects/Gabung_Audio/"
                         + tujuan.getName();
                 // Gabung tanpa bunyi selesai (persis lama).
                 runOnUiThread(() -> Ui.toast(this, pesan));
-            } catch (Exception e) {
-                runOnUiThread(() -> Ui.toast(this, "Gabung gagal: " + e.getMessage()));
+            } catch (Throwable e) {
+                String sebab = e instanceof OutOfMemoryError
+                        ? "memori tidak cukup" : String.valueOf(e.getMessage());
+                runOnUiThread(() -> Ui.toast(this, "Gabung gagal: " + sebab));
             }
         }).start();
     }

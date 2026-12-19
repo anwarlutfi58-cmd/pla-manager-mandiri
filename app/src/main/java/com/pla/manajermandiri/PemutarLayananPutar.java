@@ -55,6 +55,12 @@ abstract class PemutarLayananPutar extends PemutarLayananInti {
             return;
         }
         ditutupPengguna = false;
+        jedaFokusAktif = false;
+        tahanLatarDepan = false;
+        // CPU bangun + fokus audio sebelum menyiapkan lagu, supaya
+        // pergantian lagu di layar mati tidak tertunda tidur CPU.
+        pegangKunciBangun();
+        mintaFokusAudio();
         File berkas = new File(antrean.get(posisi));
         if (!berkas.exists()) {
             if (++hilangBeruntun >= antrean.size()) { berhentiDanLepas(); return; }
@@ -93,11 +99,15 @@ abstract class PemutarLayananPutar extends PemutarLayananInti {
                 return;
             }
             berbunyi = false;
+            lepasKunciBangun();
+            lepasFokusAudio();
+            tandaiBerbunyi(false);
             Ui.toast(this, "Gagal memutar: " + e.getMessage());
             tampilkanNotifikasi(false);
             return;
         }
         berbunyi = true;
+        tandaiBerbunyi(true);
         berkasKini = berkas.getAbsolutePath();
         judul = berkas.getName();
         posisiTersimpanTerakhir = 0;
@@ -127,6 +137,8 @@ abstract class PemutarLayananPutar extends PemutarLayananInti {
 
     void cobaCadanganDekode(File berkas, int generasi, Exception sebab) {
         final int posisiSaat = posisi;
+        tahanLatarDepan = true;
+        tampilkanNotifikasi(berbunyi);
         new Thread(() -> {
             char[] sandi = kataSandiTta;
             kataSandiTta = null;
@@ -152,6 +164,10 @@ abstract class PemutarLayananPutar extends PemutarLayananInti {
                 handler.post(() -> {
                     if (generasi != generasiPutar) return;
                     berbunyi = false;
+                    tahanLatarDepan = false;
+                    lepasKunciBangun();
+                    lepasFokusAudio();
+                    tandaiBerbunyi(false);
                     tampilkanNotifikasi(false);
                     Intent i = new Intent(this,
                             PemutarActivity.class);
@@ -166,6 +182,10 @@ abstract class PemutarLayananPutar extends PemutarLayananInti {
                 handler.post(() -> {
                     if (generasi != generasiPutar) return;
                     berbunyi = false;
+                    tahanLatarDepan = false;
+                    lepasKunciBangun();
+                    lepasFokusAudio();
+                    tandaiBerbunyi(false);
                     Ui.toast(this, "Gagal memutar: " + e.getMessage());
                     tampilkanNotifikasi(false);
                 });
@@ -212,14 +232,24 @@ abstract class PemutarLayananPutar extends PemutarLayananInti {
         perbaruiKeadaanSesi(false);
         siarkanKeadaan(false);
         int mode = Ui.prefs(this).getInt("ulangi", 0);
-        if (mode == 2) putarPosisiKini();
-        else if (mode == 1) berikutnya();
-        else if (posisi < antrean.size() - 1) berikutnya();
-        else jedaDenganSembunyiOtomatis();
+        boolean acak = Ui.prefs(this).getBoolean("acak", false);
+        int berikut = MesinDaftar.keputusanSelesai(
+                antrean.size(), posisi, mode, acak, new Random());
+        if (berikut < 0) {
+            // Akhir antrean sungguhan (ulangi mati, bukan acak).
+            jedaDenganSembunyiOtomatis();
+            return;
+        }
+        posisi = berikut;
+        putarPosisiKini();
     }
 
     void lanjutDariJeda() {
         if (berbunyi) { tampilkanNotifikasi(true); return; }
+        jedaFokusAktif = false;
+        tahanLatarDepan = false;
+        pegangKunciBangun();
+        mintaFokusAudio();
         handler.removeCallbacks(sembunyiOtomatis);
         if (!terpasang() && !antrean.isEmpty()) {
             posisiAwalTertunda = Ui.prefs(this).getInt("terakhir_posisi_ms", 0);
@@ -234,6 +264,8 @@ abstract class PemutarLayananPutar extends PemutarLayananInti {
                         this, player.getAudioSessionId());
         } catch (Exception ignored) {}
         berbunyi = player != null;
+        tandaiBerbunyi(berbunyi);
+        if (!berbunyi) { lepasKunciBangun(); lepasFokusAudio(); }
         perbaruiKeadaanSesi(berbunyi);
         tampilkanNotifikasi(berbunyi);
         siarkanKeadaan(berbunyi);
@@ -250,11 +282,42 @@ abstract class PemutarLayananPutar extends PemutarLayananInti {
         try { if (player != null && player.isPlaying()) player.pause(); }
         catch (Exception ignored) {}
         berbunyi = false;
+        jedaFokusAktif = false;
+        tahanLatarDepan = false;
+        lepasKunciBangun();
+        lepasFokusAudio();
+        tandaiBerbunyi(false);
         perbaruiKeadaanSesi(false);
         tampilkanNotifikasi(false);
         siarkanKeadaan(false);
         handler.removeCallbacks(sembunyiOtomatis);
         handler.postDelayed(sembunyiOtomatis, 8000L);
+    }
+
+    /**
+     * Jeda karena fokus audio diambil sementara (telepon/aplikasi
+     * lain): lagu berhenti, tetapi layanan tetap latar depan dan
+     * notifikasi tetap tampil, fokus tidak dilepas supaya saat
+     * fokus kembali lagu lanjut sendiri dari posisi yang sama.
+     * terakhir_berbunyi tetap true: proses dimatikan saat jeda
+     * fokus pun pulih dan lanjut.
+     */
+    void jedaKarenaFokus() {
+        berhentiPembaru();
+        try {
+            int pos = posisiMs();
+            posisiTersimpanTerakhir = pos;
+            Ui.prefs(this).edit().putInt("terakhir_posisi_ms", pos).apply();
+        } catch (Exception ignored) {}
+        try { if (player != null && player.isPlaying()) player.pause(); }
+        catch (Exception ignored) {}
+        berbunyi = false;
+        jedaFokusAktif = true;
+        tahanLatarDepan = true;
+        lepasKunciBangun();
+        perbaruiKeadaanSesi(false);
+        tampilkanNotifikasi(false);
+        siarkanKeadaan(false);
     }
 
     void berikutnya() {
@@ -276,6 +339,11 @@ abstract class PemutarLayananPutar extends PemutarLayananInti {
         // sesi nonaktif, layanan berhenti. Bendera ditutup mencegah
         // pembaru yang sedang jalan memposting notifikasi lagi.
         ditutupPengguna = true;
+        jedaFokusAktif = false;
+        tahanLatarDepan = false;
+        lepasKunciBangun();
+        lepasFokusAudio();
+        tandaiBerbunyi(false);
         generasiPutar++;
         berhentiPembaru();
         handler.removeCallbacks(sembunyiOtomatis);

@@ -213,5 +213,169 @@ final class UjiMesinNadaTempo extends UjiMesin {
         cek(MesinAudio.puncak(ntMast) <= Math.pow(10, -1 / 20.0) + 1e-6,
                 "mastering langit -1 dB persis puncak "
                         + MesinAudio.puncak(ntMast));
+
+        // --- Regresi hilang-timbul & level anjlok (laporan Bos) ---
+        // Envelope RMS 10 ms segmen tengah: {std dB, rentang
+        // p5-p95 dB}. Sinyal tunak keluar tidak boleh berdenyut
+        // jauh melebihi masukannya, dan RMS tidak boleh anjlok
+        // (dulu jaga puncak global: harmonik tempo 0,5x RMS
+        // tinggal 0,68x, bass 55 Hz pitch -5 tinggal 0,60x).
+        java.util.function.Function<float[], double[]> ntEnv = sinyal -> {
+            int fr = sinyal.length / 2, w = fs / 100;
+            java.util.List<Double> db = new java.util.ArrayList<>();
+            for (int st = fr / 5; st + w < fr * 4 / 5; st += w) {
+                double e = 0;
+                for (int i = st; i < st + w; i++) e += sinyal[i * 2]
+                        * (double) sinyal[i * 2];
+                db.add(20 * Math.log10(Math.max(Math.sqrt(e / w), 1e-9)));
+            }
+            double rata = db.stream().mapToDouble(d -> d).average()
+                    .orElse(0);
+            double var = db.stream().mapToDouble(
+                    d -> (d - rata) * (d - rata)).average().orElse(0);
+            java.util.Collections.sort(db);
+            return new double[]{Math.sqrt(var),
+                    db.get(db.size() * 19 / 20) - db.get(db.size() / 20)};
+        };
+        // Musik sintetik tunak: bass + akor harmonik.
+        float[] ntMusik = new float[fs * 2 * 2];
+        double[] ntF = {110, 220, 261.63, 329.63, 440};
+        double[] ntA = {0.34, 0.20, 0.16, 0.14, 0.12};
+        for (int i = 0; i < fs * 2; i++) {
+            double v = 0;
+            for (int k = 0; k < ntF.length; k++)
+                for (int h = 1; h <= 6; h++)
+                    v += ntA[k] / h * Math.sin(
+                            2 * Math.PI * ntF[k] * h * i / fs + 0.3 * k * h);
+            ntMusik[i * 2] = (float) (v * 0.75);
+            ntMusik[i * 2 + 1] = (float) (v * 0.75);
+        }
+        double[] ntEnvIn = ntEnv.apply(ntMusik);
+        for (double semi : new double[]{-5, -2, 2, 5}) {
+            float[] out = MesinAudio.pitch(ntMusik, fs, semi);
+            double[] e = ntEnv.apply(out);
+            cek(e[0] <= ntEnvIn[0] + 0.5 && e[1] <= ntEnvIn[1] + 1.6
+                            && MesinAudio.rms(out)
+                            >= MesinAudio.rms(ntMusik) * 0.88,
+                    "musik pitch " + semi + " envelope std " + e[0]
+                            + " (masuk " + ntEnvIn[0] + ") rentang " + e[1]
+                            + " RMS " + MesinAudio.rms(out) + "/"
+                            + MesinAudio.rms(ntMusik));
+        }
+        for (double t : new double[]{0.5, 1.5, 2.0}) {
+            float[] out = MesinAudio.tempo(ntMusik, fs, t * 100);
+            double[] e = ntEnv.apply(out);
+            cek(e[0] <= ntEnvIn[0] + 0.35
+                            && MesinAudio.rms(out)
+                            >= MesinAudio.rms(ntMusik) * 0.88,
+                    "musik tempo " + t + " envelope std " + e[0]
+                            + " RMS " + MesinAudio.rms(out) + "/"
+                            + MesinAudio.rms(ntMusik));
+        }
+        // Harmonik rapat + bass: RMS tidak anjlok oleh penjaga puncak.
+        float[] ntTempoHarm = MesinAudio.tempo(ntHarm, fs, 50);
+        cek(MesinAudio.rms(ntTempoHarm) >= MesinAudio.rms(ntHarm) * 0.80,
+                "harmonik tempo 0,5x RMS terjaga " + MesinAudio.rms(ntTempoHarm)
+                        + "/" + MesinAudio.rms(ntHarm));
+        float[] ntBass = new float[fs * 2];
+        for (int i = 0; i < fs; i++) {
+            double v = 0;
+            for (int h = 1; h <= 6; h++)
+                v += 0.5 / h * Math.sin(2 * Math.PI * 55 * h * i / fs);
+            ntBass[i * 2] = (float) v;
+            ntBass[i * 2 + 1] = (float) v;
+        }
+        float[] ntBassTurun = MesinAudio.pitch(ntBass, fs, -5);
+        cek(MesinAudio.rms(ntBassTurun) >= MesinAudio.rms(ntBass) * 0.72,
+                "bass 55 pitch -5 RMS terjaga " + MesinAudio.rms(ntBassTurun)
+                        + "/" + MesinAudio.rms(ntBass));
+        // HF tidak dibunuh warp formant: 9 kHz pitch +5 tetap ada
+        // di 12014 Hz dengan level berarti (dulu lenyap).
+        float[] ntHf = nada(fs, 9000, 1, 0.5);
+        float[] ntHfNaik = MesinAudio.pitch(ntHf, fs, 5);
+        double ntHfTarget = Math.sqrt(MesinAudio.energiFrek(
+                ntHfNaik, fs, 9000 * Math.pow(2, 5 / 12.0)));
+        cek(ntHfTarget > 0.25,
+                "HF 9 kHz pitch +5 utuh di 12014 Hz level " + ntHfTarget);
+        // Jalur aliran real-time (WSOLA): envelope & RMS sama
+        // terjaganya, HF tidak teralias menenggelamkan nada.
+        java.util.function.BiFunction<Double, Double, float[]> ntAliran =
+                (nadaF, tempoF) -> {
+                    MesinAliranNada m = new MesinAliranNada();
+                    m.mulaiDari(0);
+                    java.util.List<float[]> potong =
+                            new java.util.ArrayList<>();
+                    float[] keluar = new float[4096 * 2];
+                    int pos = 0, total = 0, fr = ntMusik.length / 2;
+                    while (true) {
+                        if (pos < fr) {
+                            int n = Math.min(4096, fr - pos);
+                            m.tulis(Arrays.copyOfRange(ntMusik, pos * 2,
+                                    (pos + n) * 2), n);
+                            pos += n;
+                        } else m.habis();
+                        int d;
+                        boolean ada = false;
+                        while ((d = m.ambil(keluar, 4096, nadaF, tempoF)) > 0) {
+                            potong.add(Arrays.copyOf(keluar, d * 2));
+                            total += d;
+                            ada = true;
+                        }
+                        if (m.tuntas() || (pos >= fr && !ada)) break;
+                    }
+                    float[] out = new float[total * 2];
+                    int o = 0;
+                    for (float[] p : potong) {
+                        System.arraycopy(p, 0, out, o, p.length);
+                        o += p.length;
+                    }
+                    return out;
+                };
+        for (double semi : new double[]{-5, 5}) {
+            float[] out = ntAliran.apply(Math.pow(2, semi / 12), 1.0);
+            double[] e = ntEnv.apply(out);
+            cek(e[0] <= ntEnvIn[0] + 0.35
+                            && MesinAudio.rms(out)
+                            >= MesinAudio.rms(ntMusik) * 0.90,
+                    "aliran musik pitch " + semi + " envelope std " + e[0]
+                            + " RMS " + MesinAudio.rms(out) + "/"
+                            + MesinAudio.rms(ntMusik));
+        }
+        float[] ntAliranTempo = ntAliran.apply(1.0, 0.5);
+        cek(ntEnv.apply(ntAliranTempo)[0] <= ntEnvIn[0] + 0.35
+                        && MesinAudio.rms(ntAliranTempo)
+                        >= MesinAudio.rms(ntMusik) * 0.90,
+                "aliran musik tempo 0,5 envelope std "
+                        + ntEnv.apply(ntAliranTempo)[0] + " RMS "
+                        + MesinAudio.rms(ntAliranTempo) + "/"
+                        + MesinAudio.rms(ntMusik));
+        // --- Ekspor: tulis berkas sungguhan lalu dekode balik ---
+        // (sebab keluar-sendiri ada di lapisan Android; di sini
+        // dibuktikan enkoder WAV/MP3/FLAC menghasilkan berkas
+        // >0 yang bisa didekode balik dengan isi berarti.)
+        java.io.File ntFolder = java.nio.file.Files
+                .createTempDirectory("uji-ekspor").toFile();
+        String[][] ntFormat = {{"wav"}, {"mp3"}, {"flac"}};
+        for (String[] f : ntFormat) {
+            byte[] isi = f[0].equals("wav")
+                    ? MesinBerkas.tulisWav(ntMusik, fs, 16)
+                    : f[0].equals("mp3")
+                    ? MesinMp3.enkode(ntMusik, fs, 192)
+                    : MesinFlac.enkodeFlac(ntMusik, fs, 16, 12);
+            java.io.File berkas = new java.io.File(ntFolder,
+                    "hasil." + f[0]);
+            java.nio.file.Files.write(berkas.toPath(), isi);
+            MesinDekodePcm.Hasil balik = MesinDekodePcm.dekode(
+                    java.nio.file.Files.readAllBytes(berkas.toPath()),
+                    f[0]);
+            cek(berkas.length() > 1000 && balik.pcm != null
+                            && balik.pcm.length > fs
+                            && MesinAudio.rms(balik.pcm) > 0.05,
+                    "ekspor " + f[0] + " tertulis " + berkas.length()
+                            + " byte, dekode balik " + balik.pcm.length / 2
+                            + " frame RMS " + MesinAudio.rms(balik.pcm));
+            berkas.delete();
+        }
+        ntFolder.delete();
     }
 }

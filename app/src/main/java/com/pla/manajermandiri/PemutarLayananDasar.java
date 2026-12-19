@@ -9,6 +9,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
 import android.media.MediaMetadata;
@@ -20,6 +21,7 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.PowerManager;
 
 import com.pla.manajermandiri.mesin.MesinDaftar;
 import com.pla.manajermandiri.mesin.MesinFormatAudio;
@@ -43,6 +45,7 @@ abstract class PemutarLayananDasar extends Service {
     abstract void putarPosisiKini();
     abstract void lanjutDariJeda();
     abstract void jedaDenganSembunyiOtomatis();
+    abstract void jedaKarenaFokus();
     abstract void berikutnya();
     abstract void sebelumnya();
     abstract void berhentiDanLepas();
@@ -116,6 +119,121 @@ abstract class PemutarLayananDasar extends Service {
 
     /** Sudah ditutup lewat Stop/Tutup: pembaru tidak boleh memposting ulang. */
     volatile boolean ditutupPengguna = false;
+
+    // ===== Latar belakang kuat: kunci bangun + fokus audio =====
+    // Tanpa kunci bangun CPU boleh tidur saat layar mati: lagu
+    // tetap berbunyi dari perangkat audio, tetapi panggilan
+    // selesai + menyiapkan lagu berikutnya tertunda sampai HP
+    // bangun, jadi lagu selesai tidak lanjut. Kunci parsial hanya
+    // dipegang selama berbunyi/dekode cadangan, dilepas jeda/
+    // berhenti/akhir antrean supaya tidak boros baterai.
+    PowerManager.WakeLock kunciBangun;
+
+    void pegangKunciBangun() {
+        try {
+            if (kunciBangun == null) {
+                PowerManager pm = (PowerManager)
+                        getSystemService(POWER_SERVICE);
+                if (pm == null) return;
+                kunciBangun = pm.newWakeLock(
+                        PowerManager.PARTIAL_WAKE_LOCK,
+                        "pla:PemutarMusik");
+                kunciBangun.setReferenceCounted(false);
+            }
+            if (!kunciBangun.isHeld()) kunciBangun.acquire();
+        } catch (Exception ignored) {}
+    }
+
+    void lepasKunciBangun() {
+        try {
+            if (kunciBangun != null && kunciBangun.isHeld())
+                kunciBangun.release();
+        } catch (Exception ignored) {}
+    }
+
+    /** Sedang jeda karena fokus audio diambil aplikasi lain/telepon. */
+    volatile boolean jedaFokusAktif = false;
+
+    /** Jangan lepas latar depan walau jeda (jeda fokus/dekode cadangan). */
+    volatile boolean tahanLatarDepan = false;
+
+    AudioFocusRequest permintaanFokus;
+
+    final AudioManager.OnAudioFocusChangeListener pendengarFokus =
+            perubahan -> handler.post(() -> {
+                if (perubahan == AudioManager.AUDIOFOCUS_GAIN) {
+                    if (jedaFokusAktif && !ditutupPengguna) {
+                        jedaFokusAktif = false;
+                        tahanLatarDepan = false;
+                        lanjutDariJeda();
+                    }
+                } else if (perubahan
+                        == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+                    if (berbunyi) jedaKarenaFokus();
+                } else if (perubahan == AudioManager.AUDIOFOCUS_LOSS) {
+                    if (berbunyi || jedaFokusAktif) {
+                        jedaFokusAktif = false;
+                        tahanLatarDepan = false;
+                        jedaDenganSembunyiOtomatis();
+                    }
+                }
+                // LOSS_TRANSIENT_CAN_DUCK: sistem mengecilkan
+                // suara sendiri, lagu tetap jalan.
+            });
+
+    /** Minta fokus audio; true bila diberikan. */
+    boolean mintaFokusAudio() {
+        try {
+            AudioManager am = (AudioManager)
+                    getSystemService(AUDIO_SERVICE);
+            if (am == null) return false;
+            if (Build.VERSION.SDK_INT >= 26) {
+                if (permintaanFokus == null)
+                    permintaanFokus = new AudioFocusRequest.Builder(
+                            AudioManager.AUDIOFOCUS_GAIN)
+                            .setAudioAttributes(new AudioAttributes.Builder()
+                                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                                    .setContentType(
+                                            AudioAttributes.CONTENT_TYPE_MUSIC)
+                                    .build())
+                            .setOnAudioFocusChangeListener(
+                                    pendengarFokus, handler)
+                            .setWillPauseWhenDucked(false)
+                            .build();
+                return am.requestAudioFocus(permintaanFokus)
+                        == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+            }
+            return am.requestAudioFocus(pendengarFokus,
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN)
+                    == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+        } catch (Exception e) { return false; }
+    }
+
+    void lepasFokusAudio() {
+        try {
+            AudioManager am = (AudioManager)
+                    getSystemService(AUDIO_SERVICE);
+            if (am == null) return;
+            if (Build.VERSION.SDK_INT >= 26 && permintaanFokus != null)
+                am.abandonAudioFocusRequest(permintaanFokus);
+            else
+                am.abandonAudioFocus(pendengarFokus);
+        } catch (Exception ignored) {}
+    }
+
+    /**
+     * Catat sedang berbunyi ke prefs: proses dimatikan sistem saat
+     * berbunyi = layanan lahir ulang (START_STICKY) memulihkan
+     * antrean+posisi lalu lanjut; jeda/berhenti/akhir = tidak
+     * memutar sendiri.
+     */
+    void tandaiBerbunyi(boolean nilai) {
+        try {
+            Ui.prefs(this).edit()
+                    .putBoolean("terakhir_berbunyi", nilai).apply();
+        } catch (Exception ignored) {}
+    }
 
     final Runnable pembaruNotif = new Runnable() {
         public void run() {

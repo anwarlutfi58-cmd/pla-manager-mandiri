@@ -183,6 +183,28 @@ public final class MesinDaftar {
         return kini < jumlah - 1 ? kini + 1 : 0;
     }
 
+    /**
+     * Keputusan lagu selesai: indeks yang diputar sesudahnya, atau
+     * -1 berhenti. modeUlangi 2 = lagu ini lagi, 1 = semua melingkar,
+     * 0 = mati: berurutan berhenti di lagu terakhir antrean, tetapi
+     * acak tidak punya "terakhir" (urutan acak tak tercatat), jadi
+     * acak lanjut terus ke lagu lain, tidak pernah lagu yang sama
+     * dua kali beruntun dan tidak berhenti hanya karena kebetulan
+     * mendarat di indeks terakhir. Satu lagu + ulangi mati = -1.
+     */
+    public static int keputusanSelesai(int jumlah, int kini,
+                                       int modeUlangi, boolean acak,
+                                       Random rnd) {
+        if (jumlah <= 0) return -1;
+        int k = Math.max(0, Math.min(kini, jumlah - 1));
+        if (modeUlangi == 2) return k;
+        if (modeUlangi == 1) return indeksBerikutnya(jumlah, k, acak, rnd);
+        if (!acak) return k < jumlah - 1 ? k + 1 : -1;
+        if (jumlah == 1) return -1;
+        int r = (rnd == null ? new Random() : rnd).nextInt(jumlah - 1);
+        return r >= k ? r + 1 : r;
+    }
+
     /** Indeks sebelumnya: acak berlaku juga untuk Sebelumnya. */
     public static int indeksSebelumnya(int jumlah, int kini, boolean acak, Random rnd) {
         if (jumlah <= 0) return 0;

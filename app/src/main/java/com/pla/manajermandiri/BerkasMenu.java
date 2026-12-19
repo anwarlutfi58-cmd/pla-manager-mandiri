@@ -66,6 +66,24 @@ abstract class BerkasMenu extends BerkasMenuHapus {
         return opsi;
     }
 
+    /** Opsi Lainnya di sebelah Urutkan: Segarkan dan Buat Folder
+     *  Baru saja. Di mode kategori Buat Folder Baru tidak ada
+     *  (bukan penjelajah folder), tinggal Segarkan. Tombol ini
+     *  disembunyikan saat menandai, jadi tidak dobel dengan
+     *  Opsi lainnya bilah tandai bawah. */
+    void dialogOpsiLainnya() {
+        String[] opsi = kategoriMode()
+                ? new String[]{"Segarkan"}
+                : new String[]{"Segarkan", "Buat Folder Baru"};
+        new AlertDialog.Builder(this).setTitle("Opsi Lainnya")
+                .setItems(opsi, (d, w) -> {
+                    if (opsi[w].equals("Segarkan")) segarkanDariTombol();
+                    else dialogBuatFolderBaru();
+                })
+                .setNegativeButton("Tutup", null)
+                .show();
+    }
+
     void menuBerkas(File f) {
         // Opsi Lainnya dari bilah tandai bawah: isinya hanya pilihan lain
         // yang belum ada di bilah bawah. Salin, Pindah, Ganti Nama, Hapus

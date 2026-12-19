@@ -90,14 +90,27 @@ public final class MesinNadaTempo extends MesinNadaTempoVocoder {
         return out;
     }
 
-    /** Puncak keluaran tidak boleh melebihi puncak masukan: bila fase
-     *  rekonstruksi menaikkan puncak, seluruh hasil diturunkan sebanding
-     *  (tidak ada clipping baru, dinamika tidak diubah). */
+    /** Puncak keluaran tidak boleh melebihi puncak masukan, TAPI
+     *  tanpa menurunkan SELURUH sinyal (cara lama: satu puncak
+     *  rekonstruksi 1,4x membuat seluruh lagu turun 3 dB lebih =
+     *  bunyi loyo/hilang yang dilaporkan Bos; terukur RMS harmonik
+     *  tempo 0,5x tinggal 0,68x). Limiter gain cepat juga bukan
+     *  jawaban: gain yang berdenyut mengikuti tiap puncak
+     *  menimbulkan sideband (artefak stereo terukur -38 dB).
+     *  Sekarang jenuh halus (soft-knee) buatan sendiri hanya di
+     *  atas 0,9x langit: di bawah itu sampel persis apa adanya,
+     *  di atasnya melengkung tanh menuju langit sebagai asimtot,
+     *  jadi puncak akhir selalu < langit, RMS utuh, dan distorsi
+     *  hanya harmonik dari puncak yang memang melewati langit. */
     static void jagaPuncak(float[] in, float[] out) {
-        double puncakIn = puncak(in), puncakOut = puncak(out);
-        if (puncakIn > 0 && puncakOut > puncakIn) {
-            double g = puncakIn / puncakOut;
-            for (int i = 0; i < out.length; i++) out[i] = (float) (out[i] * g);
+        double langit = puncak(in);
+        if (langit <= 0 || puncak(out) <= langit) return;
+        double lutut = 0.9 * langit, lebar = 0.1 * langit;
+        for (int i = 0; i < out.length; i++) {
+            double x = out[i], ax = Math.abs(x);
+            if (ax > lutut)
+                out[i] = (float) (Math.signum(x) * (lutut
+                        + lebar * Math.tanh((ax - lutut) / lebar)));
         }
     }
 }

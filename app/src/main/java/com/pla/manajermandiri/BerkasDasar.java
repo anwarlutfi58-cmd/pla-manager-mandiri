@@ -12,9 +12,8 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.zip.*;
 
-/** Bagian dasar layar Berkas: field/keadaan bersama dan kerangka layar
- * (kepala, bilah atas/pilihan/tempel, mini player). Kelas induk BerkasActivity,
- * bukan layar tersendiri. Judul/label/nilai awal bagian ini di berkas ini. */
+/** Dasar layar Berkas: field bersama + kerangka layar.
+ * Kelas induk BerkasActivity, bukan layar tersendiri. */
 abstract class BerkasDasar extends Activity {
     // ---------- jembatan antar-bagian (isi di berkas bagiannya) ----------
     abstract void bukaPencarian();
@@ -26,7 +25,8 @@ abstract class BerkasDasar extends Activity {
     abstract void segarkanDaftarPenjelajah();
     abstract void dialogUrutkan();
     abstract void segarkanDariTombol();
-    abstract void dialogBuatBaru();
+    abstract void dialogBuatFolderBaru();
+    abstract void dialogOpsiLainnya();
     abstract void bukaButir(File f);
     abstract String kunciCacheMedia();
     abstract void muatAkarKategori();
@@ -57,11 +57,12 @@ abstract class BerkasDasar extends Activity {
 
     LinearLayout wadahKepala, wadahAtas, wadahDaftar, wadahBawah;
 
-    LinearLayout bilahMini, bilahPilihan, bilahTempel, wadahCari;
+    LinearLayout bilahMini, bilahPilihan, bilahTempel, wadahCari, jejakBaris;
+    HorizontalScrollView gulirJejak;
 
     ScrollView gulirDaftar;
 
-    Button btnTandaiSemua, btnCari, btnUrutkan, btnSegarkan, btnBuatFolder;
+    Button btnTandaiSemua, btnCari, btnUrutkan, btnOpsiLainnya;
 
     Button btnTempel, miniPutar;
 
@@ -89,9 +90,8 @@ abstract class BerkasDasar extends Activity {
 
     final Set<String> ditandai = new HashSet<>();
 
-    /** Baris yang sedang tampil, per jalur: menandai/menghapus tanda
-     * hanya memperbarui baris ini + bilah jumlah, TIDAK menggambar
-     * ulang seluruh daftar (itu sebab lemot/delay tiap tanda). */
+    /** Baris tampil per jalur: tanda hanya memperbarui baris ini
+     * + bilah jumlah, daftar tidak digambar ulang. */
     static final class BarisTanda {
         android.view.View baris;
         CheckBox centang;
@@ -109,8 +109,7 @@ abstract class BerkasDasar extends Activity {
 
     final ExecutorService latar = Executors.newSingleThreadExecutor();
 
-    /** Hapus berkas ditandai antre sendiri, tidak menunggu
-     * pemindaian folder/MediaStore di utas latar bersama. */
+    /** Hapus antre sendiri, tidak menunggu pemindaian latar. */
     final ExecutorService latarHapus = Executors.newSingleThreadExecutor();
 
     volatile int generasi = 0;
@@ -130,10 +129,7 @@ abstract class BerkasDasar extends Activity {
     // Antrean pemutar per ekstensi; menu Putar/Edit dari isi berkas.
     static final Set<String> EXT_AUDIO = MesinFormatAudio.BISA_PUTAR_EDIT;
 
-    // Kemampuan buka/edit (MesinFormat lapis 2), melebihi daftar menu
-    // lama: gif/heic/avif/tiff/tga/dll, 3gp/flv/ts/mpg/wmv/dll, dan
-    // puluhan teks/kode. Pengenalan KATEGORI tidak berubah: kategori
-    // Gambar/Audio/Video dari MediaStore, Dokumen 12 ekstensi lama.
+    // Kemampuan buka/edit MesinFormat; pengenalan kategori tetap.
     static final Set<String> EXT_GAMBAR = MesinFormat.GAMBAR_BISA_EDIT;
 
     static final Set<String> EXT_VIDEO = MesinFormat.VIDEO_BISA_EDIT;
@@ -168,17 +164,14 @@ abstract class BerkasDasar extends Activity {
     void bangunLayar() {
         LinearLayout kolom = new LinearLayout(this);
         kolom.setOrientation(LinearLayout.VERTICAL);
-        // Kepala lama: padding 4dp (penjelajah) / 8dp (kategori).
+        // Kepala padding 4dp.
         wadahKepala = wadahVertikal(Ui.dp(this, 4), Ui.dp(this, 4));
         kolom.addView(wadahKepala);
         wadahAtas = wadahVertikal(0, 0);
         kolom.addView(wadahAtas);
         bangunAtas();
-        // Daftar lama tanpa padding wadah; tiap baris padding 8dp
-        // sendiri (item_file.xml). Ruang bawah tidak perlu: mini
-        // player dan bilah tandai berada DI BAWAH daftar dalam
-        // kolom yang sama (bukan melayang menutupi baris terakhir),
-        // persis activity_file_manager/media_manager lama.
+        // Daftar tanpa padding wadah; bilah bawah di kolom sama,
+        // tidak menutupi baris terakhir.
         wadahDaftar = wadahVertikal(0, 0);
         gulirDaftar = new ScrollView(this);
         gulirDaftar.addView(wadahDaftar);
@@ -207,9 +200,7 @@ abstract class BerkasDasar extends Activity {
         b.setText(label);
         b.setContentDescription(label);
         WarnaAksen.terapkan(this, b);
-        // Bilah atas/bawah lama: tombol ikon 40dp, teks 11-12sp.
-        // Di sini teksnya tetap terlihat (label tidak berubah),
-        // ukurannya disamakan: 12sp, tinggi minimum 40dp.
+        // Bilah atas/bawah: teks 12sp, tinggi minimum 40dp.
         b.setTextSize(12);
         b.setAllCaps(false);
         b.setMinHeight(Ui.dp(this, 40));
@@ -243,16 +234,32 @@ abstract class BerkasDasar extends Activity {
             else bukaPencarian();
         });
         btnUrutkan = tombolBaris(baris, "Urutkan", v -> dialogUrutkan());
-        btnSegarkan = tombolBaris(baris, "Segarkan", v -> segarkanDariTombol());
-        btnBuatFolder = tombolBaris(baris, "Buat Folder", v -> dialogBuatBaru());
-        if (kategoriMode()) btnBuatFolder.setVisibility(View.GONE);
+        // Sebelah Urutkan: Opsi Lainnya (Segarkan + Buat Folder
+        // Baru, dipindah ke sini, tidak dobel).
+        btnOpsiLainnya = tombolBaris(baris, "Opsi Lainnya",
+                v -> dialogOpsiLainnya());
+        // Tiga tombol selebar teksnya; sisa lebar untuk jejak.
+        for (Button b : new Button[]{btnCari, btnUrutkan, btnOpsiLainnya})
+            b.setLayoutParams(new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+        // Jejak folder berderet sebelah Opsi Lainnya, geser
+        // mendatar bila panjang; isi dari gambarKepala.
+        jejakBaris = new LinearLayout(this);
+        jejakBaris.setOrientation(LinearLayout.HORIZONTAL);
+        jejakBaris.setGravity(Gravity.CENTER_VERTICAL);
+        gulirJejak = new HorizontalScrollView(this);
+        gulirJejak.setHorizontalScrollBarEnabled(false);
+        gulirJejak.addView(jejakBaris);
+        baris.addView(gulirJejak, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         wadahAtas.addView(baris);
 
         wadahCari = new LinearLayout(this);
         wadahCari.setOrientation(LinearLayout.HORIZONTAL);
         wadahCari.setGravity(Gravity.CENTER_VERTICAL);
         wadahCari.setVisibility(View.GONE);
-        // Baris cari lama: margin 8dp, kolom padding 12dp.
+        // Baris cari padding 8dp, kolom 12dp.
         int padCari = Ui.dp(this, 8);
         wadahCari.setPadding(padCari, padCari, padCari, padCari);
         kolomCari = new EditText(this);
@@ -346,16 +353,12 @@ abstract class BerkasDasar extends Activity {
     void bangunBilahPilihan() {
         bilahPilihan = new LinearLayout(this);
         bilahPilihan.setOrientation(LinearLayout.HORIZONTAL);
-        // Bilah tandai lama: padding 8dp, label 11sp di bawah ikon
-        // 24dp; teks saja di sini, ukuran label disamakan di bawah.
+        // Bilah tandai padding 8dp, label 11sp.
         int padPilihan = Ui.dp(this, 8);
         bilahPilihan.setPadding(padPilihan, padPilihan, padPilihan, padPilihan);
         bilahPilihan.setVisibility(View.GONE);
-        // Salin/Pindah bilah tandai masuk papan salinan (satu,
-        // banyak, folder sama saja): sesudahnya pengguna pergi
-        // memilih tujuan Memori Telepon/Kartu SD dan foldernya,
-        // bilah Tempel menunggu di bawah. Mode tandai ditutup
-        // supaya bilah tandai tidak tertutup bilah Tempel.
+        // Salin/Pindah masuk papan; pengguna memilih tujuan lalu
+        // Tempel. Mode tandai ditutup agar bilah tidak tertutup.
         tombolBaris(bilahPilihan, "Salin", v -> {
             List<File> f = berkasDitandai();
             if (f.isEmpty()) return;
@@ -382,9 +385,8 @@ abstract class BerkasDasar extends Activity {
             if (kategoriMode()) konfirmasiHapusKategori(f);
             else dialogHapusPenjelajah(f);
         });
-        // Opsi lainnya HANYA di sini: bilah bawah sebelah Hapus,
-        // saat menandai. Menu berkas lama tetap terjangkau lewat
-        // tombol ini (satu tanda = menu berkas, banyak = menu banyak).
+        // Opsi lainnya bilah tandai: satu tanda menu berkas,
+        // banyak tanda menu banyak.
         tombolBaris(bilahPilihan, "Opsi lainnya", v -> {
             List<File> f = berkasDitandai();
             if (f.size() == 1) menuBerkas(f.get(0));
@@ -431,10 +433,8 @@ abstract class BerkasDasar extends Activity {
 
     void perbaruiBilahTempel() {
         if (bilahTempel == null) return;
-        // Bilah Tempel tidak hilang sendiri: selama papan salinan
-        // terisi ia tampil di layar Berkas mana pun (penjelajah
-        // Memori Telepon/Kartu SD folder mana pun, kategori),
-        // sampai ditempel berhasil atau Batalkan diketuk.
+        // Bilah Tempel tampil selama papan terisi, sampai
+        // ditempel atau Batalkan.
         boolean tampil = !papanSalin.isEmpty();
         bilahTempel.setVisibility(tampil ? View.VISIBLE : View.GONE);
         if (tampil) {

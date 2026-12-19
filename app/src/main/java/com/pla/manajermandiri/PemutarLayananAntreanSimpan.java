@@ -71,8 +71,10 @@ abstract class PemutarLayananAntreanSimpan extends PemutarLayananNotifikasi {
                     return;
                 }
             }
-            java.io.FileWriter w = new java.io.FileWriter(
-                    new File(c.getFilesDir(), BERKAS_DAFTAR));
+            java.io.Writer w = new java.io.OutputStreamWriter(
+                    new java.io.FileOutputStream(
+                            new File(c.getFilesDir(), BERKAS_DAFTAR)),
+                    "UTF-8");
             try {
                 for (int i = 0; i < daftar.size(); i++) {
                     if (i > 0) w.write("\n");
@@ -125,18 +127,33 @@ abstract class PemutarLayananAntreanSimpan extends PemutarLayananNotifikasi {
             }
         } catch (Exception ignored) {}
         if (tersimpan != null && tersimpan.size() > 1) {
-            int idx = tersimpan.indexOf(pathKini);
+            int idx = indeksTersimpan(p, tersimpan, pathKini);
             if (idx >= 0) return new HasilPulih(tersimpan, idx);
         }
         HasilPulih pulih = pulihDariFolder(c, pathKini);
         if (pulih != null) return pulih;
         if (tersimpan != null && !tersimpan.isEmpty()) {
-            int idx = tersimpan.indexOf(pathKini);
+            int idx = indeksTersimpan(p, tersimpan, pathKini);
             if (idx >= 0) return new HasilPulih(tersimpan, idx);
         }
         List<String> satu = new ArrayList<>();
         satu.add(pathKini);
         return new HasilPulih(satu, 0);
+    }
+
+    /**
+     * Nomor lagu kini dalam antrean tersimpan: nomor tersimpan
+     * didahulukan (jalur sama bisa muncul dua kali dalam antrean,
+     * indexOf selalu mengenai kemunculan pertama), asalkan nomor
+     * itu memang menunjuk lagu kini.
+     */
+    static int indeksTersimpan(SharedPreferences p,
+                               List<String> tersimpan, String pathKini) {
+        int idx = p.getInt("antrean_indeks", -1);
+        if (idx >= 0 && idx < tersimpan.size()
+                && tersimpan.get(idx).equals(pathKini))
+            return idx;
+        return tersimpan.indexOf(pathKini);
     }
 
     static HasilPulih pulihDariFolder(Context c, String pathKini) {

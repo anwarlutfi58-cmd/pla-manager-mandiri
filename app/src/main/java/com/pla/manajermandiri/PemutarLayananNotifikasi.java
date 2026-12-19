@@ -8,6 +8,7 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.ServiceInfo;
 import android.media.AudioAttributes;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
@@ -94,8 +95,15 @@ abstract class PemutarLayananNotifikasi extends PemutarLayananPutar {
             // tiap detik pembaru, dan sistem mengekstrapolasi dari
             // metadata durasi + PlaybackState posisi/kecepatan).
             if (durasi > 0) b.setProgress(durasi, Math.min(pos, durasi), false);
-            startForeground(ID_NOTIF, b.build());
-            if (!sedangPutar) {
+            // Tipe mediaPlayback dinyatakan terang (manifest sama):
+            // layanan latar depan pemutar tidak diperlakukan
+            // layanan latar biasa oleh penghemat baterai.
+            if (Build.VERSION.SDK_INT >= 29)
+                startForeground(ID_NOTIF, b.build(),
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+            else
+                startForeground(ID_NOTIF, b.build());
+            if (!sedangPutar && !tahanLatarDepan) {
                 // Jeda: lepas dari latar depan tetapi notifikasi tetap
                 // tampil sampai sembunyi otomatis 8 detik / digeser buang.
                 try { stopForeground(STOP_FOREGROUND_DETACH); }
@@ -157,6 +165,8 @@ abstract class PemutarLayananNotifikasi extends PemutarLayananPutar {
     }
 
     public void onDestroy() {
+        lepasKunciBangun();
+        lepasFokusAudio();
         berhentiPembaru();
         handler.removeCallbacksAndMessages(null);
         if (utasPembaru != null) {

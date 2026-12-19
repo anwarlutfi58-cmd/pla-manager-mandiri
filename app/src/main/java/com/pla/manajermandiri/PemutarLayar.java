@@ -35,13 +35,23 @@ import java.util.Locale;
 abstract class PemutarLayar extends PemutarDasar {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        // Akar kolom penuh: isi atas (kepala/judul/waktu) di dalam
+        // gulir berbobot 1, baris kontrol TETAP di paling bawah
+        // akar. Target SDK 34 tanpa edge-to-edge: tepi bawah akar
+        // adalah tepat di atas area navigasi sistem (tombol
+        // kembali HP), jadi kontrol selalu di bawah-bawah mudah
+        // dijangkau, tidak ikut bergulir dan tidak tertutup isi.
+        LinearLayout akar = new LinearLayout(this);
+        akar.setOrientation(LinearLayout.VERTICAL);
         LinearLayout isi = new LinearLayout(this);
-        // Letak persis lama (activity_audio_player.xml): baris kepala
-        // Kembali | N dari M | Bagikan Lagu | Efek Suara Pemutar,
-        // judul, baris waktu berjalan mm:ss | penggeser Posisi Lagu |
-        // waktu total mm:ss, baris Acak | Sebelumnya | Putar/Jeda |
-        // Berikutnya | Ulangi. Waktu TEKS biasa, bukan kolom isian;
-        // tidak ada kolom persen/durasi di mana pun di pemutar.
+        isi.setOrientation(LinearLayout.VERTICAL);
+        int padIsi = Ui.dp(this, 16);
+        isi.setPadding(padIsi, padIsi, padIsi, padIsi);
+        // Baris kepala Kembali | N dari M | Bagikan Lagu | Efek
+        // Suara Pemutar, judul, baris waktu berjalan mm:ss |
+        // penggeser Posisi Lagu | waktu total mm:ss. Waktu TEKS
+        // biasa, bukan kolom isian; tidak ada kolom persen/durasi
+        // di mana pun di pemutar.
         LinearLayout kepala = baris(isi);
         tombolBaris(kepala, "Kembali", v -> finish(), 0f);
         penghitung = new TextView(this);
@@ -60,35 +70,52 @@ abstract class PemutarLayar extends PemutarDasar {
         barisWaktu.addView(penggeser, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         waktuTotal = teksWaktu(barisWaktu);
-        LinearLayout kontrol = baris(isi);
-        tombolAcak = tombolBaris(kontrol, "Acak Lagu", v -> {
+        ScrollView gulir = new ScrollView(this);
+        gulir.addView(isi);
+        akar.addView(gulir, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        // Kontrol bawah, urutan tetap Acak | Sebelumnya |
+        // Putar/Jeda | Berikutnya | Ulangi. Label pendek sekali
+        // baca; keadaan Acak/Ulangi terbaca dari labelnya.
+        // Perintah ke layanan sama persis seperti sebelumnya:
+        // logika antrean/notifikasi tidak diubah di sini.
+        LinearLayout kontrol = new LinearLayout(this);
+        kontrol.setOrientation(LinearLayout.HORIZONTAL);
+        kontrol.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        int padKontrol = Ui.dp(this, 8);
+        kontrol.setPadding(padKontrol, padKontrol, padKontrol, padKontrol);
+        tombolAcak = tombolKontrolBawah(kontrol, "Acak", v -> {
             acak = !acak;
             Ui.prefs(this).edit().putBoolean("acak", acak).apply();
+            perbaruiLabelAcak();
             Ui.toast(this, acak ? "Acak Aktif" : "Acak Mati");
-        }, 1f);
-        tombolBaris(kontrol, "Lagu Sebelumnya",
-                v -> PemutarService.perintah(this, "sebelumnya"), 1f);
-        tombolPutarJeda = tombolBaris(kontrol, "Putar atau Jeda", v -> {
+        });
+        tombolKontrolBawah(kontrol, "Sebelumnya",
+                v -> PemutarService.perintah(this, "sebelumnya"));
+        tombolPutarJeda = tombolKontrolBawah(kontrol, "Putar", v -> {
             if (PemutarService.berbunyi)
                 PemutarService.perintah(this, "putar_jeda");
             else
                 PemutarService.perintah(this, "lanjut");
-        }, 1f);
-        tombolPutarJeda.setContentDescription("Putar atau Jeda");
-        tombolBaris(kontrol, "Lagu Berikutnya",
-                v -> PemutarService.perintah(this, "berikutnya"), 1f);
-        tombolUlangi = tombolBaris(kontrol, "Ulangi Lagu", v -> {
+        });
+        tombolKontrolBawah(kontrol, "Berikutnya",
+                v -> PemutarService.perintah(this, "berikutnya"));
+        tombolUlangi = tombolKontrolBawah(kontrol, "Ulangi Mati", v -> {
             modeUlangi = (modeUlangi + 1) % 3;
             Ui.prefs(this).edit().putInt("ulangi", modeUlangi).apply();
             perbaruiLabelUlangi();
             Ui.toast(this, modeUlangi == 0 ? "Ulangi: Mati"
                     : modeUlangi == 1 ? "Ulangi: Semua" : "Ulangi: Lagu Ini");
-        }, 1f);
-        setContentView(Ui.layar(this, isi));
+        });
+        akar.addView(kontrol, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+        setContentView(akar);
 
         modeUlangi = Ui.prefs(this).getInt("ulangi", 0);
         acak = Ui.prefs(this).getBoolean("acak", false);
         perbaruiLabelUlangi();
+        perbaruiLabelAcak();
         mintaIzinSekali();
         daftarPenerima();
         penggeser.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -133,6 +160,37 @@ abstract class PemutarLayar extends PemutarDasar {
                         LinearLayout.LayoutParams.WRAP_CONTENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT));
         return b;
+    }
+
+    /** Tombol kontrol bawah: lebar sama berlima (bobot 1),
+     *  tinggi tetap 64dp, padding samping kecil 4dp, teks maks
+     *  2 baris di tengah — sasaran ketuk besar dan tepat di
+     *  tepi bawah layar, label tidak terpotong. */
+    Button tombolKontrolBawah(LinearLayout kontrol, String label,
+                              View.OnClickListener klik) {
+        Button b = new Button(this);
+        b.setText(label);
+        b.setContentDescription(label);
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        WarnaAksen.terapkan(this, b);
+        Ui.rapikanTombol(this, b);
+        b.setMinHeight(Ui.dp(this, 64));
+        b.setMinimumHeight(Ui.dp(this, 64));
+        b.setMaxLines(2);
+        b.setGravity(android.view.Gravity.CENTER);
+        b.setPadding(Ui.dp(this, 4), 0, Ui.dp(this, 4), 0);
+        b.setOnClickListener(klik);
+        kontrol.addView(b, new LinearLayout.LayoutParams(
+                0, Ui.dp(this, 64), 1f));
+        return b;
+    }
+
+    /** Keadaan acak terbaca sekali dari label TalkBack-nya. */
+    void perbaruiLabelAcak() {
+        if (tombolAcak == null) return;
+        tombolAcak.setText("Acak");
+        tombolAcak.setContentDescription(acak ? "Acak Aktif" : "Acak Mati");
     }
 
     /** Waktu mm:ss: teks baca-saja, bukan kolom yang bisa diketik. */

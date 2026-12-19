@@ -36,9 +36,15 @@ abstract class BerkasKepalaDaftar extends BerkasDasar {
         String unduhan = Environment.getExternalStoragePublicDirectory(
                 Environment.DIRECTORY_DOWNLOADS).getAbsolutePath();
         String akar = folderAkar.getAbsolutePath();
-        if (akar.equals(internal)) return "Memori Telepon";
-        if (sd != null && akar.equals(sd.getAbsolutePath())) return "Kartu SD";
-        if (akar.equals(unduhan)) return "Unduhan";
+        // Pintasan folder dalam pun nama layarnya penyimpanan.
+        if (akar.equals(unduhan)
+                || akar.startsWith(unduhan + File.separator)) return "Unduhan";
+        if (sd != null && (akar.equals(sd.getAbsolutePath())
+                || akar.startsWith(sd.getAbsolutePath() + File.separator)))
+            return "Kartu SD";
+        if (akar.equals(internal)
+                || akar.startsWith(internal + File.separator))
+            return "Memori Telepon";
         return folderAkar.getName().isEmpty() ? akar : folderAkar.getName();
     }
 
@@ -108,6 +114,7 @@ abstract class BerkasKepalaDaftar extends BerkasDasar {
         wadahKepala.addView(baris);
 
         if (kategoriMode()) {
+            gulirJejak.setVisibility(View.GONE);
             setTitle(namaKategori());
             Ui.judul(this, wadahKepala, namaKategori());
             LinearLayout jejak = new LinearLayout(this);
@@ -127,18 +134,29 @@ abstract class BerkasKepalaDaftar extends BerkasDasar {
             return;
         }
 
-        // Judul jendela = folder yang sedang dibuka (jejak terakhir),
-        // bukan nama aplikasi.
-        setTitle(folderKini.getAbsolutePath().equals(folderAkar.getAbsolutePath())
-                ? namaAkarPenjelajah() : folderKini.getName());
-        LinearLayout jejak = new LinearLayout(this);
-        jejak.setOrientation(LinearLayout.HORIZONTAL);
-        jejak.setGravity(Gravity.CENTER_VERTICAL);
-        tombolJejak(jejak, "Beranda", "Ke Beranda", v -> finish());
+        // Kanan Kembali hanya nama layar, sedalam apa pun;
+        // judul jendela sama, ketuk nama kembali ke akar.
         List<File> rantai = rantaiJejak();
-        for (int i = 0; i < rantai.size(); i++) {
-            pisahJejak(jejak, "›");
-            String label = i == 0 ? namaAkarPenjelajah() : rantai.get(i).getName();
+        String namaLayar = namaAkarPenjelajah();
+        setTitle(namaLayar);
+        TextView teksLayar = new TextView(this);
+        teksLayar.setText(namaLayar);
+        teksLayar.setTextSize(16);
+        teksLayar.setTypeface(teksLayar.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        teksLayar.setContentDescription(namaLayar);
+        teksLayar.setPadding(Ui.dp(this, 8), 0, 0, 0);
+        teksLayar.setFocusable(true);
+        teksLayar.setOnClickListener(v -> lompatKeTingkat(rantai, 0));
+        baris.addView(teksLayar);
+        // Jejak sebelah Opsi Lainnya: Beranda + folder dilewati
+        // (kini tebal terakhir); nama layar tidak diulang.
+        gulirJejak.setVisibility(View.VISIBLE);
+        jejakBaris.removeAllViews();
+        tombolJejak(jejakBaris, "Beranda", "Ke Beranda", v -> finish());
+        for (int i = 1; i < rantai.size(); i++) {
+            pisahJejak(jejakBaris, "›");
+            String label = rantai.get(i).getName();
             if (i == rantai.size() - 1) {
                 TextView kini = new TextView(this);
                 kini.setText(label);
@@ -148,14 +166,13 @@ abstract class BerkasKepalaDaftar extends BerkasDasar {
                 kini.setTypeface(kini.getTypeface(), android.graphics.Typeface.BOLD);
                 kini.setContentDescription(label + ", folder saat ini");
                 kini.setFocusable(true);
-                jejak.addView(kini);
+                jejakBaris.addView(kini);
             } else {
                 final int indeks = i;
-                tombolJejak(jejak, label, "Ke " + label,
+                tombolJejak(jejakBaris, label, "Ke " + label,
                         v -> lompatKeTingkat(rantai, indeks));
             }
         }
-        wadahKepala.addView(jejak);
         teksPenyimpanan = new TextView(this);
         teksPenyimpanan.setText("0% DIGUNAKAN");
         teksPenyimpanan.setTextSize(11);
@@ -213,17 +230,14 @@ abstract class BerkasKepalaDaftar extends BerkasDasar {
     // ===== Tandai =====
 
     List<File> berkasDitandai() {
-        // Tanpa f.exists() per berkas: pemeriksaan disk ribuan tanda
-        // di utas layar ikut membuat delay; berkas yang sudah hilang
-        // ditangani jujur di utas latar saat aksi dijalankan.
+        // Tanpa exists() per berkas; yang hilang ditangani latar.
         List<File> hasil = new ArrayList<>();
         for (String p : ditandai) hasil.add(new File(p));
         hasil.sort((a, b) -> a.getName().compareToIgnoreCase(b.getName()));
         return hasil;
     }
 
-    /** Perbarui SATU baris tanda saja (centang + label TalkBack dari
-     * label dasar tersimpan, tanpa stat/format ulang). */
+    /** Perbarui satu baris tanda saja. */
     void perbaruiBarisTanda(String jalur) {
         BarisTanda b = barisTanda.get(jalur);
         if (b == null) return;
@@ -235,8 +249,7 @@ abstract class BerkasKepalaDaftar extends BerkasDasar {
                     b.labelDasar + (on ? ", ditandai" : ""));
     }
 
-    /** Hapus baris berkas terhapus dari daftar tampil seketika:
-     * barisnya dicabut, daftar lain tidak digambar ulang. */
+    /** Cabut baris terhapus seketika, tanpa gambar ulang. */
     void cabutBarisDariDaftar(List<File> berkas) {
         Set<String> jalur = new HashSet<>();
         for (File f : berkas) jalur.add(f.getAbsolutePath());
@@ -264,8 +277,7 @@ abstract class BerkasKepalaDaftar extends BerkasDasar {
         modeTandai = true;
         ditandai.clear();
         if (!semua) ditandai.addAll(dapat);
-        // Hanya centang/label baris tampil yang diselaraskan,
-        // daftar tidak dibangun ulang.
+        // Selaraskan centang/label tampil saja.
         for (String jalur : new ArrayList<>(barisTanda.keySet()))
             perbaruiBarisTanda(jalur);
         perbaruiUiPilihan();
@@ -307,9 +319,9 @@ abstract class BerkasKepalaDaftar extends BerkasDasar {
         teksJumlahTandai.setContentDescription(ditandai.size() + " ditandai");
         btnCari.setVisibility(modeTandai ? View.GONE : View.VISIBLE);
         btnUrutkan.setVisibility(modeTandai ? View.GONE : View.VISIBLE);
-        btnSegarkan.setVisibility(modeTandai ? View.GONE : View.VISIBLE);
-        if (!kategoriMode())
-            btnBuatFolder.setVisibility(modeTandai ? View.GONE : View.VISIBLE);
+        // Opsi Lainnya atas sembunyi saat menandai: yang tampil
+        // hanya Opsi lainnya bilah tandai bawah, tidak dobel.
+        btnOpsiLainnya.setVisibility(modeTandai ? View.GONE : View.VISIBLE);
         if (modeTandai) wadahCari.setVisibility(View.GONE);
         if (teksPenyimpanan != null)
             teksPenyimpanan.setVisibility(modeTandai ? View.GONE : View.VISIBLE);
@@ -355,13 +367,8 @@ abstract class BerkasKepalaDaftar extends BerkasDasar {
         int sampai = MesinDaftar.sudahTampil(daftar.size(), halamanTampil);
         for (int i = 0; i < sampai; i++) {
             File f = daftar.get(i);
-            // Baris berkas: padding 8dp, nama 15sp tebal maks
-            // 2 baris, jumlah folder 13sp, detail 12sp di bawahnya,
-            // lalu tombol centang di KANAN (nama dulu, geser, baru
-            // centang — Bos 18 Des 2026). TIDAK ada titik-tiga/Opsi
-            // lainnya per baris: Opsi lainnya hanya di bilah bawah
-            // sebelah Hapus saat menandai. Label TalkBack baris
-            // nama utuh satu kali, centang "Tandai <nama>".
+            // Baris: nama 15sp maks 2 baris, detail 12sp, centang
+            // di kanan; tanpa Opsi per baris; label sekali baca.
             LinearLayout baris = new LinearLayout(this);
             baris.setOrientation(LinearLayout.HORIZONTAL);
             baris.setGravity(Gravity.CENTER_VERTICAL);
@@ -418,9 +425,7 @@ abstract class BerkasKepalaDaftar extends BerkasDasar {
             }
             baris.addView(teksBaris, new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            // Centang di kanan sesudah nama, di semua daftar
-            // (penjelajah, kategori, Unduhan). Folder asal kategori
-            // tidak ditandai, jadi tanpa centang.
+            // Centang kanan sesudah nama; folder kategori tanpa.
             if (!(kategoriMode() && f.isDirectory())) {
                 CheckBox centang = new CheckBox(this);
                 centang.setContentDescription("Tandai " + f.getName());

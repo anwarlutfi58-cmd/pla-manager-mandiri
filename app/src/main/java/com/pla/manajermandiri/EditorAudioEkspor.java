@@ -16,12 +16,40 @@ import java.io.File;
  * dialog ekspor dan penulisan hasil. Label/nilai awal ekspor di berkas ini. */
 abstract class EditorAudioEkspor extends EditorAudioPratinjau {
     // ================= folder hasil =================
-    static File folderHasil(String sub) throws Exception {
-        File f = new File(new File(Environment.getExternalStorageDirectory(),
+    /** Folder hasil: PlaProjects di akar penyimpanan bila benar
+     *  bisa ditulis (diuji menulis berkas kecil, bukan sekadar
+     *  mkdirs/canWrite yang bisa berbohong tanpa izin semua
+     *  berkas); bila tidak, folder khusus aplikasi yang selalu
+     *  bisa ditulis tanpa izin apa pun, supaya Simpan tidak
+     *  pernah gagal hanya karena izin folder. */
+    File folderHasil(String sub) throws Exception {
+        File utama = new File(new File(
+                Environment.getExternalStorageDirectory(),
                 "PlaProjects"), sub);
-        if (!f.exists() && !f.mkdirs())
-            throw new Exception("Folder PlaProjects/" + sub + " tidak bisa dibuat");
-        return f;
+        if (bisaDitulis(utama)) return utama;
+        File khusus = getExternalFilesDir(null);
+        if (khusus != null) {
+            File f = new File(new File(khusus, "PlaProjects"), sub);
+            if (bisaDitulis(f)) return f;
+        }
+        File dalam = new File(new File(getFilesDir(),
+                "PlaProjects"), sub);
+        if (bisaDitulis(dalam)) return dalam;
+        throw new Exception("Folder hasil tidak bisa dibuat/ditulis");
+    }
+
+    static boolean bisaDitulis(File f) {
+        try {
+            if (!f.isDirectory() && !f.mkdirs()) return false;
+            File uji = new File(f, ".uji-tulis");
+            java.io.FileOutputStream o =
+                    new java.io.FileOutputStream(uji);
+            o.write(1);
+            o.close();
+            return uji.delete() || !uji.exists();
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     static File berkasUnik(File folder, String nama, String ext) {

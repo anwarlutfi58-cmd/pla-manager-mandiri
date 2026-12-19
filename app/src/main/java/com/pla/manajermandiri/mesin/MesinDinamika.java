@@ -76,13 +76,24 @@ public final class MesinDinamika extends MesinAudioDasar {
      */
     public static float[] jagaLevel(float[] hasil, double puncakAcuan,
                                     double rmsAcuan) {
-        double g = 1.0;
-        double p = puncak(hasil), r = rms(hasil);
-        if (p > 0 && puncakAcuan > 0) g = Math.min(g, puncakAcuan / p);
-        if (r > 0 && rmsAcuan > 0) g = Math.min(g, rmsAcuan / r);
-        if (g >= 1.0) return hasil;
-        float[] out = new float[hasil.length];
-        for (int i = 0; i < hasil.length; i++) out[i] = (float) (hasil[i] * g);
+        // Puncak dijaga limiter lookahead (gain hanya turun di
+        // sekitar puncak), BUKAN gain global: cara lama satu
+        // puncak rekonstruksi nada/tempo menurunkan SELURUH lagu
+        // sampai 3 dB lebih (bunyi loyo/hilang-timbul laporan
+        // Bos). RMS tetap tidak boleh melewati acuan: bila sesudah
+        // limiter RMS masih di atas acuan, barulah diturunkan
+        // sebanding (rasionya kecil karena limiter sudah bekerja).
+        float[] out = hasil;
+        if (puncakAcuan > 0 && puncak(out) > puncakAcuan)
+            out = penahanPuncak(out, puncakAcuan);
+        double r = rms(out);
+        if (r > 0 && rmsAcuan > 0 && r > rmsAcuan) {
+            double g = rmsAcuan / r;
+            float[] turun = new float[out.length];
+            for (int i = 0; i < out.length; i++)
+                turun[i] = (float) (out[i] * g);
+            out = turun;
+        }
         return out;
     }
 
