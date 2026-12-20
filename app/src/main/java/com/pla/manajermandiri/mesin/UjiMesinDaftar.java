@@ -127,6 +127,33 @@ final class UjiMesinDaftar extends UjiMesin {
                             java.util.Arrays.asList(harapBerkas[2])),
                     "penjelajah " + kat[0] + " folder depan + terbaru");
         }
+        // --- Data uji persis temuan HP v1.0.41: FM Plus folder
+        // Edit_Audio isi 2 paling atas lalu Download1; pla-Manager
+        // Audio Download1 paling awal, Edit_Audio tidak ada.
+        // Berkas Edit_Audio paling baru, jadi pada urutan waktu
+        // (mode 2) folder Edit_Audio harus ada dan paling atas,
+        // isi terhitung 2, Download1 sesudahnya. Termasuk format
+        // ekspor WMA yang hanya DIKENALI, bukan BISA_PUTAR.
+        Path pla = Files.createDirectories(tmp.resolve(
+                "Android/data/com.pla.manajermandiri/files/PlaProjects/Edit_Audio"));
+        Path unduh1 = Files.createDirectories(tmp.resolve("Download1"));
+        File edit1 = buatBerkasUji(pla, "hasil-satu.mp3", 100, 900_000L);
+        File edit2 = buatBerkasUji(pla, "hasil-dua.wma", 100, 950_000L);
+        File lama1 = buatBerkasUji(unduh1, "lama.mp3", 100, 500_000L);
+        MesinDaftar.AwalKategori awalEdit = MesinDaftar.susunAwalKategori(
+                java.util.Arrays.asList(lama1, edit1, edit2), 2);
+        cek(namaButirUji(awalEdit.folder).equals(
+                        java.util.Arrays.asList("Edit_Audio", "Download1"))
+                && awalEdit.jumlahAnak.get(pla.toFile().getAbsolutePath()) == 2
+                && awalEdit.terbaruDiDalam.get(
+                        pla.toFile().getAbsolutePath()) == 950_000L,
+                "Edit_Audio isi 2 paling atas urutan waktu, Download1 sesudahnya "
+                        + namaButirUji(awalEdit.folder));
+        cek(MesinFormatAudio.DIKENALI.contains("wma")
+                && MesinFormatAudio.DIKENALI.contains("mp3")
+                && !MesinPenyimpanan.jalurAplikasiDikecualikan(
+                        edit2.getAbsolutePath()),
+                "format ekspor WMA dikenali audio dan tidak dikecualikan");
         java.util.List<String> antreanUji =
                 java.util.Arrays.asList("a.mp3", "b.mp3", "c.mp3", "d.mp3");
         cek(MesinDaftar.rotasiAntrean(antreanUji, "c.mp3").equals(

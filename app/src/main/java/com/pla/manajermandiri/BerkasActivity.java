@@ -95,12 +95,16 @@ public class BerkasActivity extends BerkasTransfer {
             final int gen = ++generasi;
             latar.execute(() -> {
                 List<File> segar = kueriSemuaMedia();
-                Set<String> lama = new HashSet<>(), baru = new HashSet<>();
-                for (File f : semuaMedia) lama.add(f.getAbsolutePath());
-                for (File f : segar) baru.add(f.getAbsolutePath());
-                if (gen != generasi || isFinishing() || lama.equals(baru)) return;
+                if (gen != generasi || isFinishing()
+                        || tandaDaftarMedia(semuaMedia).equals(
+                                tandaDaftarMedia(segar))) return;
                 runOnUiThread(() -> {
                     cacheMedia.put(kunciCacheMedia(), segar);
+                    String awalan = kategori + "|";
+                    cacheAwalKategori.keySet().removeIf(
+                            k -> k.startsWith(awalan));
+                    cacheIsiFolderKategori.keySet().removeIf(
+                            k -> k.startsWith(awalan));
                     semuaMedia = segar;
                     if (folderKategori != null) muatFolderKategori(folderKategori);
                     else bangunAkarKategori();

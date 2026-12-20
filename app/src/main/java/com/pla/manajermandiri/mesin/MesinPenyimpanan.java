@@ -107,10 +107,25 @@ public final class MesinPenyimpanan {
         return sd.isEmpty() ? null : sd;
     }
 
-    /** Apakah jalur berada di folder aplikasi yang dikecualikan lama. */
+    /** Apakah jalur berada di folder aplikasi yang dikecualikan lama.
+     * Pengecualian penting: hasil editor sendiri di PlaProjects
+     * TIDAK pernah dikecualikan. Tanpa izin semua berkas, hasil
+     * editor jatuh ke folder khusus aplikasi
+     * (Android/data/<paket>/files/PlaProjects/Edit_Audio/...);
+     * mengecualikannya membuat folder Edit_Audio hilang sama
+     * sekali dari Beranda Audio walau berkasnya ada dan sudah
+     * terdaftar MediaStore (temuan uji HP v1.0.41). */
     public static boolean jalurAplikasiDikecualikan(String path) {
-        return path != null && (path.contains("/Android/data/")
-                || path.contains("/Android/obb/"));
+        if (path == null) return false;
+        if (path.contains("/PlaProjects/")) return false;
+        return path.contains("/Android/data/")
+                || path.contains("/Android/obb/");
+    }
+
+    /** Hasil editor sendiri (PlaProjects di akar volume maupun
+     * folder khusus aplikasi) selalu masuk kategori. */
+    public static boolean hasilEditorSendiri(String path) {
+        return path != null && path.contains("/PlaProjects/");
     }
 
     /** Baris tersembunyi: nama tampilan / jalur relatif / jalur bertitik. */

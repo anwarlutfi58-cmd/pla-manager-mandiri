@@ -44,6 +44,18 @@ final class UjiMesinPenyimpanan extends UjiMesin {
         cek(MesinPenyimpanan.jalurAplikasiDikecualikan("/storage/emulated/0/Android/data/a/b.mp3")
                 && !MesinPenyimpanan.jalurAplikasiDikecualikan("/storage/emulated/0/Musik/b.mp3"),
                 "Android/data dikecualikan dari hitungan");
+        // Temuan uji HP v1.0.41: hasil editor di folder khusus
+        // aplikasi tidak boleh dikecualikan, folder Edit_Audio
+        // harus selalu ada di Beranda Audio.
+        cek(!MesinPenyimpanan.jalurAplikasiDikecualikan(
+                        "/storage/emulated/0/Android/data/com.pla.manajermandiri/files/PlaProjects/Edit_Audio/lagu.mp3")
+                && !MesinPenyimpanan.jalurAplikasiDikecualikan(
+                        "/storage/emulated/0/PlaProjects/Edit_Audio/lagu.wma")
+                && MesinPenyimpanan.hasilEditorSendiri(
+                        "/storage/emulated/0/Android/data/com.pla.manajermandiri/files/PlaProjects/Edit_Audio/lagu.mp3")
+                && MesinPenyimpanan.jalurAplikasiDikecualikan(
+                        "/storage/emulated/0/Android/data/com.lain/files/lagu.mp3"),
+                "hasil editor PlaProjects/Edit_Audio tidak dikecualikan");
         cek(MesinPenyimpanan.barisTersembunyi(".lagu.mp3", null, null)
                 && MesinPenyimpanan.barisTersembunyi("lagu.mp3", ".hidden/", null)
                 && !MesinPenyimpanan.barisTersembunyi("lagu.mp3", "Musik/", "/storage/emulated/0/Musik/lagu.mp3"),

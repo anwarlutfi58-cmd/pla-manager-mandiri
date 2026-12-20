@@ -39,6 +39,35 @@ abstract class BerkasKategori extends BerkasPenjelajah {
         if (cache != null && !paksaSegarKategori) {
             semuaMedia = cache;
             bangunAkarKategori();
+            // Cache lama tidak boleh menyembunyikan berkas baru:
+            // tampilkan cache seketika, lalu kueri ulang di latar
+            // dan perbarui daftar sendiri bila isinya berubah
+            // (berkas/folder baru langsung masuk tanpa menunggu
+            // Segarkan manual dan tanpa loading ulang).
+            final String kategoriAwal = kategori;
+            final String kunciAwal = kunciCacheMedia();
+            final List<File> cacheAwal = cache;
+            latar.execute(() -> {
+                List<File> segar = kueriSemuaMedia();
+                if (isFinishing() || !kategoriAwal.equals(kategori))
+                    return;
+                if (tandaDaftarMedia(cacheAwal).equals(
+                        tandaDaftarMedia(segar))) return;
+                cacheMedia.put(kunciAwal, segar);
+                String awalan = kategoriAwal + "|";
+                cacheAwalKategori.keySet().removeIf(
+                        k -> k.startsWith(awalan));
+                cacheIsiFolderKategori.keySet().removeIf(
+                        k -> k.startsWith(awalan));
+                runOnUiThread(() -> {
+                    if (isFinishing()
+                            || !kategoriAwal.equals(kategori)) return;
+                    semuaMedia = segar;
+                    if (folderKategori != null)
+                        muatFolderKategori(folderKategori);
+                    else bangunAkarKategori();
+                });
+            });
             return;
         }
         paksaSegarKategori = false;
@@ -259,8 +288,46 @@ abstract class BerkasKategori extends BerkasPenjelajah {
             }
         } catch (Exception ignored) {}
         if ("audio".equals(kategori)) tambahAudioDariFiles(hasil);
+        tambahHasilEditorDariDisk(hasil);
         hasil.removeIf(f -> !f.exists());
         return hasil;
+    }
+
+    /** Tanda isi daftar: jalur + waktu ubah + ukuran, supaya
+     * berkas baru/berubah terdeteksi walau jumlahnya sama. */
+    static Set<String> tandaDaftarMedia(List<File> daftar) {
+        Set<String> tanda = new HashSet<>();
+        if (daftar != null) for (File f : daftar)
+            tanda.add(f.getAbsolutePath() + "|" + f.lastModified()
+                    + "|" + f.length());
+        return tanda;
+    }
+
+    /** Gabungkan hasil editor langsung dari disk (PlaProjects,
+     * termasuk Edit_Audio di folder khusus aplikasi) ke daftar
+     * kategori. Inilah yang menjamin folder/berkas hasil editor
+     * SELALU ada dan berkas baru langsung masuk, tidak menunggu
+     * pemindai MediaStore dan tidak dibuang saringan
+     * Android/data. Urutan waktu sesudahnya memakai berkas
+     * terbaru di dalam folder, jadi folder berisi berkas paling
+     * baru tampil paling atas. */
+    void tambahHasilEditorDariDisk(List<File> hasil) {
+        Set<String> ekstensi;
+        switch (kategori) {
+            case "audio":
+                ekstensi = MesinFormatAudio.DIKENALI; break;
+            case "gambar":
+                ekstensi = MesinFormat.GAMBAR_BISA_EDIT; break;
+            case "video":
+                ekstensi = MesinFormat.VIDEO_BISA_EDIT; break;
+            default:
+                ekstensi = MesinDaftar.EKSTENSI_HALAMAN_DOKUMEN; break;
+        }
+        Set<String> sudahAda = new HashSet<>();
+        for (File f : hasil) sudahAda.add(f.getAbsolutePath());
+        for (File f : Ui.daftarHasilEditor(this, ekstensi,
+                sembunyiTitik(), tersembunyi()))
+            if (sudahAda.add(f.getAbsolutePath())) hasil.add(f);
     }
 
     /**
@@ -276,7 +343,7 @@ abstract class BerkasKategori extends BerkasPenjelajah {
             for (File f : hasil) sudahAda.add(f.getAbsolutePath());
             StringBuilder seleksi = new StringBuilder("(");
             boolean pertama = true;
-            for (String ext : MesinFormatAudio.BISA_PUTAR) {
+            for (String ext : MesinFormatAudio.DIKENALI) {
                 if (MesinFormatAudio.KATEGORI_LAMA.contains(ext)) continue;
                 if (!pertama) seleksi.append(" OR ");
                 pertama = false;
@@ -303,7 +370,7 @@ abstract class BerkasKategori extends BerkasPenjelajah {
                     if (path == null || path.isEmpty() || ukuran <= 0
                             || sudahAda.contains(path)) continue;
                     String nama = idxNama >= 0 ? c.getString(idxNama) : "";
-                    if (!MesinFormatAudio.BISA_PUTAR.contains(
+                    if (!MesinFormatAudio.DIKENALI.contains(
                             MesinDaftar.ekstensiNama(nama))) continue;
                     if (MesinPenyimpanan.jalurAplikasiDikecualikan(path))
                         continue;

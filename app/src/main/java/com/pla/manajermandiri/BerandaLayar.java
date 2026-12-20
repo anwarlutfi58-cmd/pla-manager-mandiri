@@ -95,28 +95,11 @@ abstract class BerandaLayar extends BerandaDasar {
                 ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(akar);
 
-        // Kepala Beranda lama: judul 20sp tebal di kiri, Segarkan
-        // (tombol ikon 40dp) di kanan, satu baris.
-        LinearLayout kepalaBeranda = new LinearLayout(this);
-        kepalaBeranda.setOrientation(LinearLayout.HORIZONTAL);
-        kepalaBeranda.setGravity(Gravity.CENTER_VERTICAL);
-        TextView judulBeranda = new TextView(this);
-        judulBeranda.setText("PLA Manajer");
-        judulBeranda.setTextSize(20);
-        judulBeranda.setTypeface(judulBeranda.getTypeface(),
-                android.graphics.Typeface.BOLD);
-        judulBeranda.setContentDescription("PLA Manajer");
-        WarnaAksen.terapkanJudul(this, judulBeranda);
-        kepalaBeranda.addView(judulBeranda, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        // Tanpa tombol Segarkan: pembaruan berkas berjalan
-        // sendiri otomatis (segarkanOtomatis saat Beranda
-        // tampil lagi), hasil editor langsung terdaftar.
-        LinearLayout.LayoutParams lpKepala = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        lpKepala.bottomMargin = Ui.dp(this, 8);
-        isi.addView(kepalaBeranda, lpKepala);
+        // Tanpa nama PLA Manajer di Beranda (permintaan Bos):
+        // Beranda langsung mulai dari Penyimpanan. Pembaruan
+        // berkas berjalan sendiri otomatis (segarkanOtomatis
+        // saat Beranda tampil lagi), hasil editor langsung
+        // terdaftar dan langsung masuk daftar kategori.
 
         Ui.judul(this, isi, "Penyimpanan");
         mulaiGrid();

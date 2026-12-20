@@ -74,15 +74,23 @@ abstract class UiPindai extends UiBerkas {
         BerkasDasar.cacheMedia.clear();
         BerkasDasar.cacheAwalKategori.clear();
         BerkasDasar.cacheIsiFolderKategori.clear();
+        // Sisipkan baris MediaStore SEKARANG juga, jangan menunggu
+        // pemindai sistem: pemindai bisa menolak/menunda folder
+        // khusus aplikasi (Android/data/.../PlaProjects), dan
+        // selama barisnya belum ada berkas baru tidak masuk daftar
+        // kategori. sisipMediaStore memperbarui baris jalur sama,
+        // jadi pemindai sesudahnya tidak membuat dobel.
+        for (String path : jalur) sisipMediaStore(c, new File(path));
         try {
             android.media.MediaScannerConnection.scanFile(c,
                     jalur.toArray(new String[0]), null,
                     (path, uri) -> {
                         if (uri == null) sisipMediaStore(c, new File(path));
+                        BerkasDasar.cacheMedia.clear();
+                        BerkasDasar.cacheAwalKategori.clear();
+                        BerkasDasar.cacheIsiFolderKategori.clear();
                     });
-        } catch (Exception e) {
-            for (String path : jalur) sisipMediaStore(c, new File(path));
-        }
+        } catch (Exception ignored) {}
     }
 
     /** Sisipkan baris MediaStore untuk berkas asli (cadangan
@@ -95,7 +103,7 @@ abstract class UiPindai extends UiBerkas {
             String ext = ekstensiNama(f.getName());
             Uri koleksi;
             if (com.pla.manajermandiri.mesin.MesinFormatAudio
-                    .BISA_PUTAR.contains(ext)
+                    .DIKENALI.contains(ext)
                     || com.pla.manajermandiri.mesin.MesinFormat
                             .KATEGORI_AUDIO.contains(ext))
                 koleksi = android.provider.MediaStore.Audio.Media
@@ -128,6 +136,71 @@ abstract class UiPindai extends UiBerkas {
             if (diubah <= 0)
                 c.getContentResolver().insert(koleksi, nilai);
         } catch (Exception ignored) {}
+    }
+
+    /** Berkas hasil editor di disk (PlaProjects akar volume +
+     * folder khusus aplikasi + folder dalam), disaring ekstensi
+     * kategori. Daftar kategori menggabungkan ini langsung dari
+     * disk, jadi berkas baru SELALU ada di daftar walau baris
+     * MediaStore-nya belum/ tidak pernah dibuat pemindai sistem
+     * (folder Android/data sering tidak dipindai). */
+    public static java.util.List<File> daftarHasilEditor(
+            Context c, java.util.Set<String> ekstensi,
+            boolean sembunyiTitik, java.util.Set<String> tersembunyi) {
+        java.util.List<File> hasil = new java.util.ArrayList<>();
+        java.util.Set<String> terlihat = new java.util.HashSet<>();
+        java.util.List<File> akar = new java.util.ArrayList<>();
+        try {
+            akar.add(new File(android.os.Environment
+                    .getExternalStorageDirectory(), "PlaProjects"));
+        } catch (Exception ignored) {}
+        try {
+            File khusus = c.getExternalFilesDir(null);
+            if (khusus != null) akar.add(new File(khusus, "PlaProjects"));
+            File[] semua = c.getExternalFilesDirs(null);
+            if (semua != null) for (File d : semua)
+                if (d != null) akar.add(new File(d, "PlaProjects"));
+        } catch (Exception ignored) {}
+        try { akar.add(new File(c.getFilesDir(), "PlaProjects")); }
+        catch (Exception ignored) {}
+        for (File a : akar) telusuriHasilEditor(a, ekstensi,
+                sembunyiTitik, tersembunyi, hasil, terlihat);
+        return hasil;
+    }
+
+    private static void telusuriHasilEditor(File mulai,
+            java.util.Set<String> ekstensi, boolean sembunyiTitik,
+            java.util.Set<String> tersembunyi,
+            java.util.List<File> hasil,
+            java.util.Set<String> terlihat) {
+        if (mulai == null || !mulai.isDirectory()) return;
+        java.util.ArrayDeque<File> tumpukan = new java.util.ArrayDeque<>();
+        tumpukan.addLast(mulai);
+        while (!tumpukan.isEmpty() && hasil.size() < 200000) {
+            File dir = tumpukan.removeLast();
+            File[] anak;
+            try { anak = dir.listFiles(); } catch (Exception e) { anak = null; }
+            if (anak == null) continue;
+            for (File a : anak) {
+                if (a.isDirectory()) {
+                    if (sembunyiTitik && a.getName().startsWith(".")
+                            && a.getName().length() > 1) continue;
+                    tumpukan.addLast(a);
+                } else if (a.isFile() && a.length() > 0
+                        && ekstensi.contains(ekstensiNama(a.getName()))
+                        && terlihat.add(a.getAbsolutePath())) {
+                    if (sembunyiTitik && com.pla.manajermandiri.mesin
+                            .MesinPenyimpanan.barisTersembunyi(
+                                    a.getName(), null, a.getAbsolutePath()))
+                        continue;
+                    if (com.pla.manajermandiri.mesin.MesinDaftar
+                            .tersembunyiOlehPengguna(
+                                    a.getAbsolutePath(), tersembunyi))
+                        continue;
+                    hasil.add(a);
+                }
+            }
+        }
     }
 
     static boolean sudahTerindeks(Context c, String path) {

@@ -66,6 +66,21 @@ abstract class BerandaKategori extends BerandaPenyimpanan {
                 MediaStore.Video.Media.EXTERNAL_CONTENT_URI, video));
         long[][] dokUnduh = statistikBerkas(dokumen);
         hasil.put("dokumen", dokUnduh[0]);
+        // Hasil editor dari disk (PlaProjects/Edit_Audio dsb)
+        // digabung ke daftar cache DAN hitungan Beranda, supaya
+        // berkas baru langsung terhitung dan foldernya ada saat
+        // kategori dibuka, walau MediaStore belum memindainya.
+        gabungHasilEditor(hasil, "gambar", gambar,
+                com.pla.manajermandiri.mesin.MesinFormat
+                        .GAMBAR_BISA_EDIT);
+        gabungHasilEditor(hasil, "audio", audio,
+                com.pla.manajermandiri.mesin.MesinFormatAudio
+                        .DIKENALI);
+        gabungHasilEditor(hasil, "video", video,
+                com.pla.manajermandiri.mesin.MesinFormat
+                        .VIDEO_BISA_EDIT);
+        gabungHasilEditor(hasil, "dokumen", dokumen,
+                MesinDaftar.EKSTENSI_HALAMAN_DOKUMEN);
         hasil.put("unduhan", dokUnduh[1]);
         daftarKategoriTerakhir.clear();
         daftarKategoriTerakhir.put("gambar", gambar);
@@ -73,6 +88,21 @@ abstract class BerandaKategori extends BerandaPenyimpanan {
         daftarKategoriTerakhir.put("video", video);
         daftarKategoriTerakhir.put("dokumen", dokumen);
         return hasil;
+    }
+
+    void gabungHasilEditor(Map<String, long[]> hasil, String kunci,
+            List<File> daftar, Set<String> ekstensi) {
+        SharedPreferences p = Ui.prefs(this);
+        Set<String> sudahAda = new HashSet<>();
+        for (File f : daftar) sudahAda.add(f.getAbsolutePath());
+        long[] stat = hasil.get(kunci);
+        for (File f : Ui.daftarHasilEditor(this, ekstensi,
+                p.getBoolean("sembunyi_titik", true),
+                p.getStringSet("tersembunyi", new HashSet<>()))) {
+            if (!sudahAda.add(f.getAbsolutePath())) continue;
+            daftar.add(f);
+            if (stat != null) { stat[0] += f.length(); stat[1]++; }
+        }
     }
 
     /** Format audio di luar tabel Audio (sama seperti kategori
@@ -85,7 +115,7 @@ abstract class BerandaKategori extends BerandaPenyimpanan {
             StringBuilder seleksi = new StringBuilder("(");
             boolean pertama = true;
             for (String ext : com.pla.manajermandiri.mesin
-                    .MesinFormatAudio.BISA_PUTAR) {
+                    .MesinFormatAudio.DIKENALI) {
                 if (com.pla.manajermandiri.mesin.MesinFormatAudio
                         .KATEGORI_LAMA.contains(ext)) continue;
                 if (!pertama) seleksi.append(" OR ");
@@ -118,7 +148,7 @@ abstract class BerandaKategori extends BerandaPenyimpanan {
                         continue;
                     String nama = idxNama >= 0 ? c.getString(idxNama) : "";
                     if (!com.pla.manajermandiri.mesin.MesinFormatAudio
-                            .BISA_PUTAR.contains(
+                            .DIKENALI.contains(
                                     MesinDaftar.ekstensiNama(nama))) continue;
                     if (titik && MesinPenyimpanan.barisTersembunyi(
                             nama, null, path)) continue;
