@@ -180,18 +180,7 @@ abstract class BerkasMenu extends BerkasMenuHapus {
         else { cacheJalur = null; muatFolder(folderKini); }
     }
 
-    void instalApk(File f) {
-        try {
-            Intent i = new Intent(Intent.ACTION_VIEW);
-            i.setDataAndType(Ui.uriBerkas(this, f),
-                    "application/vnd.android.package-archive");
-            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
-                    | Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(i);
-        } catch (Exception e) {
-            Ui.toast(this, "Izinkan instal dari sumber tidak dikenal");
-        }
-    }
+    void instalApk(File f) { instalApkLengkap(f); }
 
     void buatPintasan(File folder) {
         try {

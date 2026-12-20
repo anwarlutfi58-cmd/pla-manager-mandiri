@@ -291,6 +291,10 @@ abstract class BerkasKategori extends BerkasPenjelajah {
     }
 
     void bukaEksternalKategori(File f) {
+        if (ekstensi(f).equals("apk")) {
+            instalApkLengkap(f);
+            return;
+        }
         try {
             Uri uri = Ui.uriBerkas(this, f);
             String mime = Ui.mimeDariEkstensi(ekstensi(f));

@@ -17,37 +17,29 @@ public final class MesinNadaTempo extends MesinNadaTempoVocoder {
         return pitchMode(in, fs, 12 * Math.log(f) / Math.log(2), false);
     }
 
-    // ===== Nada & tempo buatan sendiri =====
-    // Phase vocoder STFT dua pita (MesinNadaTempoPita bersama
-    // pratinjau aliran, satu karakter ekspor = pratinjau):
-    //  - silang Linkwitz-Riley 8 orde 250 Hz: rendah 4096/512
-    //    (harmonik bass rapat), utama 2048/256 + formant
-    //    @44,1 kHz. Tiga pita lama + koreksi amplop/EQ tambal
-    //    sulam dibuang: daerah silang lebar membuat partial
-    //    yang sama dari dua pita saling meniadakan bergantian
-    //    (hilang-timbul, gua), koreksi amplop melawan formant;
-    //  - identity phase locking per wilayah puncak + deviasi
-    //    fase terinterpolasi, TANPA relock fase (relock melawan
-    //    kemajuan fase sejati = level turun, bunyi kusam), fase
-    //    puncak dimajukan bersama kedua kanal + beda fase asli
-    //    tiap kanal: stereo tidak mengembara;
-    //  - detektor transient majemuk: magnitudo tidak
-    //    diinterpolasi menyeberangi transient, reset fase
-    //    terkoreksi frekuensi sejati, batas pre-transient
-    //    anti pre-echo;
-    //  - kompensasi koherensi fase per bin: energi desis yang
-    //    hilang karena bingkai tidak koheren saling meniadakan
-    //    di overlap-add dipulihkan, bin tonal tidak disentuh;
-    //  - formant dipertahankan warp amplop cepstral 0,75
-    //    (penuh memotong instrumen pengiring), gain
-    //    dinormalkan energinya per bingkai + rasio L/R
-    //    dipulihkan;
-    //  - geser nada = regang fase lalu resample sinc Kaiser
-    //    anti-alias kembali ke durasi semula; tempo = regang
-    //    fase saja. Nada+tempo SATU lintasan (nadaTempo).
-    // Level hasil persis asli (samakanLevel): RMS disamakan,
-    // puncak tidak pernah melebihi puncak masukan. Skala kolom
-    // editor tidak berubah: normal 100, 20 poin = 1 semitone.
+    // ===== Nada & tempo profesional buatan sendiri =====
+    // Pengganti granular lama (bunyi kaset: wow/flutter + gema periodik).
+    // Mesinnya phase vocoder STFT sekelas susunan rubberband lama
+    // (window standard, smoothing off, transients crisp, formant
+    // preserved, channels together):
+    //  - jendela Hann 4096 @44,1 kHz, tumpang tindih 87,5% (hop 512);
+    //  - identity phase locking per wilayah puncak (Laroche/Dolson):
+    //    fase bin bukan puncak dikunci ke fase analisis relatif puncak,
+    //    jadi tidak ada phasiness/echo periodik;
+    //  - detektor transient majemuk (fluks spektral + fluks frekuensi
+    //    tinggi + lonjakan energi): magnitudo tidak diinterpolasi
+    //    menyeberangi transient, reset fase terkoreksi jarak
+    //    bingkai (reset mentah menimbulkan hilang-timbul) dan
+    //    dibatasi sebelum transient (anti pre-echo) — transients crisp;
+    //  - formant dipertahankan: amplop spektral cepstral (liftering)
+    //    di-warp berlawanan arah geseran, gain dinormalkan energinya
+    //    per bingkai supaya level tidak loyo dan tidak naik;
+    //  - geser nada = regang fase lalu resample sinc Kaiser bermutu
+    //    (anti-alias) kembali ke durasi semula; tempo = regang fase
+    //    saja. Nada+tempo digabung SATU lintasan (nadaTempo), bukan dua
+    //    kali olah seperti rantai lama.
+    // Puncak hasil tidak pernah melebihi puncak masukan (jagaPuncak):
+    // alat ini tidak menaikkan level sampai clipping.
 
     /** Geser nada, durasi tetap, formant dipertahankan. semitone -12..12
      *  (editor memakai -5..5: kolom 0-200 normal 100, 20 poin = 1
@@ -99,15 +91,17 @@ public final class MesinNadaTempo extends MesinNadaTempoVocoder {
         return out;
     }
 
-    /** Level hasil PERSIS seperti asli: suara tidak boleh rendah
-     *  (dan tidak naik) hanya karena nada/kecepatan diubah.
-     *  RMS keluaran disamakan dengan RMS masukan (gain bersama
-     *  kedua kanal, posisi stereo tidak bergeser), puncak tidak
-     *  pernah melebihi puncak masukan: bila gain RMS mendorong
-     *  puncak melewati langit, jenuh halus tanh hanya di atas
-     *  0,9x langit menahannya, lalu gain dihitung ulang dari RMS
-     *  sesudah jenuh dan diulang sampai RMS ketemu (maks 4 putaran,
-     *  terukur RMS akhir 1,000x asli, puncak <= asli). */
+    /** Level hasil PERSIS seperti asli: RMS keluaran disamakan
+     *  dengan RMS masukan (gain bersama kedua kanal, stereo
+     *  tidak bergeser), puncak tidak pernah melebihi puncak
+     *  masukan (jenuh halus tanh hanya di atas 0,9x langit,
+     *  gain dihitung ulang sampai RMS ketemu, maks 4 putaran).
+     *  Mesin intinya cara kerja v1.0.30 yang Bos nilai bagus
+     *  (phase vocoder 4096/512 + identity phase locking +
+     *  transient crisp + formant dipertahankan) ditambah
+     *  perbaikan stereo v1.0.32 (fase tengah bersama + rasio
+     *  L/R dipulihkan); mesin butir WSOLA v1.0.38 yang deret
+     *  seperti kaset dibuang. */
     static void samakanLevel(float[] in, float[] out) {
         double rmsIn = rms(in), langit = puncak(in);
         if (rmsIn <= 0 || langit <= 0 || out.length == 0) return;

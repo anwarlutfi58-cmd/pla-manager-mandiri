@@ -1,42 +1,62 @@
 package com.pla.manajermandiri.mesin;
 
-/** Satu pita tahap nada/tempo REAL TIME: WSOLA streaming yang
- * SAMA dengan ekspor luring (MesinWsola): butir gelombang asli
- * disambung pada titik paling mirip, lalu resample sinc Kaiser
- * untuk nada. Mengganti phase vocoder lama yang terdengar
- * seperti kaset (phasiness, pita tinggi hilang) di HP Bos.
- * Faktor dibaca ulang tiap butir dan tiap sampel resample,
- * jadi mengubah kolom saat berbunyi langsung terdengar tanpa
- * mengulang lagu. */
+/** Tahap nada/tempo REAL TIME: phase vocoder streaming yang SAMA
+ * dengan ekspor (MesinNadaTempo): jendela Hann 4096, hop 512,
+ * identity phase locking, transient crisp, formant dipertahankan,
+ * lalu resample sinc. Pratinjau dan hasil simpan satu karakter:
+ * hanya nada/kecepatan berubah, envelope/RMS/spektrum/stereo
+ * asli dipertahankan. Mengganti WSOLA granular lama yang
+ * butirnya saling meniadakan (RMS turun 0,90-0,97, HF kusam
+ * 0,85-0,90, bass melemah, envelope berdenyut hilang-timbul).
+ * Faktor dibaca ulang tiap bingkai sintesis (~12 ms) dan tiap
+ * sampel resample, jadi mengubah kolom saat berbunyi langsung
+ * terdengar tanpa mengulang lagu. Latensi masukan ~3.584 frame
+ * (3 hop lihat-depan transient + setengah jendela). */
 final class MesinAliranNada extends MesinNadaTempoVocoder {
-    private final int WIN, SYN, TOL, OV, fs;
-    private static final int CINCIN = 1 << 17;   // frame masukan
-    private static final int OLA = 1 << 16;      // frame regang
-    private static final int FASE_SINC = 1024;
+    private final int fs;
+    private static final int N = 4096, HOP = 512, BINS = N / 2 + 1;
+    private static final int CINCIN = 1 << 16;   // frame masukan
+    private static final int OLA = 1 << 15;      // frame regang
+    private static final int FASE_SINC = 128;
 
     private final float[] cincin = new float[CINCIN * 2];
     private final float[] ola = new float[OLA * 2];
     private final float[] olaBobot = new float[OLA];
-    private final double[] win;
+    private final double[] win = new double[N];
+    private final BingkaiAnalisis[] cincinBing = new BingkaiAnalisis[16];
+    private final double[][] faseSintesis = new double[2][BINS];
+    private final double[] faseMidSintesis = new double[BINS];
+    private final double[][] magI = new double[2][BINS];
+    private final double[] mid = new double[BINS];
+    private final double[] harap = new double[BINS];
+    private final int[] puncakBin = new int[BINS];
+    private final double[] re = new double[N], im = new double[N];
+    private double[] gainFormant, magMidLalu, magMidBuf = new double[BINS];
+    private boolean gainSiap = false;
+    private double energiLalu = 0, energiTinggiLalu = 0;
+    private int transientTerakhir = -1000000;
     private float[] tabelSinc;
     private int radiusSinc;
     private double nadaTabel = -1;
 
     private long tulisAbs = 0, mulaiAbs = 0, akhirMasukan = -1;
-    private double sumberPos = 0;
+    private double sumberPos = 0;      // posisi sumber keluaran berikut
     private double posRegang = 0;
-    private double posAnalisis = 0;   // relatif mulaiAbs
-    private long oposButir = 0;       // posisi butir berikut (regang)
-    private long prevEnd = -1;        // relatif mulaiAbs
+    private double pLalu = -1e9;      // posisi baca domain regang
+    private long mBerikut = -8;        // bingkai sintesis berikut
+    private double pBerikut = Double.NaN; // posisi analisisnya
+    private int dimuatSampai = Integer.MIN_VALUE / 2;
     private boolean siram = false, sintesisSelesai = false;
     private double regangAkhir = Double.MAX_VALUE;
-    private long bersihSampai = -1;
+    private long bersihSampai = -N;
+    private double puncakMasuk = 0; // langit jagaPuncak seperti ekspor
 
-    MesinAliranNada(int fs, int n, int hop, boolean formantAktif) {
-        this.fs = fs;
-        this.WIN = n; this.OV = n / 2; this.SYN = n - OV;
-        this.TOL = n / 4;
-        win = MesinWsola.jendela(WIN);
+    MesinAliranNada(int fs) { this.fs = fs;
+        for (int i = 0; i < N; i++)
+            win[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / N);
+        for (int b = 0; b < BINS; b++) harap[b] = 2 * Math.PI * HOP * b / N;
+        gainFormant = new double[BINS];
+        java.util.Arrays.fill(gainFormant, 1.0);
     }
 
     void mulaiDari(long frameSumber) {
@@ -46,13 +66,18 @@ final class MesinAliranNada extends MesinNadaTempoVocoder {
         tulisAbs = mulaiAbs = frameSumber;
         sumberPos = frameSumber;
         posRegang = 0;
-        posAnalisis = 0;
-        oposButir = 0;
-        prevEnd = -1;
+        pLalu = -1e9;
+        mBerikut = -8;
+        pBerikut = Double.NaN;
+        dimuatSampai = Integer.MIN_VALUE / 2;
         siram = false;
         sintesisSelesai = false;
         regangAkhir = Double.MAX_VALUE;
-        bersihSampai = -1;
+        bersihSampai = -N;
+        magMidLalu = null;
+        gainSiap = false;
+        transientTerakhir = -1000000;
+        puncakMasuk = 0;
     }
 
     long posisiBaca() { return Math.round(sumberPos); }
@@ -63,6 +88,8 @@ final class MesinAliranNada extends MesinNadaTempoVocoder {
             int idx = (int) (tulisAbs % CINCIN) * 2;
             cincin[idx] = buf[i * 2];
             cincin[idx + 1] = buf[i * 2 + 1];
+            puncakMasuk = Math.max(puncakMasuk,
+                    Math.max(Math.abs(buf[i * 2]), Math.abs(buf[i * 2 + 1])));
             tulisAbs++;
         }
     }
@@ -79,92 +106,263 @@ final class MesinAliranNada extends MesinNadaTempoVocoder {
         return (int) ((x % OLA + OLA) % OLA);
     }
 
-    private float sampelMasuk(long relatif, int kanal) {
-        long s = mulaiAbs + relatif;
-        if (s < mulaiAbs || s >= tulisAbs || s < tulisAbs - CINCIN + 2)
-            return 0;
-        return cincin[(int) (s % CINCIN) * 2 + kanal];
+    /** Muat bingkai analisis kk (pusat mulaiAbs+kk*HOP) + detektor
+     * transient majemuk yang sama dengan ekspor. */
+    private void muatBingkai(int kk) {
+        BingkaiAnalisis bing = cincinBing[((kk % 16) + 16) % 16];
+        if (bing == null) bing = new BingkaiAnalisis(BINS);
+        bing.transien = false;
+        long mulai = mulaiAbs + (long) kk * HOP - N / 2;
+        for (int i = 0; i < N; i++) {
+            long s = mulai + i;
+            double l = 0, r = 0;
+            if (s >= mulaiAbs && s < tulisAbs && s >= tulisAbs - CINCIN + 2) {
+                int idx = (int) (s % CINCIN) * 2;
+                l = cincin[idx] * win[i];
+                r = cincin[idx + 1] * win[i];
+            }
+            re[i] = l; im[i] = r;
+        }
+        fft(re, im, false);
+        double[] magMid = magMidBuf;
+        for (int b = 0; b < BINS; b++) {
+            int cermin = (N - b) % N;
+            double zcRe = re[cermin], zcIm = -im[cermin];
+            double lRe = (re[b] + zcRe) / 2, lIm = (im[b] + zcIm) / 2;
+            double dRe = re[b] - zcRe, dIm = im[b] - zcIm;
+            double rRe = dIm / 2, rIm = -dRe / 2;
+            bing.mag[0][b] = Math.hypot(lRe, lIm);
+            bing.fase[0][b] = Math.atan2(lIm, lRe);
+            bing.mag[1][b] = Math.hypot(rRe, rIm);
+            bing.fase[1][b] = Math.atan2(rIm, rRe);
+            magMid[b] = (bing.mag[0][b] + bing.mag[1][b]) / 2;
+        }
+        int binTinggi = (int) (3000.0 * BINS / 22050.0);
+        double energi = 0, energiT = 0;
+        for (int b = 0; b < BINS; b++) {
+            energi += magMid[b] * magMid[b];
+            if (b >= binTinggi) energiT += magMid[b] * magMid[b];
+        }
+        if (magMidLalu != null) {
+            double fluks = 0, jumlah = 0, fluksT = 0, jumlahT = 0;
+            for (int b = 0; b < BINS; b++) {
+                double naik = Math.max(0, magMid[b] - magMidLalu[b]);
+                fluks += naik; jumlah += magMid[b];
+                if (b >= binTinggi) { fluksT += naik; jumlahT += magMid[b]; }
+            }
+            fluks /= jumlah + 1e-12;
+            fluksT /= jumlahT + 1e-12;
+            double rasio = energi / (energiLalu + 1e-12);
+            double rasioT = energiT / (energiTinggiLalu + 1e-12);
+            boolean t = (fluks > 0.40 && rasio > 1.8)
+                    || (fluksT > 0.60 && rasioT > 3.0 && rasio > 1.3);
+            if (t && kk - transientTerakhir >= 4 && energi > 1e-9) {
+                bing.transien = true;
+                transientTerakhir = kk;
+            }
+        }
+        energiLalu = energi; energiTinggiLalu = energiT;
+        double[] tukar = magMidLalu;
+        magMidLalu = magMid;
+        magMidBuf = tukar != null ? tukar : new double[BINS];
+        cincinBing[((kk % 16) + 16) % 16] = bing;
     }
 
-    /** Korelasi mono tengah dua kelanjutan di cincin masukan. */
-    private double korelasi(long a, long b) {
-        double dot = 0, ea = 0, eb = 0;
-        for (int i = 0; i < SYN; i += 2) {
-            double x = (sampelMasuk(a + i, 0)
-                    + sampelMasuk(a + i, 1)) * 0.5;
-            double y = (sampelMasuk(b + i, 0)
-                    + sampelMasuk(b + i, 1)) * 0.5;
-            dot += x * y; ea += x * x; eb += y * y;
-        }
-        return dot / (Math.sqrt(ea * eb) + 1e-12);
+    private BingkaiAnalisis bingkai(int kk) {
+        return cincinBing[((kk % 16) + 16) % 16];
     }
 
-    private long cariMirip(long target) {
-        long tersedia = tulisAbs - mulaiAbs;
-        long lo = Math.max(0, target - TOL);
-        long hi = Math.min(tersedia - SYN - 1, target + TOL);
-        if (hi <= lo || prevEnd < 0 || prevEnd + SYN >= tersedia)
-            return target;
-        long best = target;
-        double bestV = -1e18;
-        for (long cand = lo; cand <= hi; cand += 4) {
-            double v = korelasi(prevEnd, cand);
-            if (v > bestV) { bestV = v; best = cand; }
-        }
-        for (long cand = Math.max(lo, best - 4);
-             cand <= Math.min(hi, best + 4); cand++) {
-            double v = korelasi(prevEnd, cand);
-            if (v > bestV) { bestV = v; best = cand; }
-        }
-        return best;
-    }
-
-    /** Jadwalkan butir sebanyak masukan memungkinkan. */
+    /** Jadwalkan bingkai sintesis sebanyak masukan memungkinkan. */
     private void jadwalkan(double nada, double tempo) {
-        double R = MesinKolomSaklar.jepitAman(nada / tempo,
-                0.05, 20.0, 1.0);
+        double R = MesinKolomSaklar.jepitAman(nada / tempo, 0.05, 20.0, 1.0);
+        if (Double.isNaN(pBerikut)) pBerikut = -8.0 / R;
         if (siram && regangAkhir == Double.MAX_VALUE)
             regangAkhir = posRegang
                     + Math.max(0, akhirMasukan - sumberPos) * R;
         while (!sintesisSelesai) {
-            long tersedia = tulisAbs - mulaiAbs;
-            long target = Math.round(posAnalisis);
-            if (siram && target + WIN >= tersedia
-                    && oposButir > regangAkhir) {
+            double p = pBerikut;
+            int k = (int) Math.floor(p);
+            if (siram && p * HOP > (akhirMasukan - mulaiAbs) + N / 2
+                    && mBerikut * HOP > regangAkhir + N / 2) {
                 sintesisSelesai = true;
                 break;
             }
-            if (!siram && target + WIN + TOL > tersedia) return;
-            if (oposButir - posRegang > OLA / 2) return;
-            long c = prevEnd >= 0 ? cariMirip(target) : target;
-            boolean pertama = prevEnd < 0;
-            for (int i = 0; i < WIN; i++) {
-                int idx = indeksOla(oposButir + i);
-                float l = sampelMasuk(c + i, 0);
-                float r = sampelMasuk(c + i, 1);
-                if (!pertama && i < OV) {
-                    double a = 0.5 - 0.5 * Math.cos(
-                            Math.PI * i / OV);
-                    ola[idx * 2] = (float) (ola[idx * 2] * (1 - a)
-                            + l * a);
-                    ola[idx * 2 + 1] = (float) (
-                            ola[idx * 2 + 1] * (1 - a) + r * a);
-                } else {
-                    ola[idx * 2] = l;
-                    ola[idx * 2 + 1] = r;
+            if (!siram && mulaiAbs + (long) (k + 3) * HOP + N / 2 > tulisAbs)
+                return;
+            if (mBerikut * HOP - posRegang > OLA / 2) return;
+            if (dimuatSampai == Integer.MIN_VALUE / 2) dimuatSampai = k - 1;
+            while (dimuatSampai < k + 3) muatBingkai(++dimuatSampai);
+            BingkaiAnalisis bA = bingkai(k), bB = bingkai(k + 1);
+            double frac = p - k, fracMag = frac;
+            if (bB.transien && frac > 0) fracMag = 0;
+            boolean pertama = mBerikut == -8;
+            // Reset fase terkoreksi di transient, sama persis ekspor.
+            boolean lewatiTransient = false;
+            for (int t = Math.max(k - 15, (int) Math.floor(pLalu) + 1);
+                    t <= (int) Math.floor(p); t++) {
+                BingkaiAnalisis bT = bingkai(t);
+                if (bT != null && bT.transien) lewatiTransient = true;
+            }
+            if (!pertama && lewatiTransient) {
+                int dekat = (int) Math.round(p);
+                BingkaiAnalisis bDekat = bingkai(dekat);
+                if (bDekat != null) {
+                    for (int ch = 0; ch < 2; ch++)
+                        for (int b = 0; b < BINS; b++)
+                            faseSintesis[ch][b] = bDekat.fase[ch][b]
+                                    + harap[b] * (mBerikut - dekat);
+                    for (int b = 0; b < BINS; b++)
+                        faseMidSintesis[b] = faseTengah(bDekat, b)
+                                + harap[b] * (mBerikut - dekat);
+                    if (dekat == k) fracMag = 0;
+                    else if (dekat == k + 1) fracMag = 1;
+                    gainSiap = false;
                 }
-                olaBobot[idx] = 1f;
             }
-            prevEnd = c + SYN;
-            posAnalisis += SYN / R;
-            oposButir += SYN;
-            if (siram && posAnalisis > tersedia + WIN) {
-                sintesisSelesai = true;
-                break;
+            pLalu = p;
+            if (pertama) {
+                for (int ch = 0; ch < 2; ch++)
+                    System.arraycopy(bA.fase[ch], 0, faseSintesis[ch], 0, BINS);
+                for (int b = 0; b < BINS; b++)
+                    faseMidSintesis[b] = faseTengah(bA, b);
             }
+            for (int ch = 0; ch < 2; ch++)
+                for (int b = 0; b < BINS; b++)
+                    magI[ch][b] = bA.mag[ch][b] * (1 - fracMag)
+                            + bB.mag[ch][b] * fracMag;
+            for (int t = k + 1; t <= k + 3; t++) {
+                BingkaiAnalisis bT = bingkai(t);
+                if (bT != null && bT.transien && p < t) {
+                    BingkaiAnalisis ref = bingkai(t - 3);
+                    if (ref != null)
+                        for (int ch = 0; ch < 2; ch++)
+                            for (int b = 0; b < BINS; b++)
+                                magI[ch][b] = Math.min(magI[ch][b],
+                                        ref.mag[ch][b] * 1.5 + 1e-9);
+                    break;
+                }
+            }
+            for (int b = 0; b < BINS; b++)
+                mid[b] = (magI[0][b] + magI[1][b]) / 2;
+            double[] energiKanal = new double[2];
+            for (int ch = 0; ch < 2; ch++)
+                for (int b = 0; b < BINS; b++)
+                    energiKanal[ch] += magI[ch][b] * magI[ch][b];
+            if (nada != 1.0) {
+                double[] gainBaru = gainAmplopFormant(mid, fs, N, nada);
+                if (!gainSiap) { gainFormant = gainBaru; gainSiap = true; }
+                else for (int b = 0; b < BINS; b++)
+                    gainFormant[b] += 0.18 * (gainBaru[b] - gainFormant[b]);
+                for (int ch = 0; ch < 2; ch++)
+                    for (int b = 0; b < BINS; b++)
+                        magI[ch][b] *= gainFormant[b];
+                // Pulihkan energi tiap kanal: rasio L/R dan posisi
+                // stereo tidak bergeser oleh gain formant; level
+                // total formant dipertahankan lewat faktor bersama.
+                double faktorLevelFormant = 1.0;
+                {
+                    double totalAsli = energiKanal[0] + energiKanal[1];
+                    double totalBaru = 0;
+                    for (int ch = 0; ch < 2; ch++)
+                        for (int b = 0; b < BINS; b++)
+                            totalBaru += magI[ch][b] * magI[ch][b];
+                    if (totalAsli > 1e-18 && totalBaru > 1e-18)
+                        faktorLevelFormant = Math.sqrt(
+                                totalBaru / totalAsli);
+                }
+                for (int ch = 0; ch < 2; ch++) {
+                    double energiBaru = 0;
+                    for (int b = 0; b < BINS; b++)
+                        energiBaru += magI[ch][b] * magI[ch][b];
+                    if (energiBaru > 1e-18 && energiKanal[ch] > 0) {
+                        double skala = Math.sqrt(
+                                energiKanal[ch] / energiBaru)
+                                * faktorLevelFormant;
+                        for (int b = 0; b < BINS; b++)
+                            magI[ch][b] *= skala;
+                    }
+                }
+                for (int b = 0; b < BINS; b++)
+                    mid[b] = (magI[0][b] + magI[1][b]) / 2;
+            }
+            // Kompensasi level bersama (sama persis ekspor):
+            // fase terkopel stereo menurunkan RMS OLA ~4 persen.
+            if (R != 1.0) {
+                for (int ch = 0; ch < 2; ch++)
+                    for (int b = 0; b < BINS; b++) magI[ch][b] *= 1.045;
+                for (int b = 0; b < BINS; b++) mid[b] *= 1.045;
+            }
+            double maksMid = 0;
+            for (int b = 0; b < BINS; b++) maksMid = Math.max(maksMid, mid[b]);
+            int jumlahPuncak = 0;
+            if (maksMid > 1e-12)
+                for (int b = 1; b < BINS - 1; b++)
+                    if (mid[b] >= mid[b - 1] && mid[b] >= mid[b + 1]
+                            && mid[b] > maksMid * 3e-5)
+                        puncakBin[jumlahPuncak++] = b;
+            if (!pertama) {
+                // Satu putaran fase bersama kedua kanal (dari fase
+                // tengah) + beda fase asli tiap kanal: posisi
+                // stereo tetap, tidak terbolak-balik sekilas.
+                BingkaiAnalisis bFaseAwal = fracMag < 0.5 ? bA : bB;
+                for (int i = 0; i < jumlahPuncak; i++) {
+                    int pk = puncakBin[i];
+                    double d = faseTengah(bB, pk) - faseTengah(bA, pk)
+                            - harap[pk];
+                    faseMidSintesis[pk] += harap[pk] + bungkusFase(d);
+                    double tengahFase = faseTengah(bFaseAwal, pk);
+                    for (int ch = 0; ch < 2; ch++)
+                        faseSintesis[ch][pk] = faseMidSintesis[pk]
+                                + bungkusFase(bFaseAwal.fase[ch][pk]
+                                        - tengahFase);
+                }
+            }
+            if (jumlahPuncak > 0) {
+                BingkaiAnalisis bFase = fracMag < 0.5 ? bA : bB;
+                int batasKiri = 0;
+                for (int i = 0; i < jumlahPuncak; i++) {
+                    int pk = puncakBin[i];
+                    int batasKanan = BINS;
+                    if (i + 1 < jumlahPuncak) {
+                        int pk2 = puncakBin[i + 1], lembah = pk;
+                        for (int b = pk; b <= pk2; b++)
+                            if (mid[b] < mid[lembah]) lembah = b;
+                        batasKanan = lembah;
+                    }
+                    for (int ch = 0; ch < 2; ch++) {
+                        double dasar = faseSintesis[ch][pk] - bFase.fase[ch][pk];
+                        for (int b = batasKiri; b < batasKanan; b++)
+                            faseSintesis[ch][b] = dasar + bFase.fase[ch][b];
+                    }
+                    batasKiri = batasKanan;
+                }
+            }
+            for (int b = 0; b < BINS; b++) {
+                double lRe = magI[0][b] * Math.cos(faseSintesis[0][b]);
+                double lIm = magI[0][b] * Math.sin(faseSintesis[0][b]);
+                double rRe = magI[1][b] * Math.cos(faseSintesis[1][b]);
+                double rIm = magI[1][b] * Math.sin(faseSintesis[1][b]);
+                re[b] = lRe - rIm;
+                im[b] = lIm + rRe;
+                if (b > 0 && b < BINS - 1) {
+                    re[N - b] = lRe + rIm;
+                    im[N - b] = rRe - lIm;
+                }
+            }
+            fft(re, im, true);
+            long mulai = mBerikut * HOP - N / 2;
+            for (int i = 0; i < N; i++) {
+                int idx = indeksOla(mulai + i);
+                ola[idx * 2] += (float) (re[i] * win[i]);
+                ola[idx * 2 + 1] += (float) (im[i] * win[i]);
+                olaBobot[idx] += (float) (win[i] * win[i]);
+            }
+            mBerikut++;
+            pBerikut = p + 1.0 / R;
         }
     }
 
+    /** Sampel domain regang ter-normalisasi bobot OLA. */
     private double sampelRegang(long x, int kanal) {
         int idx = indeksOla(x);
         float bobot = olaBobot[idx];
@@ -172,8 +370,7 @@ final class MesinAliranNada extends MesinNadaTempoVocoder {
     }
 
     private void siapkanSinc(double nada) {
-        if (tabelSinc != null && Math.abs(nada - nadaTabel) <= 0.002)
-            return;
+        if (tabelSinc != null && Math.abs(nada - nadaTabel) <= 0.002) return;
         nadaTabel = nada;
         double potong = Math.min(1.0, 1.0 / nada) * 0.95;
         radiusSinc = (int) Math.ceil(32 / potong);
@@ -185,8 +382,7 @@ final class MesinAliranNada extends MesinNadaTempoVocoder {
             for (int t = -radiusSinc; t <= radiusSinc; t++) {
                 double d = frac - t, u = d / radiusSinc;
                 double w = Math.abs(u) >= 1 ? 0
-                        : MesinResample.besselI0(
-                                8.0 * Math.sqrt(1 - u * u)) / i0;
+                        : MesinResample.besselI0(8.0 * Math.sqrt(1 - u * u)) / i0;
                 double x = potong * d;
                 double sc = Math.abs(x) < 1e-9 ? 1
                         : Math.sin(Math.PI * x) / (Math.PI * x);
@@ -200,12 +396,17 @@ final class MesinAliranNada extends MesinNadaTempoVocoder {
         }
     }
 
-    int ambil(float[] keluar, int frameMaks, double faktorNada,
-              double tempoF) {
-        double nada = MesinKolomSaklar.jepitAman(faktorNada,
-                0.25, 4.0, 1.0);
-        double tempo = MesinKolomSaklar.jepitAman(tempoF,
-                0.1, 4.0, 1.0);
+    private double jaga(double x) {
+        if (puncakMasuk <= 0) return x;
+        double lutut = 0.9 * puncakMasuk, lebar = 0.1 * puncakMasuk;
+        double ax = Math.abs(x);
+        return ax > lutut ? Math.signum(x)
+                * (lutut + lebar * Math.tanh((ax - lutut) / lebar)) : x;
+    }
+
+    int ambil(float[] keluar, int frameMaks, double faktorNada, double tempoF) {
+        double nada = MesinKolomSaklar.jepitAman(faktorNada, 0.25, 4.0, 1.0);
+        double tempo = MesinKolomSaklar.jepitAman(tempoF, 0.1, 4.0, 1.0);
         siapkanSinc(nada);
         jadwalkan(nada, tempo);
         int lebar = 2 * radiusSinc + 1;
@@ -213,8 +414,7 @@ final class MesinAliranNada extends MesinNadaTempoVocoder {
         while (n < frameMaks) {
             if (siram && posRegang >= regangAkhir) break;
             if (!sintesisSelesai
-                    && oposButir <= posRegang + radiusSinc + WIN)
-                break;
+                    && mBerikut * HOP <= posRegang + radiusSinc + N / 2) break;
             long utuh = (long) Math.floor(posRegang);
             int q = Math.min(FASE_SINC - 1,
                     (int) ((posRegang - utuh) * FASE_SINC));
@@ -224,17 +424,19 @@ final class MesinAliranNada extends MesinNadaTempoVocoder {
                 jumlahL += bobotK * sampelRegang(utuh + t, 0);
                 jumlahR += bobotK * sampelRegang(utuh + t, 1);
             }
-            keluar[n * 2] = (float) jumlahL;
-            keluar[n * 2 + 1] = (float) jumlahR;
+            // Jaga puncak sama dengan ekspor: jenuh halus di atas
+            // 0,9x puncak masukan, tanpa menurunkan seluruh sinyal
+            // (rekonstruksi PV bisa melesat 1,2-1,4x di tepi/serangan
+            // = clipping saat diputar; RMS tetap utuh).
+            keluar[n * 2] = (float) jaga(jumlahL);
+            keluar[n * 2 + 1] = (float) jaga(jumlahR);
             n++;
             posRegang += nada;
             sumberPos += tempo;
-            long bersih = (long) Math.floor(posRegang)
-                    - radiusSinc - 2;
+            long bersih = (long) Math.floor(posRegang) - radiusSinc - 2;
             while (bersihSampai < bersih) {
                 int idx = indeksOla(++bersihSampai);
-                ola[idx * 2] = 0; ola[idx * 2 + 1] = 0;
-                olaBobot[idx] = 0;
+                ola[idx * 2] = 0; ola[idx * 2 + 1] = 0; olaBobot[idx] = 0;
             }
         }
         return n;

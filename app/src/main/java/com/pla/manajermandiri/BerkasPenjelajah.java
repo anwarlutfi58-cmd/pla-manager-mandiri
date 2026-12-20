@@ -276,8 +276,10 @@ abstract class BerkasPenjelajah extends BerkasKepalaDaftar {
             String mime = MimeTypeMap.getSingleton()
                     .getMimeTypeFromExtension(ekstensi(f));
             if (mime == null) mime = "*/*";
-            if (mime.equals("*/*") && ekstensi(f).equals("apk"))
-                mime = "application/vnd.android.package-archive";
+            if (ekstensi(f).equals("apk")) {
+                instalApkLengkap(f);
+                return;
+            }
             Intent i = new Intent(Intent.ACTION_VIEW);
             i.setDataAndType(uri, mime);
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);

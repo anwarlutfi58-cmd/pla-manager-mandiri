@@ -17,7 +17,7 @@ import java.util.zip.*;
 
 /** Bagian kepala + jejak folder, pencarian, tandai, label dan gambar daftar
  * layar Berkas. Kelas induk BerkasActivity, bukan layar tersendiri. */
-abstract class BerkasKepalaDaftar extends BerkasDasar {
+abstract class BerkasKepalaDaftar extends BerkasInstalApk {
     // ===== Kepala + jejak =====
 
     String namaKategori() {
