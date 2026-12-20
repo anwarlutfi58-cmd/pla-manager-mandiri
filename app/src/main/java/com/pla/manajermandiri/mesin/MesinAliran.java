@@ -240,7 +240,10 @@ public final class MesinAliran extends MesinAliranDasar {
         sumberHabis = true;
         boolean adaEkor = p.ekoAktif || p.gemaAktif
                 || (p.masteringPersen > 0 && p.ruanganIdx >= 1);
-        ekorSisa = adaEkor ? fs * 2L : 0;
+        // Ekor 5 detik: reverb ukuran 100 ekornya 4,0 detik,
+        // ruangan mastering terbesar 3,8 detik; batas lama
+        // 2 detik memotong gema di akhir lagu.
+        ekorSisa = adaEkor ? fs * 5L : 0;
     }
 
     /** Fade masuk/keluar + langit aman, dihitung dari posisi

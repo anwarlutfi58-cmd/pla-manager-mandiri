@@ -1,1 +1,1 @@
-PLA Manajer Mandiri update kali ini: nada dan kecepatan lebih profesional dan natural seperti suara asli, level tetap sama, stereo tetap, skala normal 100. Eko dan reverb sekarang benar-benar menggema dengan ekor jelas meluruh, predelay dan difusi, bukan seperti gua.
+PLA Manajer Mandiri update kali ini: mesin nada dan kecepatan diganti baru tulisan sendiri, jernih seperti suara asli hanya nada atau kecepatannya yang berubah, level tetap sama, stereo tetap, skala normal 100. Eko dan reverb tetap menggema sesudah nada berubah, ekor gema di akhir lagu tidak terpotong lagi.

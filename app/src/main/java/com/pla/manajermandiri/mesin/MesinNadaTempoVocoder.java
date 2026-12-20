@@ -18,24 +18,13 @@ abstract class MesinNadaTempoVocoder extends MesinNadaTempoFormant {
      * MesinNadaTempoPita. */
     static float[] regangFase(float[] in, int fs, double R,
                               double faktorFormant) {
-        if (in.length == 0) return new float[0];
-        R = MesinKolomSaklar.jepitAman(R, 0.05, 20.0, 1.0);
-        faktorFormant = MesinKolomSaklar.jepitAman(faktorFormant, 0.25, 4.0, 1.0);
-        if (R == 1.0 && faktorFormant == 1.0) return in.clone();
-        float[][] pita = MesinNadaTempoPita.pisahLuring(in, fs);
-        int[][] jendela = MesinSilangPita.jendelaPita(fs);
-        float[] hasil = null;
-        for (int b = 0; b < 2; b++) {
-            float[] regang = regangFasePita(pita[b], fs, R,
-                    b == 1 ? faktorFormant : 1.0,
-                    jendela[b][0], jendela[b][1]);
-            if (hasil == null) hasil = regang;
-            else {
-                int n = Math.min(hasil.length, regang.length);
-                for (int i = 0; i < n; i++) hasil[i] += regang[i];
-            }
-        }
-        return hasil;
+        // Mesin baru WSOLA dua pita (MesinWsola), sama dengan
+        // pratinjau aliran. faktorFormant tidak dipakai lagi:
+        // butir gelombang asli menjaga kejernihan, formant
+        // bergeser bersama nada seperti pemutar profesional
+        // mode natural; warp amplop vocoder lama membunuh
+        // pita tinggi (terdengar seperti kaset).
+        return MesinWsola.regang(in, fs, R);
     }
 
     /** Satu pita phase vocoder: durasi keluar = durasi masuk * R,

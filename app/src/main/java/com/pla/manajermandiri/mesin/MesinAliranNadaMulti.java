@@ -31,7 +31,7 @@ final class MesinAliranNadaMulti {
     // menggesernya halus ke RMS keluar = RMS masuk (terukur
     // pratinjau lagu nada +2/tempo 80/gabungan RMS
     // 0,993-0,996x asli, puncak tidak melebihi asli).
-    private double dayaMasuk = 0, dayaKeluar = 0, gain = 1.08;
+    private double dayaMasuk = 0, dayaKeluar = 0, gain = 1.0;
     // Daya masukan ditunda 512 frame (geseran grup silang pita
     // + olesan vocoder) supaya perbandingan RMS masuk/keluar
     // sejajar isinya; tunda 8192 lama membuat gain mengejar
@@ -45,10 +45,9 @@ final class MesinAliranNadaMulti {
 
     MesinAliranNadaMulti(int fs) {
         pisah = new MesinNadaTempoPita.Pisah2(fs);
-        int[][] jendela = MesinSilangPita.jendelaPita(fs);
         for (int b = 0; b < 2; b++)
-            pita[b] = new MesinAliranNada(fs, jendela[b][0],
-                    jendela[b][1], b == 1);
+            pita[b] = new MesinAliranNada(fs,
+                    MesinWsola.butirPita(fs, b), 0, b == 1);
     }
 
     void mulaiDari(long frameSumber) {
@@ -57,7 +56,7 @@ final class MesinAliranNadaMulti {
             pita[b].mulaiDari(frameSumber);
             antreBaca[b] = antreTulis[b] = 0;
         }
-        dayaMasuk = dayaKeluar = 0; gain = 1.08;
+        dayaMasuk = dayaKeluar = 0; gain = 1.0;
         puncakMasuk = 0; adaDaya = false;
         java.util.Arrays.fill(cincinDaya, 0);
         dayaTulis = 0; dayaBacaPos = 0;
