@@ -98,9 +98,9 @@ abstract class PemisahSuaraLayar extends PemisahSuaraDasar {
     void bangunLayar() {
         pemilihTerbuka = false;
         LinearLayout isi = new LinearLayout(this);
-        setTitle("Pemisah Suara");
-        TextView judul = Ui.judul(this, isi, "Pemisah Suara");
-        judul.setContentDescription("Layar Pemisah Suara");
+        setTitle("PLA Pemisah Suara");
+        TextView judul = Ui.judul(this, isi, "PLA Pemisah Suara");
+        judul.setContentDescription("Layar PLA Pemisah Suara");
 
         boolean lanjutan = Build.VERSION.SDK_INT >= 31;
         if (!lanjutan) {

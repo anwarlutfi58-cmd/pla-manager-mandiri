@@ -82,20 +82,11 @@ abstract class EditorFotoSimpan extends EditorFotoFilterEfek {
         return Bitmap.CompressFormat.JPEG;
     }
 
-    /** Daftarkan hasil ke MediaStore, persis lama. */
+    /** Daftarkan berkas hasil aslinya ke MediaStore (bukan
+     * baris kosong jalur lain), supaya langsung muncul di
+     * Beranda Gambar. */
     void daftarMediaStore(File berkas, String mime, String jalurRelatif) {
-        try {
-            ContentValues nilai = new ContentValues();
-            nilai.put(MediaStore.Images.Media.DISPLAY_NAME, berkas.getName());
-            nilai.put(MediaStore.Images.Media.MIME_TYPE, mime);
-            if (Build.VERSION.SDK_INT >= 29) {
-                nilai.put(MediaStore.Images.Media.RELATIVE_PATH, jalurRelatif);
-            } else {
-                nilai.put(MediaStore.Images.Media.DATA, berkas.getAbsolutePath());
-            }
-            getContentResolver().insert(
-                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI, nilai);
-        } catch (Exception ignored) {}
+        Ui.daftarkanMedia(this, berkas);
     }
 
     static String ekstensiFormat(int idx) {

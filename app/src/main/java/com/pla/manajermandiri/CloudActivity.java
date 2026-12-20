@@ -66,7 +66,7 @@ public class CloudActivity extends Activity {
         tvJudul = new TextView(this);
         tvJudul.setText("Cloud");
         tvJudul.setContentDescription("Cloud");
-        setTitle("Cloud");
+        setTitle("PLA Cloud");
         tvJudul.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
         tvJudul.setTypeface(Typeface.DEFAULT_BOLD);
         kepala.addView(tvJudul, new LinearLayout.LayoutParams(
@@ -301,7 +301,7 @@ public class CloudActivity extends Activity {
             gulungDaftar.setVisibility(View.VISIBLE);
             tvJudul.setText("Cloud");
             tvJudul.setContentDescription("Cloud");
-            setTitle("Cloud");
+            setTitle("PLA Cloud");
             return;
         }
         finish();

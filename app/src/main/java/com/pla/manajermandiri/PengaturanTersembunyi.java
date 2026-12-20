@@ -59,7 +59,7 @@ abstract class PengaturanTersembunyi extends PengaturanTampilanFitur {
         });
         Ui.teks(this, isi, "NYALA = berkas dan folder yang namanya diawali titik MENGHILANG: "
                 + "tidak tampil dan tidak terhitung di Beranda, Gambar, Audio, Video, Dokumen, "
-                + "Unduhan, dan penjelajah Memori Telepon dan Kartu SD. MATI = semuanya tampil "
+                + "Unduhan, dan penjelajah Memori Internal dan Kartu SD. MATI = semuanya tampil "
                 + "berkumpul, termasuk berkas dan folder berawalan titik, dan ikut terhitung. "
                 + "Berkas di dalam folder Android/data dan folder bertanda .nomedia memang tidak "
                 + "pernah diindeks Android, jadi tidak terpengaruh saklar ini.");

@@ -49,6 +49,11 @@ import java.util.concurrent.atomic.AtomicInteger;
  * Ubah bagian ini hanya di berkas ini; bagian lain tidak ikut berubah.
  * Kelas induk MainActivity, bukan layar/kelas tersendiri. */
 abstract class BerandaPenyimpanan extends BerandaIzin {
+    /** Daftar berkas per kategori dari pindai yang sama dengan
+     * hitungan Beranda; disimpan ke cacheMedia supaya kategori
+     * yang jumlahnya sudah tampil langsung terbuka tanpa
+     * memindai ulang (seperti File Manager Plus). */
+    final Map<String, List<File>> daftarKategoriTerakhir = new HashMap<>();
     // ===== Angka penyimpanan (pekerjaan latar terpisah) =====
 
     void segarkanPenyimpanan() {
@@ -89,6 +94,7 @@ abstract class BerandaPenyimpanan extends BerandaIzin {
             Map<String, long[]> semua = hitungSemuaKategori();
             if (!keadaanSembunyi().equals(keadaanSembunyiAwal))
                 semua = hitungSemuaKategori();
+            simpanCacheKategori();
             if (gen != generasiKategori.get() || isFinishing()) return;
             Map<String, long[]> hasil = semua;
             runOnUiThread(() -> {
@@ -96,6 +102,20 @@ abstract class BerandaPenyimpanan extends BerandaIzin {
                 terapkanStatistik(hasil);
             });
         });
+    }
+
+    /** Cache daftar hasil pindai terakhir: jumlah yang tampil
+     * dan daftar yang dibuka dari pindai yang sama, jadi ketuk
+     * kategori langsung terbuka tanpa loading ulang. */
+    void simpanCacheKategori() {
+        SharedPreferences p = Ui.prefs(this);
+        String akhirKunci = "|" + p.getBoolean("sembunyi_titik", true)
+                + "|" + p.getStringSet("tersembunyi",
+                        new HashSet<>()).hashCode();
+        for (Map.Entry<String, List<File>> e
+                : daftarKategoriTerakhir.entrySet())
+            BerkasDasar.cacheMedia.put(e.getKey() + akhirKunci,
+                    e.getValue());
     }
 
     String keadaanSembunyi() {

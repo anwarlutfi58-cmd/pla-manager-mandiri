@@ -55,16 +55,82 @@ abstract class BerandaKategori extends BerandaPenyimpanan {
      */
     Map<String, long[]> hitungSemuaKategori() {
         Map<String, long[]> hasil = new HashMap<>();
+        List<File> gambar = new ArrayList<>(), audio = new ArrayList<>(),
+                video = new ArrayList<>(), dokumen = new ArrayList<>();
         hasil.put("gambar", statistikKoleksi(
-                MediaStore.Images.Media.EXTERNAL_CONTENT_URI));
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI, gambar));
         hasil.put("audio", statistikKoleksi(
-                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI));
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, audio));
+        tambahAudioLainKeDaftar(audio);
         hasil.put("video", statistikKoleksi(
-                MediaStore.Video.Media.EXTERNAL_CONTENT_URI));
-        long[][] dokUnduh = statistikBerkas();
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI, video));
+        long[][] dokUnduh = statistikBerkas(dokumen);
         hasil.put("dokumen", dokUnduh[0]);
         hasil.put("unduhan", dokUnduh[1]);
+        daftarKategoriTerakhir.clear();
+        daftarKategoriTerakhir.put("gambar", gambar);
+        daftarKategoriTerakhir.put("audio", audio);
+        daftarKategoriTerakhir.put("video", video);
+        daftarKategoriTerakhir.put("dokumen", dokumen);
         return hasil;
+    }
+
+    /** Format audio di luar tabel Audio (sama seperti kategori
+     * Audio): masuk daftar cache, bukan hitungan jumlah lagu
+     * Beranda yang tetap dari tabel Audio persis lama. */
+    void tambahAudioLainKeDaftar(List<File> hasil) {
+        try {
+            Set<String> sudahAda = new HashSet<>();
+            for (File f : hasil) sudahAda.add(f.getAbsolutePath());
+            StringBuilder seleksi = new StringBuilder("(");
+            boolean pertama = true;
+            for (String ext : com.pla.manajermandiri.mesin
+                    .MesinFormatAudio.BISA_PUTAR) {
+                if (com.pla.manajermandiri.mesin.MesinFormatAudio
+                        .KATEGORI_LAMA.contains(ext)) continue;
+                if (!pertama) seleksi.append(" OR ");
+                pertama = false;
+                seleksi.append(MediaStore.MediaColumns.DATA)
+                        .append(" LIKE '%.").append(ext).append("'");
+            }
+            seleksi.append(")");
+            SharedPreferences p = Ui.prefs(this);
+            boolean titik = p.getBoolean("sembunyi_titik", true);
+            Set<String> sembunyi = p.getStringSet(
+                    "tersembunyi", new HashSet<>());
+            try (Cursor c = getContentResolver().query(
+                    MediaStore.Files.getContentUri("external"),
+                    new String[]{MediaStore.MediaColumns.DATA,
+                            MediaStore.MediaColumns.DISPLAY_NAME,
+                            MediaStore.MediaColumns.SIZE},
+                    seleksi.toString(), null, null)) {
+                if (c == null) return;
+                int idxData = c.getColumnIndex(MediaStore.MediaColumns.DATA);
+                int idxNama = c.getColumnIndex(
+                        MediaStore.MediaColumns.DISPLAY_NAME);
+                int idxUkuran = c.getColumnIndex(MediaStore.MediaColumns.SIZE);
+                while (c.moveToNext()) {
+                    String path = idxData >= 0 ? c.getString(idxData) : null;
+                    long ukuran = idxUkuran >= 0 ? c.getLong(idxUkuran) : 0;
+                    if (path == null || path.isEmpty() || ukuran <= 0
+                            || sudahAda.contains(path)) continue;
+                    if (MesinPenyimpanan.jalurAplikasiDikecualikan(path))
+                        continue;
+                    String nama = idxNama >= 0 ? c.getString(idxNama) : "";
+                    if (!com.pla.manajermandiri.mesin.MesinFormatAudio
+                            .BISA_PUTAR.contains(
+                                    MesinDaftar.ekstensiNama(nama))) continue;
+                    if (titik && MesinPenyimpanan.barisTersembunyi(
+                            nama, null, path)) continue;
+                    if (MesinDaftar.tersembunyiOlehPengguna(path, sembunyi))
+                        continue;
+                    File f = new File(path);
+                    if (!f.exists()) continue;
+                    hasil.add(f);
+                    sudahAda.add(path);
+                }
+            }
+        } catch (Exception ignored) {}
     }
 
     String klausaSembunyiTitik(boolean sembunyiTitik) {
@@ -86,7 +152,7 @@ abstract class BerandaKategori extends BerandaPenyimpanan {
         return sb.toString();
     }
 
-    long[] statistikKoleksi(Uri uri) {
+    long[] statistikKoleksi(Uri uri, List<File> kumpul) {
         long ukuran = 0, jumlah = 0;
         try {
             SharedPreferences p = Ui.prefs(this);
@@ -124,6 +190,7 @@ abstract class BerandaKategori extends BerandaPenyimpanan {
                             continue;
                         ukuran += idxUkuran >= 0 ? c.getLong(idxUkuran) : 0;
                         jumlah++;
+                        if (kumpul != null) kumpul.add(new File(path));
                     }
                 }
             }
@@ -132,7 +199,7 @@ abstract class BerandaKategori extends BerandaPenyimpanan {
     }
 
     /** Satu lintasan MediaStore.Files: dokumen (ekstensi/MIME) + Download akar. */
-    long[][] statistikBerkas() {
+    long[][] statistikBerkas(List<File> kumpulDokumen) {
         long[] dok = new long[2];
         long[] unduh = new long[2];
         try {
@@ -179,6 +246,12 @@ abstract class BerandaKategori extends BerandaPenyimpanan {
                             dok[0] += ukuran;
                             dok[1]++;
                         }
+                        // Daftar kategori Dokumen memakai saringan
+                        // ekstensi yang sama dengan layarnya.
+                        if (kumpulDokumen != null && MesinDaftar
+                                .EKSTENSI_HALAMAN_DOKUMEN.contains(
+                                        MesinDaftar.ekstensiNama(nama)))
+                            kumpulDokumen.add(new File(path));
                         if (MesinDaftar.diFolderUnduhanAkar(path)) {
                             unduh[0] += ukuran;
                             unduh[1]++;

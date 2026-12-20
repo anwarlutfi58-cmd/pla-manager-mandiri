@@ -27,7 +27,8 @@ abstract class EqualizerLayar extends EqualizerGlobal {
         super.onCreate(b);
         muatKeadaan();
         LinearLayout isi = new LinearLayout(this);
-        Ui.judul(this, isi, "Equalizer 32 Band (Global)");
+        setTitle("PLA Equalizer");
+        Ui.judul(this, isi, "PLA Equalizer 32 Band (Global)");
         status = Ui.teks(this, isi, "");
         status.setTextSize(13);
 
@@ -35,7 +36,7 @@ abstract class EqualizerLayar extends EqualizerGlobal {
         barisSaklar.setOrientation(LinearLayout.HORIZONTAL);
         barisSaklar.setGravity(Gravity.CENTER_VERTICAL);
         saklar = new Switch(this);
-        saklar.setText("Aktifkan Equalizer");
+        saklar.setText("Aktifkan PLA Equalizer");
         saklar.setContentDescription("Saklar efek equalizer global");
         WarnaAksen.terapkan(this, saklar);
         saklar.setTextSize(16);
@@ -47,13 +48,13 @@ abstract class EqualizerLayar extends EqualizerGlobal {
             if (on) {
                 String galat = hidupkanLayanan();
                 Toast.makeText(this, galat == null
-                        ? "Equalizer global AKTIF untuk semua aplikasi"
+                        ? "PLA Equalizer global AKTIF untuk semua aplikasi"
                         : "Layanan equalizer gagal dimulai: " + galat,
                         Toast.LENGTH_SHORT).show();
             } else {
                 stopService(new android.content.Intent(this,
                         EqualizerService.class));
-                Toast.makeText(this, "Equalizer MATI.", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "PLA Equalizer MATI.", Toast.LENGTH_SHORT).show();
             }
         });
         barisSaklar.addView(saklar, new LinearLayout.LayoutParams(

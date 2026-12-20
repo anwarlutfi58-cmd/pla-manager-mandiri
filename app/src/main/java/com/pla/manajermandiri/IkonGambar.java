@@ -86,21 +86,21 @@ public final class IkonGambar {
             case "Dokumen": return 0xFFFF9800;
             case "Download": return 0xFF00BCD4;
             case "Aplikasi": return 0xFF4CAF50;
-            case "Proyek": return 0xFF2196F3;
-            case "Favorit": return 0xFFFFC107;
-            case "Sampah": return 0xFFF44336;
-            case "Pengaturan": return 0xFF607D8B;
-            case "Cloud": return 0xFF03A9F4;
+            case "PLA Proyek": return 0xFF2196F3;
+            case "PLA Favorit": return 0xFFFFC107;
+            case "PLA Sampah": return 0xFFF44336;
+            case "PLA Pengaturan": return 0xFF607D8B;
+            case "PLA Cloud": return 0xFF03A9F4;
             case "PLA Buat APK": return 0xFF333333;
             case "PLA Edit Foto": return 0xFF9C27B0;
             case "PLA Edit Audio": return 0xFF4CAF50;
             // Pengubah Suara tidak ada di layout lama; warna teal
             // sekeluarga Pemisah Suara.
-            case "Pengubah Suara": return 0xFF009688;
+            case "PLA Pengubah Suara": return 0xFF009688;
             case "PLA Edit Video": return 0xFFF44336;
-            case "TXT ke PDF": return 0xFFFF9800;
-            case "Equalizer 32 Band": return 0xFFE91E63;
-            case "Pemisah Suara": return 0xFF009688;
+            case "PLA TXT ke PDF": return 0xFFFF9800;
+            case "PLA Equalizer": return 0xFFE91E63;
+            case "PLA Pemisah Suara": return 0xFF009688;
             case "Segarkan": return 0xFF333333;
             default: return 0;
         }
@@ -158,7 +158,7 @@ public final class IkonGambar {
                 break;
             }
             case "Dokumen":
-            case "TXT ke PDF": { // lembar kertas berlipat + baris teks
+            case "PLA TXT ke PDF": { // lembar kertas berlipat + baris teks
                 garis(p, 8);
                 Path kertas = new Path();
                 kertas.moveTo(26, 10); kertas.lineTo(56, 10);
@@ -192,7 +192,7 @@ public final class IkonGambar {
                 kotak(k, p, 54, 54, 32, 32, 7);
                 break;
             }
-            case "Proyek": { // map/folder proyek
+            case "PLA Proyek": { // map/folder proyek
                 isi(p);
                 Path map = new Path();
                 map.moveTo(10, 26); map.lineTo(38, 26); map.lineTo(48, 38);
@@ -201,7 +201,7 @@ public final class IkonGambar {
                 k.drawPath(map, p);
                 break;
             }
-            case "Favorit": { // bintang
+            case "PLA Favorit": { // bintang
                 isi(p);
                 Path bintang = new Path();
                 for (int i = 0; i < 10; i++) {
@@ -215,7 +215,7 @@ public final class IkonGambar {
                 k.drawPath(bintang, p);
                 break;
             }
-            case "Sampah": { // tempat sampah
+            case "PLA Sampah": { // tempat sampah
                 garis(p, 8);
                 k.drawLine(18, 26, 82, 26, p);
                 k.drawLine(40, 26, 40, 16, p);
@@ -229,7 +229,7 @@ public final class IkonGambar {
                 k.drawLine(58, 46, 56, 76, p);
                 break;
             }
-            case "Pengaturan": { // roda gigi: lingkaran + jari-jari
+            case "PLA Pengaturan": { // roda gigi: lingkaran + jari-jari
                 garis(p, 11);
                 for (int i = 0; i < 8; i++) {
                     double sudut = i * Math.PI / 4;
@@ -242,7 +242,7 @@ public final class IkonGambar {
                 lubangLingkaran(k, p, 50, 50, 10);
                 break;
             }
-            case "Cloud": { // awan
+            case "PLA Cloud": { // awan
                 isi(p);
                 k.drawCircle(34, 62, 18, p);
                 k.drawCircle(54, 48, 24, p);
@@ -271,7 +271,7 @@ public final class IkonGambar {
                 k.drawPath(b, p);
                 break;
             }
-            case "Pengubah Suara": { // gelombang suara berubah nada
+            case "PLA Pengubah Suara": { // gelombang suara berubah nada
                 garis(p, 9);
                 int[] tinggi = {18, 34, 52, 70, 52, 34, 18};
                 for (int i = 0; i < tinggi.length; i++) {
@@ -280,7 +280,7 @@ public final class IkonGambar {
                 }
                 break;
             }
-            case "Equalizer 32 Band": { // tiga penggeser vertikal
+            case "PLA Equalizer": { // tiga penggeser vertikal
                 garis(p, 7);
                 float[] x = {26, 50, 74};
                 float[] kenop = {34, 62, 44};
@@ -293,7 +293,7 @@ public final class IkonGambar {
                 }
                 break;
             }
-            case "Pemisah Suara": { // satu masuk, bercabang dua keluar
+            case "PLA Pemisah Suara": { // satu masuk, bercabang dua keluar
                 garis(p, 9);
                 k.drawLine(14, 50, 44, 50, p);
                 Path cabang = new Path();

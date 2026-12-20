@@ -29,6 +29,7 @@ public class FavoritActivity extends Activity {
 
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        setTitle("PLA Favorit");
         isi = new LinearLayout(this);
         isi.setOrientation(LinearLayout.VERTICAL);
         // Daftar lama padding bawah 100dp (ruang tombol Kembali

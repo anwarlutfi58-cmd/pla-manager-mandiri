@@ -67,14 +67,14 @@ abstract class BerandaDasar extends Activity {
     abstract void segarkanPenyimpanan();
     abstract void muatStatistikKategori();
     abstract Map<String, long[]> hitungSemuaKategori();
-    abstract void segarkanDariTombol();
+    abstract void segarkanOtomatis();
     abstract void segarkanMini();
     abstract void ketukPutarMini();
     abstract void bukaPemutarPenuhDariBeranda();
 
     LinearLayout isi;
 
-    Button btnSegarkan, btnInternal, btnSd, btnAplikasi;
+    Button btnInternal, btnSd, btnAplikasi;
 
     final Map<String, Button> btnKategori = new HashMap<>();
 
@@ -97,6 +97,7 @@ abstract class BerandaDasar extends Activity {
     final AtomicInteger generasiKategori = new AtomicInteger();
 
     boolean segarkanBerjalan = false;
+    long segarkanOtomatisTerakhir = 0;
 
     // Mini ditutup untuk sesi ini: sembunyi sampai lagu lain diputar.
     static String miniDitutupJalur = "";
@@ -136,13 +137,4 @@ abstract class BerandaDasar extends Activity {
 
     int isiGridKini;
 
-    static final Set<String> EKSTENSI_PINDAI = new HashSet<>(java.util.Arrays.asList(
-            "jpg", "jpeg", "png", "webp", "gif", "bmp",
-            "mp3", "wav", "aac", "m4a", "ogg", "flac", "opus", "amr", "mid",
-            "mp2", "mp1", "mpa", "adts", "m4b", "m4r", "oga", "awb",
-            "midi", "kar", "mka", "weba", "3ga", "ac3", "eac3", "dts",
-            "aiff", "aif", "aifc", "au", "snd", "caf", "voc", "w64",
-            "mp4", "mkv", "avi", "mov", "webm", "3gp", "flv", "ts",
-            "pdf", "doc", "docx", "txt", "xls", "xlsx", "ppt", "pptx",
-            "csv", "epub", "rtf", "odt"));
 }

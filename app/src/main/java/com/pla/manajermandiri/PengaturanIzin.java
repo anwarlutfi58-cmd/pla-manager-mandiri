@@ -104,7 +104,7 @@ abstract class PengaturanIzin extends PengaturanTeks {
         judulBagian("Izin lewat halaman Pengaturan", null);
         if (daftar.contains("semua_berkas"))
             butirIzin("Akses Semua Berkas",
-                    "Membuka, memindah, menyalin, dan mengelola semua berkas di memori telepon dan kartu SD.",
+                    "Membuka, memindah, menyalin, dan mengelola semua berkas di memori internal dan kartu SD.",
                     () -> Environment.isExternalStorageManager(),
                     () -> {
                         try {

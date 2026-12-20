@@ -129,10 +129,10 @@
                 <data android:mimeType="application/epub+zip" />
             </intent-filter>
         </activity>
-        <activity android:name=".PengaturanActivity" android:label="Pengaturan Sistem" android:exported="false" />
-        <activity android:name=".FavoritActivity" android:label="Favorit" android:exported="false" />
-        <activity android:name=".SampahActivity" android:label="Sampah" android:exported="false" />
-        <activity android:name=".EqualizerActivity" android:label="Equalizer 32 Band (Global)" android:exported="false" />
+        <activity android:name=".PengaturanActivity" android:label="PLA Pengaturan" android:exported="false" />
+        <activity android:name=".FavoritActivity" android:label="PLA Favorit" android:exported="false" />
+        <activity android:name=".SampahActivity" android:label="PLA Sampah" android:exported="false" />
+        <activity android:name=".EqualizerActivity" android:label="PLA Equalizer" android:exported="false" />
         <activity android:name=".EditorAudioActivity" android:label="PLA Audio" android:exported="false" />
         <!-- PLA Gambar / PLA Video persis lama terdaftar menerima
              image/* dan video/* dari aplikasi lain (Bagikan/Buka
@@ -180,11 +180,11 @@
                 <data android:mimeType="audio/*" />
             </intent-filter>
         </activity>
-        <activity android:name=".PengubahSuaraActivity" android:label="Pengubah Suara" android:exported="false" />
+        <activity android:name=".PengubahSuaraActivity" android:label="PLA Pengubah Suara" android:exported="false" />
         <activity android:name=".RepoDetailActivity" android:label="PLA GitHub" android:exported="false" />
-        <activity android:name=".PemisahSuaraActivity" android:label="Pemisah Suara" android:exported="false" />
-        <activity android:name=".CloudActivity" android:label="Cloud" android:exported="false" />
-        <activity android:name=".ProyekActivity" android:label="Manajer Proyek" android:exported="false" />
+        <activity android:name=".PemisahSuaraActivity" android:label="PLA Pemisah Suara" android:exported="false" />
+        <activity android:name=".CloudActivity" android:label="PLA Cloud" android:exported="false" />
+        <activity android:name=".ProyekActivity" android:label="PLA Proyek" android:exported="false" />
 
         <activity
             android:name=".PemutarActivity"

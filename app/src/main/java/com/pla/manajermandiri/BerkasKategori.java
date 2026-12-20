@@ -31,21 +31,51 @@ abstract class BerkasKategori extends BerkasPenjelajah {
         cariKategori = "";
         kolomCari.setText("");
         gambarKepala();
+        // Cache hasil pindai (dari Beranda saat jumlah tampil,
+        // atau pindai kategori sebelumnya): langsung dibuka,
+        // tanpa loading/kueri ulang. Hanya Segarkan (paksa)
+        // atau belum ada cache yang memindai lagi.
+        List<File> cache = cacheMedia.get(kunciCacheMedia());
+        if (cache != null && !paksaSegarKategori) {
+            semuaMedia = cache;
+            bangunAkarKategori();
+            return;
+        }
+        paksaSegarKategori = false;
         final int gen = ++generasi;
         latar.execute(() -> {
-            List<File> cache = cacheMedia.get(kunciCacheMedia());
-            if (cache != null && gen == generasi && !isFinishing())
-                runOnUiThread(() -> { semuaMedia = cache; bangunAkarKategori(); });
             List<File> segar = kueriSemuaMedia();
             cacheMedia.put(kunciCacheMedia(), segar);
             if (gen != generasi || isFinishing()) return;
             runOnUiThread(() -> {
-                if (segar != cache) { semuaMedia = segar; bangunAkarKategori(); }
+                semuaMedia = segar;
+                bangunAkarKategori();
             });
         });
     }
 
+    String kunciAwalKategori() {
+        return kunciCacheMedia() + "|" + modeUrut() + "|"
+                + System.identityHashCode(semuaMedia);
+    }
+
+    void terapkanAwalKategori(MesinDaftar.AwalKategori awal) {
+        folderTerbaru.clear(); folderTerbaru.putAll(awal.terbaruDiDalam);
+        folderUkuran.clear(); folderUkuran.putAll(awal.totalUkuran);
+        jumlahAnak.clear(); jumlahAnak.putAll(awal.jumlahAnak);
+        butirKini = awal.folder;
+        halamanTampil = 1;
+        gambarKepala();
+        terapkanSaringKategori();
+    }
+
     void bangunAkarKategori() {
+        MesinDaftar.AwalKategori cacheAwal =
+                cacheAwalKategori.get(kunciAwalKategori());
+        if (cacheAwal != null) {
+            terapkanAwalKategori(cacheAwal);
+            return;
+        }
         final int gen = ++generasi;
         List<File> sumber = semuaMedia;
         // Pilihan urutan tersimpan dibaca saat daftar awal dimuat,
@@ -65,15 +95,8 @@ abstract class BerkasKategori extends BerkasPenjelajah {
             MesinDaftar.AwalKategori awal =
                     MesinDaftar.susunAwalKategori(lolos, mode);
             if (gen != generasi || isFinishing()) return;
-            runOnUiThread(() -> {
-                folderTerbaru.clear(); folderTerbaru.putAll(awal.terbaruDiDalam);
-                folderUkuran.clear(); folderUkuran.putAll(awal.totalUkuran);
-                jumlahAnak.clear(); jumlahAnak.putAll(awal.jumlahAnak);
-                butirKini = awal.folder;
-                halamanTampil = 1;
-                gambarKepala();
-                terapkanSaringKategori();
-            });
+            cacheAwalKategori.put(kunciAwalKategori(), awal);
+            runOnUiThread(() -> terapkanAwalKategori(awal));
         });
     }
 
@@ -83,6 +106,16 @@ abstract class BerkasKategori extends BerkasPenjelajah {
         cariKategori = "";
         kolomCari.setText("");
         gambarKepala();
+        String kunciIsi = kunciAwalKategori() + "|" + dir.getAbsolutePath();
+        List<File> cacheIsi = cacheIsiFolderKategori.get(kunciIsi);
+        if (cacheIsi != null && !paksaSegarKategori) {
+            butirKini = cacheIsi;
+            jumlahAnak.clear();
+            halamanTampil = 1;
+            gambarKepala();
+            terapkanSaringKategori();
+            return;
+        }
         final int gen = ++generasi;
         final int mode = modeUrut();
         latar.execute(() -> {
@@ -101,6 +134,7 @@ abstract class BerkasKategori extends BerkasPenjelajah {
             // sama seperti daftar awal kategorinya.
             MesinDaftar.urutkan(isi, mode, false);
             if (gen != generasi || isFinishing()) return;
+            cacheIsiFolderKategori.put(kunciIsi, isi);
             runOnUiThread(() -> {
                 butirKini = isi;
                 jumlahAnak.clear();
@@ -136,9 +170,27 @@ abstract class BerkasKategori extends BerkasPenjelajah {
     }
 
     void segarkanKategori() {
+        // Segarkan = satu-satunya jalan memindai ulang kategori;
+        // buka biasa memakai cache hasil pindai.
         tutupModeTandai();
-        if (folderKategori != null) muatFolderKategori(folderKategori);
-        else muatAkarKategori();
+        paksaSegarKategori = true;
+        String awalan = kategori + "|";
+        cacheAwalKategori.keySet().removeIf(k -> k.startsWith(awalan));
+        cacheIsiFolderKategori.keySet().removeIf(k -> k.startsWith(awalan));
+        if (folderKategori != null) {
+            File dir = folderKategori;
+            final int gen = ++generasi;
+            latar.execute(() -> {
+                List<File> segar = kueriSemuaMedia();
+                cacheMedia.put(kunciCacheMedia(), segar);
+                if (gen != generasi || isFinishing()) return;
+                runOnUiThread(() -> {
+                    semuaMedia = segar;
+                    paksaSegarKategori = false;
+                    muatFolderKategori(dir);
+                });
+            });
+        } else muatAkarKategori();
     }
 
     List<File> kueriSemuaMedia() {

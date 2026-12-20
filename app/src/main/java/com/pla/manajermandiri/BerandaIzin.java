@@ -75,10 +75,10 @@ abstract class BerandaIzin extends BerandaKartuFitur {
         p.edit().putBoolean("izin_penyimpanan_diminta", true).apply();
         new AlertDialog.Builder(this)
                 .setTitle("Izin Penyimpanan")
-                .setMessage("PLA Manajer perlu izin membaca memori telepon dan "
+                .setMessage("PLA Manajer perlu izin membaca memori internal dan "
                         + "kartu SD agar bisa menampilkan berkas, gambar, audio, "
                         + "video, dokumen, dan unduhanmu. Izin ini diminta sekali "
-                        + "di awal, supaya nanti membuka Memori Telepon atau "
+                        + "di awal, supaya nanti membuka Memori Internal atau "
                         + "Kartu SD langsung jalan tanpa ditanya lagi.")
                 .setPositiveButton("Izinkan", (d, w) -> lakukanMintaIzin())
                 .setNegativeButton("Nanti Saja", null)

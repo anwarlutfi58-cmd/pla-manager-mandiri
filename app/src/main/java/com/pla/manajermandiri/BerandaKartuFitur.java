@@ -133,7 +133,7 @@ abstract class BerandaKartuFitur extends BerandaLayar {
     }
 
     void kategori(String nama, String kunci) {
-        Button b = tombolKartu(nama + ", 0 MB (0)", v -> {
+        Button b = tombolKartu(nama, v -> {
             Intent i = new Intent(this, BerkasActivity.class);
             i.putExtra("kategori", kunci);
             startActivity(i);

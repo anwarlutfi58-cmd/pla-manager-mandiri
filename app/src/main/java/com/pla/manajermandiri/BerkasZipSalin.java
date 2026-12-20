@@ -288,7 +288,7 @@ abstract class BerkasZipSalin extends BerkasMenu {
             // Akar kategori bukan folder tujuan: papan tetap terisi,
             // arahkan ke folder tujuan di penjelajah.
             Ui.toastPanjang(this, "Pilih folder tujuan dulu di Memori "
-                    + "Telepon atau Kartu SD, lalu ketuk Tempel.");
+                    + "Internal atau Kartu SD, lalu ketuk Tempel.");
             return;
         }
         mulaiTransfer(butir, tujuan, pindah, () -> {

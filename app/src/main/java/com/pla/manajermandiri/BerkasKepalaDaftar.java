@@ -44,7 +44,7 @@ abstract class BerkasKepalaDaftar extends BerkasInstalApk {
             return "Kartu SD";
         if (akar.equals(internal)
                 || akar.startsWith(internal + File.separator))
-            return "Memori Telepon";
+            return "Memori Internal";
         return folderAkar.getName().isEmpty() ? akar : folderAkar.getName();
     }
 
@@ -92,8 +92,49 @@ abstract class BerkasKepalaDaftar extends BerkasInstalApk {
         jejak.addView(t);
     }
 
+    /** Nama layar di kanan Kembali, konsisten semua layar berkas:
+     * kategori (Gambar/Audio/Video/Dokumen), Memori Internal,
+     * Kartu SD, Unduhan. Ketuk nama = kembali ke akar layar itu. */
+    void tambahNamaLayar(LinearLayout baris, String namaLayar,
+                         View.OnClickListener klik) {
+        setTitle(namaLayar);
+        TextView teksLayar = new TextView(this);
+        teksLayar.setText(namaLayar);
+        teksLayar.setTextSize(16);
+        teksLayar.setTypeface(teksLayar.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        teksLayar.setContentDescription(namaLayar);
+        teksLayar.setPadding(Ui.dp(this, 8), 0, 0, 0);
+        teksLayar.setFocusable(true);
+        teksLayar.setOnClickListener(klik);
+        baris.addView(teksLayar);
+    }
+
+    /** Jejak sesudah Opsi Lainnya, sama semua layar: Beranda
+     * (ke Beranda aplikasi), lalu folder yang dilewati, folder
+     * saat ini tebal terakhir. Nama layar tidak diulang. */
+    void gambarJejakBeranda() {
+        gulirJejak.setVisibility(View.VISIBLE);
+        jejakBaris.removeAllViews();
+        tombolJejak(jejakBaris, "Beranda", "Ke Beranda", v -> finish());
+    }
+
+    void tambahJejakKini(String label) {
+        pisahJejak(jejakBaris, "›");
+        TextView kini = new TextView(this);
+        kini.setText(label);
+        kini.setTextSize(13);
+        kini.setPadding(Ui.dp(this, 8), Ui.dp(this, 6),
+                Ui.dp(this, 8), Ui.dp(this, 6));
+        kini.setTypeface(kini.getTypeface(), android.graphics.Typeface.BOLD);
+        kini.setContentDescription(label + ", folder saat ini");
+        kini.setFocusable(true);
+        jejakBaris.addView(kini);
+    }
+
     void gambarKepala() {
         wadahKepala.removeAllViews();
+        if (wadahSisa != null) wadahSisa.removeAllViews();
         LinearLayout baris = new LinearLayout(this);
         baris.setOrientation(LinearLayout.HORIZONTAL);
         baris.setGravity(Gravity.CENTER_VERTICAL);
@@ -113,76 +154,60 @@ abstract class BerkasKepalaDaftar extends BerkasInstalApk {
         baris.addView(kembali);
         wadahKepala.addView(baris);
 
+        // Urutan header sama persis semua kategori dan penjelajah:
+        // Kembali, nama layar, Cari, Urutkan, Opsi Lainnya,
+        // Beranda (jejak) + folder dilewati. Baris Cari/Urutkan/
+        // Opsi Lainnya/jejak dibangun di BerkasDasar.bangunAtas.
         if (kategoriMode()) {
-            gulirJejak.setVisibility(View.GONE);
-            setTitle(namaKategori());
-            Ui.judul(this, wadahKepala, namaKategori());
-            LinearLayout jejak = new LinearLayout(this);
-            jejak.setOrientation(LinearLayout.HORIZONTAL);
-            jejak.setGravity(Gravity.CENTER_VERTICAL);
-            tombolJejak(jejak, "Beranda", "Beranda", v -> muatAkarKategori());
-            if (folderKategori != null) {
-                pisahJejak(jejak, "  ›  ");
-                TextView nama = new TextView(this);
-                nama.setText("📁 " + folderKategori.getName());
-                nama.setTextSize(15);
-                jejak.addView(nama);
-            }
-            wadahKepala.addView(jejak);
+            tambahNamaLayar(baris, namaKategori(),
+                    v -> muatAkarKategori());
+            gambarJejakBeranda();
+            if (folderKategori != null)
+                tambahJejakKini(folderKategori.getName());
             teksPenyimpanan = null;
             perbaruiUiPilihan();
             return;
         }
 
-        // Kanan Kembali hanya nama layar, sedalam apa pun;
-        // judul jendela sama, ketuk nama kembali ke akar.
         List<File> rantai = rantaiJejak();
         String namaLayar = namaAkarPenjelajah();
-        setTitle(namaLayar);
-        TextView teksLayar = new TextView(this);
-        teksLayar.setText(namaLayar);
-        teksLayar.setTextSize(16);
-        teksLayar.setTypeface(teksLayar.getTypeface(),
-                android.graphics.Typeface.BOLD);
-        teksLayar.setContentDescription(namaLayar);
-        teksLayar.setPadding(Ui.dp(this, 8), 0, 0, 0);
-        teksLayar.setFocusable(true);
-        teksLayar.setOnClickListener(v -> lompatKeTingkat(rantai, 0));
-        baris.addView(teksLayar);
-        // Jejak sebelah Opsi Lainnya: Beranda + folder dilewati
-        // (kini tebal terakhir); nama layar tidak diulang.
-        gulirJejak.setVisibility(View.VISIBLE);
-        jejakBaris.removeAllViews();
-        tombolJejak(jejakBaris, "Beranda", "Ke Beranda", v -> finish());
+        tambahNamaLayar(baris, namaLayar, v -> lompatKeTingkat(rantai, 0));
+        gambarJejakBeranda();
         for (int i = 1; i < rantai.size(); i++) {
-            pisahJejak(jejakBaris, "›");
             String label = rantai.get(i).getName();
             if (i == rantai.size() - 1) {
-                TextView kini = new TextView(this);
-                kini.setText(label);
-                kini.setTextSize(13);
-                kini.setPadding(Ui.dp(this, 8), Ui.dp(this, 6),
-                        Ui.dp(this, 8), Ui.dp(this, 6));
-                kini.setTypeface(kini.getTypeface(), android.graphics.Typeface.BOLD);
-                kini.setContentDescription(label + ", folder saat ini");
-                kini.setFocusable(true);
-                jejakBaris.addView(kini);
+                tambahJejakKini(label);
             } else {
+                pisahJejak(jejakBaris, "›");
                 final int indeks = i;
                 tombolJejak(jejakBaris, label, "Ke " + label,
                         v -> lompatKeTingkat(rantai, indeks));
             }
         }
+        // Sisa pemakaian sebelum folder teratas (mis. Download):
+        // wadahSisa di antara baris atas dan daftar, jadi urutan
+        // TalkBack ... jejak, sisa pemakaian, folder pertama.
         teksPenyimpanan = new TextView(this);
-        teksPenyimpanan.setText("0% DIGUNAKAN");
         teksPenyimpanan.setTextSize(11);
-        wadahKepala.addView(teksPenyimpanan);
+        teksPenyimpanan.setFocusable(true);
+        wadahSisa.addView(teksPenyimpanan);
+        String sisaLabel = "Sisa pemakaian " + namaLayar + ": belum terbaca";
         try {
             StatFs stat = new StatFs(folderKini.getAbsolutePath());
             long total = stat.getBlockSizeLong() * stat.getBlockCountLong();
-            long terpakai = total - stat.getBlockSizeLong() * stat.getAvailableBlocksLong();
-            if (total > 0) teksPenyimpanan.setText((int) (terpakai * 100.0 / total) + "%");
+            long sisa = stat.getBlockSizeLong()
+                    * stat.getAvailableBlocksLong();
+            if (total > 0) {
+                int persenSisa = (int) Math.round(sisa * 100.0 / total);
+                sisaLabel = "Sisa pemakaian " + namaLayar + ": "
+                        + persenSisa + "%, sisa "
+                        + MesinPenyimpanan.formatUkuran1024(sisa)
+                        + " dari "
+                        + MesinPenyimpanan.formatUkuran1024(total);
+            }
         } catch (Exception ignored) {}
+        teksPenyimpanan.setText(sisaLabel);
+        teksPenyimpanan.setContentDescription(sisaLabel);
         perbaruiUiPilihan();
     }
 

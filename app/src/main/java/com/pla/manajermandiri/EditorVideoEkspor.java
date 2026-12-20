@@ -202,10 +202,8 @@ abstract class EditorVideoEkspor extends EditorVideoDialogEkspor {
                     }
                 }
                 if (tujuan.length() <= 0) throw new Exception("hasil kosong");
-                if (mode == 0) {
-                    hasilTerakhir = tujuan;
-                    daftarMediaStoreVideo(tujuan, gif);
-                }
+                if (mode == 0) hasilTerakhir = tujuan;
+                daftarMediaStoreVideo(tujuan, gif);
                 final String cat = catatan;
                 runOnUiThread(() -> {
                     if (mode == 0) {
@@ -238,20 +236,9 @@ abstract class EditorVideoEkspor extends EditorVideoDialogEkspor {
     }
 
     void daftarMediaStoreVideo(File berkas, boolean gif) {
-        try {
-            ContentValues nilai = new ContentValues();
-            nilai.put(MediaStore.Video.Media.DISPLAY_NAME, berkas.getName());
-            nilai.put(MediaStore.Video.Media.MIME_TYPE,
-                    gif ? "image/gif" : "video/mp4");
-            if (Build.VERSION.SDK_INT >= 29) {
-                nilai.put(MediaStore.Video.Media.RELATIVE_PATH,
-                        "Movies/PlaProjects");
-            } else {
-                nilai.put(MediaStore.Video.Media.DATA, berkas.getAbsolutePath());
-            }
-            getContentResolver().insert(
-                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI, nilai);
-        } catch (Exception ignored) {}
+        // Berkas aslinya yang didaftarkan, supaya langsung
+        // muncul di Beranda Video/Gambar tanpa restart.
+        Ui.daftarkanMedia(this, berkas);
     }
 
     static void salinBerkas(File dari, File ke) throws Exception {

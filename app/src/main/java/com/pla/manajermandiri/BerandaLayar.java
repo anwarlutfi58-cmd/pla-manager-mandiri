@@ -64,7 +64,7 @@ abstract class BerandaLayar extends BerandaDasar {
         selaraskanKartu();
         segarkanMini();
         segarkanPenyimpanan();
-        muatStatistikKategori();
+        segarkanOtomatis();
     }
 
     protected void onDestroy() {
@@ -109,21 +109,9 @@ abstract class BerandaLayar extends BerandaDasar {
         WarnaAksen.terapkanJudul(this, judulBeranda);
         kepalaBeranda.addView(judulBeranda, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        // Tombol Segarkan persis lama: tombol ikon 40x40dp di kanan
-        // judul, tanpa teks; label TalkBack tetap "Segarkan".
-        btnSegarkan = new Button(this);
-        btnSegarkan.setText("");
-        btnSegarkan.setContentDescription("Segarkan");
-        WarnaAksen.terapkan(this, btnSegarkan);
-        btnSegarkan.setMinHeight(Ui.dp(this, 40));
-        btnSegarkan.setMinimumHeight(Ui.dp(this, 40));
-        btnSegarkan.setMinWidth(Ui.dp(this, 40));
-        btnSegarkan.setMinimumWidth(Ui.dp(this, 40));
-        btnSegarkan.setPadding(Ui.dp(this, 8), Ui.dp(this, 8),
-                Ui.dp(this, 8), Ui.dp(this, 8));
-        IkonGambar.pasangSegarkan(this, btnSegarkan);
-        btnSegarkan.setOnClickListener(v -> segarkanDariTombol());
-        kepalaBeranda.addView(btnSegarkan);
+        // Tanpa tombol Segarkan: pembaruan berkas berjalan
+        // sendiri otomatis (segarkanOtomatis saat Beranda
+        // tampil lagi), hasil editor langsung terdaftar.
         LinearLayout.LayoutParams lpKepala = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -132,10 +120,10 @@ abstract class BerandaLayar extends BerandaDasar {
 
         Ui.judul(this, isi, "Penyimpanan");
         mulaiGrid();
-        btnInternal = tombolKartu("Memori Internal, 0 GB / 0 GB", v ->
+        btnInternal = tombolKartu("Memori Internal", v ->
                 bukaPenjelajah(Environment.getExternalStorageDirectory()
                         .getAbsolutePath()));
-        btnSd = tombolKartu("Kartu SD, 0 GB / 0 GB", v -> bukaKartuSd());
+        btnSd = tombolKartu("Kartu SD", v -> bukaKartuSd());
 
         Ui.judul(this, isi, "Kategori").setPadding(0, Ui.dp(this, 12), 0, 0);
         mulaiGrid();
@@ -143,7 +131,7 @@ abstract class BerandaLayar extends BerandaDasar {
         kategori("Audio", "audio");
         kategori("Video", "video");
         kategori("Dokumen", "dokumen");
-        Button unduhan = tombolKartu("Download, 0 MB (0)", v ->
+        Button unduhan = tombolKartu("Download", v ->
                 bukaPenjelajah(Environment.getExternalStoragePublicDirectory(
                         Environment.DIRECTORY_DOWNLOADS).getAbsolutePath()));
         btnKategori.put("unduhan", unduhan);
@@ -154,14 +142,14 @@ abstract class BerandaLayar extends BerandaDasar {
         mulaiGrid();
         // Kartu fitur dibuat sekali; tampil/sembunyi mengikuti saklar
         // di selaraskanKartu() tanpa menggambar ulang Beranda.
-        kartuFitur("Proyek", "tampil_proyek", true,
+        kartuFitur("PLA Proyek", "tampil_proyek", true,
                 v -> buka(ProyekActivity.class));
-        kartuFitur("Favorit", "tampil_favorit", true,
+        kartuFitur("PLA Favorit", "tampil_favorit", true,
                 v -> buka(FavoritActivity.class));
-        kartuFitur("Sampah", "tampil_sampah", true,
+        kartuFitur("PLA Sampah", "tampil_sampah", true,
                 v -> buka(SampahActivity.class));
-        tombolKartu("Pengaturan", v -> buka(PengaturanActivity.class));
-        kartuFitur("Cloud", "tampil_cloud", true,
+        tombolKartu("PLA Pengaturan", v -> buka(PengaturanActivity.class));
+        kartuFitur("PLA Cloud", "tampil_cloud", true,
                 v -> buka(CloudActivity.class));
         kartuFitur("PLA Buat APK", "tampil_buat_apk", false,
                 v -> buka(PembuatActivity.class));
@@ -175,24 +163,24 @@ abstract class BerandaLayar extends BerandaDasar {
         // ini hanya muncul bila Bos menyalakan sendiri saklar
         // "Tampilkan Menu Pengubah Suara" di Pengaturan, Fitur dan
         // Editor. Jangan tertukar dengan Pemisah Suara di bawah.
-        kartuFitur("Pengubah Suara", "tampil_pengubah_suara", false,
+        kartuFitur("PLA Pengubah Suara", "tampil_pengubah_suara", false,
                 v -> buka(PengubahSuaraActivity.class));
         kartuFitur("PLA Edit Video", "tampil_edit_video", false,
                 v -> buka(EditorVideoActivity.class));
-        Button txtPdf = kartuFitur("TXT ke PDF", "tampil_txt_pdf", false,
+        Button txtPdf = kartuFitur("PLA TXT ke PDF", "tampil_txt_pdf", false,
                 v -> buka(PdfActivity.class));
         txtPdf.setContentDescription("PLA TXT ke PDF");
         // Tombol Equalizer mengikuti HANYA saklar Pengaturan
         // (show_equalizer_on_home); keadaan efek tidak menentukan
         // tampilnya, menyembunyikannya tidak menghentikan layanan.
-        kartuFitur("Equalizer 32 Band", "show_equalizer_on_home", null,
+        kartuFitur("PLA Equalizer", "show_equalizer_on_home", null,
                 v -> buka(EqualizerActivity.class));
         // Tombol Pemisah Suara mengikuti HANYA saklar Pengaturan
         // (show_pemisah_on_home, pola equalizer); saklar di dalam
         // menu Pemisah Suara (pemisah_aktif) hanya menyalakan/
         // mematikan layanannya, tidak menghilangkan tombol ini.
         // Migrasi: kunci tampil belum ada -> ikut pemisah_aktif lama.
-        kartuFitur("Pemisah Suara", "show_pemisah_on_home", null,
+        kartuFitur("PLA Pemisah Suara", "show_pemisah_on_home", null,
                 v -> buka(PemisahSuaraActivity.class));
 
         // Mini player pemutar terakhir PERSIS lama: melayang di

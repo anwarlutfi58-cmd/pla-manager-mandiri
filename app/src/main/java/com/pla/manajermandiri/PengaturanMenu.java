@@ -112,8 +112,8 @@ abstract class PengaturanMenu extends PengaturanDasar {
         isi.removeAllViews();
         fabKembali.setContentDescription("Kembali");
         fabKembali.setOnClickListener(v -> finish());
-        setTitle("Pengaturan Sistem");
-        Ui.judul(this, isi, "Pengaturan Sistem");
+        setTitle("PLA Pengaturan");
+        Ui.judul(this, isi, "PLA Pengaturan");
         Ui.teks(this, isi, "Pilih menu. Setiap menu membuka halamannya sendiri berisi pengaturannya.");
         menu("Tampilan Beranda",
                 "Buka menu Tampilan Beranda. Atur kartu Cloud, Sampah, Favorit, dan Proyek yang tampil di Beranda.",
@@ -127,8 +127,8 @@ abstract class PengaturanMenu extends PengaturanDasar {
         menu("Rincian Berkas",
                 "Buka menu Rincian Berkas. Atur jam dan menit pada rincian berkas, dan lihat lokasi folder Sampah.",
                 this::halamanRincian);
-        menu("Suara dan Equalizer",
-                "Buka menu Suara dan Equalizer. Tampilkan atau sembunyikan tombol Equalizer di Beranda; efek equalizer dinyalakan dari menu Equalizer, bukan dari Pengaturan.",
+        menu("Suara dan PLA Equalizer",
+                "Buka menu Suara dan PLA Equalizer. Tampilkan atau sembunyikan tombol PLA Equalizer di Beranda; efek equalizer dinyalakan dari menu PLA Equalizer, bukan dari PLA Pengaturan.",
                 this::halamanSuara);
         menu("Editor Teks dan Aksesibilitas",
                 "Buka menu Editor Teks dan Aksesibilitas. Atur ukuran font editor, petunjuk screen reader, dan warna aksen aplikasi.",

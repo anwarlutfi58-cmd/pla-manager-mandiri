@@ -172,6 +172,7 @@ abstract class EditorVideoDialogEkspor extends EditorVideoBerkas {
                 try (OutputStream o = new FileOutputStream(tujuan)) {
                     o.write(MesinMp3.enkode(pcm, laju, 192));
                 }
+                Ui.daftarkanMedia(this, tujuan);
                 runOnUiThread(() -> Ui.toast(this,
                         "Suara saja tersimpan: PlaProjects/Ambil_Suara/"
                                 + tujuan.getName()));
@@ -212,6 +213,7 @@ abstract class EditorVideoDialogEkspor extends EditorVideoBerkas {
                                 if (!bmp.compress(Bitmap.CompressFormat.JPEG, 92, o))
                                     throw new Exception("gagal menulis JPG");
                             }
+                            Ui.daftarkanMedia(this, tujuan);
                             runOnUiThread(() -> Ui.toast(this,
                                     "Gambar tersimpan: PlaProjects/Ambil_Gambar/"
                                             + tujuan.getName()));

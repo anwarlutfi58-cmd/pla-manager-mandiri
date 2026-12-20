@@ -148,7 +148,7 @@ abstract class BerkasMenu extends BerkasMenuHapus {
 
     /** Salin/Pindah (satu berkas, banyak tanda, folder) masuk papan
      * salinan tingkat aplikasi: pengguna lalu pergi sendiri memilih
-     * tujuan — Memori Telepon atau Kartu SD, masuk folder mana pun
+     * tujuan — Memori Internal atau Kartu SD, masuk folder mana pun
      * di dalamnya termasuk akar — dan ketuk Tempel di bilah bawah.
      * Papan bertahan pindah layar/menu sampai ditempel atau Batalkan. */
     void salinKePapan(List<File> berkas, boolean pindah) {
@@ -164,7 +164,7 @@ abstract class BerkasMenu extends BerkasMenuHapus {
                     : awalan + berkas.get(0).getName());
         } else {
             Ui.toastPanjang(this, awalan + berkas.size() + " berkas. "
-                    + "Buka folder tujuan di Memori Telepon atau Kartu SD, "
+                    + "Buka folder tujuan di Memori Internal atau Kartu SD, "
                     + "lalu ketuk Tempel.");
         }
     }

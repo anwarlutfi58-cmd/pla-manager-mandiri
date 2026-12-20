@@ -45,7 +45,8 @@ public class PengubahSuaraActivity extends Activity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         LinearLayout isi = new LinearLayout(this);
-        Ui.judul(this, isi, "Pengubah Suara");
+        setTitle("PLA Pengubah Suara");
+        Ui.judul(this, isi, "PLA Pengubah Suara");
         info = Ui.teks(this, isi, "Belum ada rekaman. Ketuk Mulai rekam, "
                 + "bicara, lalu ketuk Berhenti rekam.");
         Ui.tombol(this, isi, "Mulai rekam", v -> mulaiRekam());
@@ -213,6 +214,7 @@ public class PengubahSuaraActivity extends Activity {
                         + System.currentTimeMillis() + ".wav");
                 Files.write(tujuan.toPath(),
                         MesinBerkas.tulisWav(terapkan(efek), fs, 16));
+                Ui.daftarkanMedia(this, tujuan);
                 runOnUiThread(() -> {
                     String teks = "Efek " + efek + " tersimpan di "
                             + tujuan.getAbsolutePath();

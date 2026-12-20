@@ -35,7 +35,8 @@ public class ProyekActivity extends Activity {
         isi.setOrientation(LinearLayout.VERTICAL);
         int pad = dp(16);
         isi.setPadding(pad, pad, pad, dp(96));
-        Ui.judul(this, isi, "Manajer Proyek");
+        setTitle("PLA Proyek");
+        Ui.judul(this, isi, "PLA Proyek");
 
         kolomNama = new EditText(this);
         kolomNama.setHint("Nama Proyek");

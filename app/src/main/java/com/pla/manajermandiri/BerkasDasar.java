@@ -55,7 +55,7 @@ abstract class BerkasDasar extends Activity {
     abstract void notifBerkas(String judul, String pesan, long sembunyiMs);
     abstract void tanganiKembali();
 
-    LinearLayout wadahKepala, wadahAtas, wadahDaftar, wadahBawah;
+    LinearLayout wadahKepala, wadahAtas, wadahSisa, wadahDaftar, wadahBawah;
 
     LinearLayout bilahMini, bilahPilihan, bilahTempel, wadahCari, jejakBaris;
     HorizontalScrollView gulirJejak;
@@ -126,6 +126,15 @@ abstract class BerkasDasar extends Activity {
 
     static final Map<String, List<File>> cacheMedia = new HashMap<>();
 
+    // Cache susunan akar + isi folder kategori: sekali jumlah
+    // tampil di Beranda, kategori dibuka langsung dari cache
+    // hasil pindai, tanpa loading ulang. Segarkan memaksa segar.
+    static final Map<String, MesinDaftar.AwalKategori>
+            cacheAwalKategori = new HashMap<>();
+    static final Map<String, List<File>>
+            cacheIsiFolderKategori = new HashMap<>();
+    boolean paksaSegarKategori = false;
+
     // Antrean pemutar per ekstensi; menu Putar/Edit dari isi berkas.
     static final Set<String> EXT_AUDIO = MesinFormatAudio.BISA_PUTAR_EDIT;
 
@@ -170,6 +179,11 @@ abstract class BerkasDasar extends Activity {
         wadahAtas = wadahVertikal(0, 0);
         kolom.addView(wadahAtas);
         bangunAtas();
+        // Sisa pemakaian tepat sebelum daftar folder/berkas:
+        // urutan TalkBack header -> jejak -> sisa -> folder
+        // teratas (mis. Download), tidak menyela header.
+        wadahSisa = wadahVertikal(Ui.dp(this, 8), 0);
+        kolom.addView(wadahSisa);
         // Daftar tanpa padding wadah; bilah bawah di kolom sama,
         // tidak menutupi baris terakhir.
         wadahDaftar = wadahVertikal(0, 0);

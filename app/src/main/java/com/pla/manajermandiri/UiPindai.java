@@ -43,6 +43,103 @@ abstract class UiPindai extends UiBerkas {
                     "pdf", "doc", "docx", "txt", "xls", "xlsx", "ppt", "pptx",
                     "csv", "epub", "rtf", "odt"));
 
+    /** Ekstensi yang didaftarkan ke MediaStore: semua kategori
+     * Beranda (gambar/audio/video/dokumen), termasuk hasil
+     * editor format langka (wma/ape/wv/tta/mpc/tiff/wmv/dsb). */
+    static boolean ekstensiDipindai(String ext) {
+        return EKSTENSI_PINDAI.contains(ext)
+                || com.pla.manajermandiri.mesin.MesinFormatAudio
+                        .BISA_PUTAR.contains(ext)
+                || com.pla.manajermandiri.mesin.MesinFormat
+                        .GAMBAR_BISA_EDIT.contains(ext)
+                || com.pla.manajermandiri.mesin.MesinFormat
+                        .VIDEO_BISA_EDIT.contains(ext)
+                || com.pla.manajermandiri.mesin.MesinDaftar
+                        .EKSTENSI_HALAMAN_DOKUMEN.contains(ext);
+    }
+
+    /** Daftarkan berkas baru/hasil editor ke MediaStore saat itu
+     * juga, supaya langsung muncul di Beranda/kategori sesudah
+     * segarkan tanpa restart. Pemindai sistem dulu; bila
+     * pemindai menolak (format langka), sisipkan baris koleksi
+     * yang benar menunjuk berkas aslinya. Cache kategori
+     * dibersihkan supaya daftar berikutnya segar. */
+    public static void daftarkanMedia(Context c, File... berkas) {
+        if (c == null || berkas == null) return;
+        java.util.List<String> jalur = new java.util.ArrayList<>();
+        for (File f : berkas)
+            if (f != null && f.isFile() && f.length() > 0)
+                jalur.add(f.getAbsolutePath());
+        if (jalur.isEmpty()) return;
+        BerkasDasar.cacheMedia.clear();
+        BerkasDasar.cacheAwalKategori.clear();
+        BerkasDasar.cacheIsiFolderKategori.clear();
+        try {
+            android.media.MediaScannerConnection.scanFile(c,
+                    jalur.toArray(new String[0]), null,
+                    (path, uri) -> {
+                        if (uri == null) sisipMediaStore(c, new File(path));
+                    });
+        } catch (Exception e) {
+            for (String path : jalur) sisipMediaStore(c, new File(path));
+        }
+    }
+
+    /** Sisipkan baris MediaStore untuk berkas asli (cadangan
+     * pemindai): koleksi menurut jenisnya, DATA jalur asli,
+     * ukuran dan waktu ubah asli. Baris lama jalur sama
+     * diperbarui, tidak dobel. */
+    static void sisipMediaStore(Context c, File f) {
+        try {
+            if (!f.isFile() || f.length() <= 0) return;
+            String ext = ekstensiNama(f.getName());
+            Uri koleksi;
+            if (com.pla.manajermandiri.mesin.MesinFormatAudio
+                    .BISA_PUTAR.contains(ext)
+                    || com.pla.manajermandiri.mesin.MesinFormat
+                            .KATEGORI_AUDIO.contains(ext))
+                koleksi = android.provider.MediaStore.Audio.Media
+                        .EXTERNAL_CONTENT_URI;
+            else if (com.pla.manajermandiri.mesin.MesinFormat
+                    .GAMBAR_BISA_EDIT.contains(ext))
+                koleksi = android.provider.MediaStore.Images.Media
+                        .EXTERNAL_CONTENT_URI;
+            else if (com.pla.manajermandiri.mesin.MesinFormat
+                    .VIDEO_BISA_EDIT.contains(ext))
+                koleksi = android.provider.MediaStore.Video.Media
+                        .EXTERNAL_CONTENT_URI;
+            else
+                koleksi = android.provider.MediaStore.Files
+                        .getContentUri("external");
+            ContentValues nilai = new ContentValues();
+            nilai.put(android.provider.MediaStore.MediaColumns.DATA,
+                    f.getAbsolutePath());
+            nilai.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME,
+                    f.getName());
+            nilai.put(android.provider.MediaStore.MediaColumns.MIME_TYPE,
+                    mimeDariEkstensi(ext));
+            nilai.put(android.provider.MediaStore.MediaColumns.SIZE,
+                    f.length());
+            nilai.put(android.provider.MediaStore.MediaColumns
+                    .DATE_MODIFIED, f.lastModified() / 1000);
+            int diubah = c.getContentResolver().update(koleksi, nilai,
+                    android.provider.MediaStore.MediaColumns.DATA + "=?",
+                    new String[]{f.getAbsolutePath()});
+            if (diubah <= 0)
+                c.getContentResolver().insert(koleksi, nilai);
+        } catch (Exception ignored) {}
+    }
+
+    static boolean sudahTerindeks(Context c, String path) {
+        try (Cursor k = c.getContentResolver().query(
+                android.provider.MediaStore.Files.getContentUri("external"),
+                new String[]{android.provider.MediaStore.MediaColumns._ID},
+                android.provider.MediaStore.MediaColumns.DATA + "=?",
+                new String[]{path}, null)) {
+            return k != null && k.moveToFirst();
+        } catch (Exception e) { return false; }
+    }
+
     public static void pindaiUlangMedia(Context c) {
         java.util.List<String> untukDipindai = damaiMedia(c);
         for (int mulai = 0; mulai < untukDipindai.size(); mulai += 400) {
@@ -56,7 +153,18 @@ abstract class UiPindai extends UiBerkas {
                         (path, uri) -> selesai.countDown());
                 selesai.await(30, java.util.concurrent.TimeUnit.SECONDS);
             } catch (Exception ignored) {}
+            // Yang ditolak pemindai (format langka hasil editor)
+            // tetap didaftarkan langsung, supaya segarkan benar-
+            // benar memunculkannya di Beranda/kategori.
+            for (String path : jalur) {
+                File f = new File(path);
+                if (f.isFile() && !sudahTerindeks(c, path))
+                    sisipMediaStore(c, f);
+            }
         }
+        BerkasDasar.cacheMedia.clear();
+        BerkasDasar.cacheAwalKategori.clear();
+        BerkasDasar.cacheIsiFolderKategori.clear();
     }
 
     private static java.util.List<String> damaiMedia(Context c) {
@@ -159,7 +267,7 @@ abstract class UiPindai extends UiBerkas {
                     } catch (Exception ignored) {}
                     tumpukan.addLast(a);
                 } else if (a.isFile()) {
-                    if (EKSTENSI_PINDAI.contains(ekstensiNama(a.getName()))
+                    if (ekstensiDipindai(ekstensiNama(a.getName()))
                             && terlihat.add(a.getAbsolutePath()))
                         hasil.add(a.getAbsolutePath());
                 }

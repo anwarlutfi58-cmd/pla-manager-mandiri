@@ -49,16 +49,16 @@ abstract class PengaturanTampilanFitur extends PengaturanMenu {
         halaman("Tampilan Beranda", "tampilan");
         Ui.teks(this, isi, "Atur kartu apa saja yang tampil di Beranda sesuai keinginanmu. "
                 + "Bawaan semuanya tampil; matikan saklar untuk menyembunyikan kartunya dari Beranda.");
-        saklarToast("Tampilkan Kartu Cloud di Beranda",
+        saklarToast("Tampilkan Kartu PLA Cloud di Beranda",
                 "Saklar tampilkan kartu Cloud di Beranda", "tampil_cloud", true,
                 "Kartu Cloud DITAMPILKAN di Beranda.", "Kartu Cloud DISEMBUNYIKAN dari Beranda.", false);
-        saklarToast("Tampilkan Kartu Sampah di Beranda",
+        saklarToast("Tampilkan Kartu PLA Sampah di Beranda",
                 "Saklar tampilkan kartu Sampah di Beranda", "tampil_sampah", true,
                 "Kartu Sampah DITAMPILKAN di Beranda.", "Kartu Sampah DISEMBUNYIKAN dari Beranda.", false);
-        saklarToast("Tampilkan Kartu Favorit di Beranda",
+        saklarToast("Tampilkan Kartu PLA Favorit di Beranda",
                 "Saklar tampilkan kartu Favorit di Beranda", "tampil_favorit", true,
                 "Kartu Favorit DITAMPILKAN di Beranda.", "Kartu Favorit DISEMBUNYIKAN dari Beranda.", false);
-        saklarToast("Tampilkan Kartu Proyek di Beranda",
+        saklarToast("Tampilkan Kartu PLA Proyek di Beranda",
                 "Saklar tampilkan kartu Proyek di Beranda", "tampil_proyek", true,
                 "Kartu Proyek DITAMPILKAN di Beranda.", "Kartu Proyek DISEMBUNYIKAN dari Beranda.", false);
         saklarToast("Tampilkan Pemutar Terakhir di Beranda",
@@ -79,7 +79,7 @@ abstract class PengaturanTampilanFitur extends PengaturanMenu {
         // Bawaan MATI persis lama: Pengubah Suara bukan menu Beranda;
         // hanya tampil bila Bos menyalakan saklar ini sendiri.
         // (Beda dari Pemisah Suara: tombolnya di Suara dan Equalizer.)
-        saklar("Tampilkan Menu Pengubah Suara", null, "tampil_pengubah_suara", false);
+        saklar("Tampilkan Menu PLA Pengubah Suara", null, "tampil_pengubah_suara", false);
         saklar("Tampilkan Menu Edit Video", null, "tampil_edit_video", false);
         saklar("Tampilkan Pembuat Aplikasi (PLA Buat APK) di Beranda & Manajer Aplikasi",
                 null, "tampil_buat_apk", false);

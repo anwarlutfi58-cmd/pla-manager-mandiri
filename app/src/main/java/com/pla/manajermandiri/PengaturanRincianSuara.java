@@ -64,7 +64,7 @@ abstract class PengaturanRincianSuara extends PengaturanDiagnostik {
 
     // ===== Suara dan Equalizer =====
     void halamanSuara() {
-        halaman("Suara dan Equalizer", "suara");
+        halaman("Suara dan PLA Equalizer", "suara");
         // Saklar ini HANYA memunculkan/menghilangkan tombol
         // Equalizer di Beranda (kunci lama show_equalizer_on_home;
         // tampil_equalizer = migrasi mandiri). Ia tidak menyalakan/
@@ -77,14 +77,14 @@ abstract class PengaturanRincianSuara extends PengaturanDiagnostik {
                 : Ui.prefs(this).contains("tampil_equalizer")
                         ? Ui.prefs(this).getBoolean("tampil_equalizer", false)
                         : Ui.prefs(this).getBoolean("eq_enabled", false);
-        saklarToast("Tampilkan Tombol Equalizer di Beranda",
-                "Tampilkan Tombol Equalizer di Beranda",
+        saklarToast("Tampilkan Tombol PLA Equalizer di Beranda",
+                "Tampilkan Tombol PLA Equalizer di Beranda",
                 "show_equalizer_on_home", bawaanEq,
-                "Tombol Equalizer ditampilkan di Beranda.",
-                "Tombol Equalizer disembunyikan dari Beranda.", false);
+                "Tombol PLA Equalizer ditampilkan di Beranda.",
+                "Tombol PLA Equalizer disembunyikan dari Beranda.", false);
         judulBagian("Suara Operasi Berkas", "Bagian Suara Operasi Berkas");
         saklarNadaSelesai();
-        judulBagian("Pemisah Suara", null);
+        judulBagian("PLA Pemisah Suara", null);
         // Saklar ini HANYA memunculkan/menghilangkan tombol Pemisah
         // Suara di Beranda (show_pemisah_on_home, pola equalizer).
         // Ia tidak menyalakan/mematikan layanan — layanan dinyalakan
@@ -97,11 +97,11 @@ abstract class PengaturanRincianSuara extends PengaturanDiagnostik {
                         Ui.prefs(this).getBoolean("show_pemisah_on_home", false),
                         false, false,
                         Ui.prefs(this).getBoolean("pemisah_aktif", false));
-        saklarToast("Tampilkan Tombol Pemisah Suara di Beranda",
-                "Tampilkan Tombol Pemisah Suara di Beranda",
+        saklarToast("Tampilkan Tombol PLA Pemisah Suara di Beranda",
+                "Tampilkan Tombol PLA Pemisah Suara di Beranda",
                 "show_pemisah_on_home", bawaanPisah,
-                "Tombol Pemisah Suara ditampilkan di Beranda.",
-                "Tombol Pemisah Suara disembunyikan dari Beranda.", false);
+                "Tombol PLA Pemisah Suara ditampilkan di Beranda.",
+                "Tombol PLA Pemisah Suara disembunyikan dari Beranda.", false);
     }
 
     void saklarNadaSelesai() {

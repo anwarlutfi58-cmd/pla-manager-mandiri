@@ -417,6 +417,9 @@ abstract class EditorAudioEksporTulis extends EditorAudioEkspor {
                 sementara = null;
                 if (!tujuanAkhir.exists() || tujuanAkhir.length() == 0)
                     throw new Exception("Berkas hasil kosong");
+                // Langsung terdaftar MediaStore: muncul di
+                // Beranda Audio tanpa restart/segarkan manual.
+                Ui.daftarkanMedia(this, tujuanAkhir);
                 String jalur = tujuanAkhir.getAbsolutePath();
                 int potong = jalur.indexOf("/PlaProjects/");
                 final String pesan = "Audio tersimpan di "

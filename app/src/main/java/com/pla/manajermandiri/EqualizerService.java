@@ -32,7 +32,7 @@ public class EqualizerService extends Service {
             NotificationManager nm = getSystemService(NotificationManager.class);
             if (nm != null && nm.getNotificationChannel(kanal) == null)
                 nm.createNotificationChannel(new NotificationChannel(kanal,
-                        "Equalizer Global", NotificationManager.IMPORTANCE_LOW));
+                        "PLA Equalizer", NotificationManager.IMPORTANCE_LOW));
         }
         Intent buka = new Intent(this, EqualizerActivity.class);
         PendingIntent piBuka = PendingIntent.getActivity(this, 0, buka,
@@ -43,7 +43,7 @@ public class EqualizerService extends Service {
         Notification.Builder b = Build.VERSION.SDK_INT >= 26
                 ? new Notification.Builder(this, kanal)
                 : new Notification.Builder(this);
-        Notification n = b.setContentTitle("Equalizer Global Aktif")
+        Notification n = b.setContentTitle("PLA Equalizer Aktif")
                 .setContentText("Equalizer 32 band bekerja untuk semua aplikasi")
                 .setSmallIcon(android.R.drawable.ic_lock_silent_mode_off)
                 .setContentIntent(piBuka)
